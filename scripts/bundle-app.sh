@@ -46,6 +46,20 @@ signing_identity() {
   echo "-"
 }
 
+swift_common_flags() {
+  local configuration="$1"
+  local scratch="${SWIFTPM_SCRATCH_PATH:-${SHELL_DIR}/.build}"
+  swift_flags=(
+    --package-path "${SHELL_DIR}"
+    --scratch-path "${scratch}"
+    -c "${configuration}"
+    --arch arm64
+  )
+  if [[ -d "${scratch}/checkouts" && -f "${SHELL_DIR}/Package.resolved" ]]; then
+    swift_flags+=(--disable-automatic-resolution --skip-update)
+  fi
+}
+
 # kept out of command substitutions, which would ignore a failed build and
 # bundle the previous binary. SwiftPM records the deployment target as the
 # SDK version, so newer macOS would run Onda in compatibility mode; record
@@ -55,21 +69,27 @@ build_shell() {
   local minimum
   local sdk
   local sdk_path
+  local swift_flags=()
   minimum="$(/usr/libexec/PlistBuddy -c 'Print :LSMinimumSystemVersion' \
     "${SHELL_DIR}/Info.plist")"
   sdk="$(xcrun --sdk macosx --show-sdk-version)"
   sdk_path="$(xcrun --sdk macosx --show-sdk-path)"
-  SDKROOT="${sdk_path}" swift build --package-path "${SHELL_DIR}" \
-    -c "${configuration}" \
-    --arch arm64 \
+  swift_common_flags "${configuration}"
+  if [[ "${configuration}" == "release" ]]; then
+    swift_flags+=(--disable-index-store)
+  fi
+  SDKROOT="${sdk_path}" swift build "${swift_flags[@]}" \
     -Xlinker -platform_version -Xlinker macos \
     -Xlinker "${minimum}" -Xlinker "${sdk}"
 }
 
 shell_bin_dir() {
   local configuration="$1"
-  swift build --package-path "${SHELL_DIR}" -c "${configuration}" \
-    --arch arm64 --show-bin-path
+  local sdk_path
+  local swift_flags=()
+  sdk_path="$(xcrun --sdk macosx --show-sdk-path)"
+  swift_common_flags "${configuration}"
+  SDKROOT="${sdk_path}" swift build "${swift_flags[@]}" --show-bin-path
 }
 
 compile_icon() {

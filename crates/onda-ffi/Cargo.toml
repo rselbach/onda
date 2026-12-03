@@ -8,8 +8,8 @@ license.workspace = true
 publish.workspace = true
 
 [lib]
-# staticlib links into the macOS shell; cdylib feeds uniffi-bindgen
-crate-type = ["lib", "staticlib", "cdylib"]
+# staticlib links into the macOS shell and feeds uniffi-bindgen
+crate-type = ["lib", "staticlib"]
 
 [dependencies]
 onda-adapters = { path = "../onda-adapters" }
