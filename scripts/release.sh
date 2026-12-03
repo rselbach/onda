@@ -28,6 +28,7 @@ readonly UPDATE_REQUIREMENT="${ROOT}/crates/onda-update/update-requirement.txt"
 readonly VOLUME_NAME="Onda"
 STAGING=""
 MOUNT_POINT=""
+ZIP_PID=""
 
 usage() {
   echo "usage: $0 [--skip-notarize] [--version X.Y.Z] [--build N]" >&2
@@ -43,6 +44,10 @@ die() {
 # the trap's last status, so a failed build would report success
 cleanup() {
   local status=$?
+  if [[ -n "${ZIP_PID}" ]]; then
+    kill "${ZIP_PID}" 2>/dev/null || true
+    wait "${ZIP_PID}" 2>/dev/null || true
+  fi
   if [[ -n "${MOUNT_POINT}" ]]; then
     hdiutil detach -quiet "${MOUNT_POINT}" \
       || hdiutil detach -quiet -force "${MOUNT_POINT}" || true
@@ -145,9 +150,9 @@ create_dmg() {
   ditto "${APP}" "${root}/Onda.app"
   ln -s /Applications "${root}/Applications"
   rm -f "${dmg}"
-  # lzma-compressed read-only image; supported on every macOS Onda runs on
+  # lzfse-compressed read-only image; supported on every macOS Onda runs on
   hdiutil create -quiet -volname "${VOLUME_NAME}" -srcfolder "${root}" \
-    -fs APFS -format ULMO "${dmg}"
+    -fs APFS -format ULFO "${dmg}"
   if [[ "${identity}" == "-" ]]; then
     echo "app is signed ad hoc; leaving the DMG unsigned" >&2
     return
@@ -343,8 +348,11 @@ main() {
 
   # both archives hold the same (stapled) bundle
   local zip="${BUILD_DIR}/Onda-${version}-macos-arm64.zip"
-  create_zip "${zip}"
-  verify_zip "${zip}" "${version}" "${build}" "${notarize_dmg}"
+  (
+    create_zip "${zip}"
+    verify_zip "${zip}" "${version}" "${build}" "${notarize_dmg}"
+  ) &
+  ZIP_PID=$!
 
   local dmg="${BUILD_DIR}/Onda-${version}.dmg"
   create_dmg "${dmg}" "${identity}"
@@ -352,6 +360,13 @@ main() {
     notarize "${dmg}" "${dmg}"
   fi
   verify_dmg "${dmg}" "${notarize_dmg}"
+
+  local zip_status=0
+  wait "${ZIP_PID}" || zip_status=$?
+  ZIP_PID=""
+  if ((zip_status != 0)); then
+    exit "${zip_status}"
+  fi
   echo "built ${zip} and ${dmg} (${version} build ${build})"
 }
 
