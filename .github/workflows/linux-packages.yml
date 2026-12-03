@@ -17,24 +17,20 @@ permissions:
   contents: read
 
 jobs:
-  package:
-    strategy:
-      fail-fast: false
-      matrix:
-        include:
-          - runner: ubuntu-24.04
-            arch: x86_64
-          - runner: ubuntu-24.04-arm
-            arch: arm64
-    runs-on: ${{ matrix.runner }}
+  package-x86_64:
+    runs-on: ubuntu-24.04
     timeout-minutes: 20
     env:
       PKG_CONFIG_PATH: ${{ github.workspace }}/build/linux-layer-shell/install/lib/pkgconfig
       VERSION: ${{ inputs.version }}
+      CARGO_INCREMENTAL: 0
     steps:
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
         with:
+          fetch-depth: 0
           persist-credentials: false
+      - name: Restore git mtimes
+        run: python3 scripts/restore-git-mtimes.py
       - name: Normalize release tag
         run: |
           if [[ "${VERSION}" == *$'\n'* || ! "${VERSION}" =~ ^v?[0-9]+\.[0-9]+\.[0-9]+([-+][0-9A-Za-z.-]+)?$ ]]; then
@@ -45,20 +41,63 @@ jobs:
       - name: Install build and package verification dependencies
         run: |
           sudo apt-get update
-          sudo apt-get install -y build-essential cmake clang libclang-dev \
-            pkg-config libgtk-4-dev libadwaita-1-dev libasound2-dev libssl-dev \
+          sudo env DEBIAN_FRONTEND=noninteractive apt-get install -y \
+            --no-install-recommends \
+            build-essential cmake clang libclang-dev pkg-config \
+            libgtk-4-dev libadwaita-1-dev libasound2-dev libssl-dev \
             libx11-dev libxtst-dev libxkbcommon-dev libwayland-dev \
             wayland-protocols meson ninja-build desktop-file-utils \
-            rpm cpio zstd shellcheck xvfb dbus-daemon
-      - name: Install Rust
+            rpm cpio zstd shellcheck xvfb dbus-daemon ca-certificates curl
+      - name: Ensure Rust toolchain
+        id: rust
         run: |
-          rustup toolchain install 1.99.1 --profile minimal
-          rustup default 1.99.1
-      - name: Cache Rust
-        uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
+          if ! command -v rustc >/dev/null 2>&1 \
+            || ! printf '%s\n' "1.99" "$(rustc --version | awk '{print $2}')" | sort -VC; then
+            rustup toolchain install 1.99.1 --profile minimal
+            rustup default 1.99.1
+          fi
+          rustc_hash="$(rustc -vV | sha256sum | cut -c1-16)"
+          echo "rustc_hash=${rustc_hash}" >> "${GITHUB_OUTPUT}"
+      - name: Cache Linux tools (save on main)
+        if: github.ref == 'refs/heads/main'
+        uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
         with:
-          shared-key: linux-packages-${{ matrix.arch }}
-          workspaces: '. -> build/linux-target'
+          path: |
+            build/linux-layer-shell/install
+            build/tools
+          key: linux-tools-v1-x86_64-${{ hashFiles('scripts/build-linux-layer-shell.sh', 'scripts/package-linux.py') }}
+      - name: Restore Linux tools cache
+        if: github.ref != 'refs/heads/main'
+        uses: actions/cache/restore@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
+        with:
+          path: |
+            build/linux-layer-shell/install
+            build/tools
+          key: linux-tools-v1-x86_64-${{ hashFiles('scripts/build-linux-layer-shell.sh', 'scripts/package-linux.py') }}
+      - name: Cache Rust release build (save on main)
+        if: github.ref == 'refs/heads/main'
+        uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
+        with:
+          path: |
+            ~/.cargo/registry/index
+            ~/.cargo/registry/cache
+            ~/.cargo/git/db
+            build/linux-target/release
+          key: linux-release-rust-v1-x86_64-${{ steps.rust.outputs.rustc_hash }}-${{ hashFiles('Cargo.lock') }}-${{ hashFiles('Cargo.toml', 'crates/**/Cargo.toml', 'crates/**/src/**', 'shell/linux/Cargo.toml', 'shell/linux/src/**', 'scripts/package-linux.py') }}
+          restore-keys: |
+            linux-release-rust-v1-x86_64-${{ steps.rust.outputs.rustc_hash }}-${{ hashFiles('Cargo.lock') }}-
+      - name: Restore Rust release build cache
+        if: github.ref != 'refs/heads/main'
+        uses: actions/cache/restore@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
+        with:
+          path: |
+            ~/.cargo/registry/index
+            ~/.cargo/registry/cache
+            ~/.cargo/git/db
+            build/linux-target/release
+          key: linux-release-rust-v1-x86_64-${{ steps.rust.outputs.rustc_hash }}-${{ hashFiles('Cargo.lock') }}-${{ hashFiles('Cargo.toml', 'crates/**/Cargo.toml', 'crates/**/src/**', 'shell/linux/Cargo.toml', 'shell/linux/src/**', 'scripts/package-linux.py') }}
+          restore-keys: |
+            linux-release-rust-v1-x86_64-${{ steps.rust.outputs.rustc_hash }}-${{ hashFiles('Cargo.lock') }}-
       - name: Build private GTK4 Layer Shell
         run: scripts/build-linux-layer-shell.sh
       - name: Check packaging scripts
@@ -72,7 +111,8 @@ jobs:
         run: python3 scripts/test-linux-packages.py "${VERSION}"
       - name: Install Debian package
         run: |
-          sudo apt-get install -y ./build/linux/*.deb
+          sudo env DEBIAN_FRONTEND=noninteractive apt-get install -y \
+            --no-install-recommends ./build/linux/*.deb
           test "$(/usr/bin/onda --version)" = "Onda ${VERSION}"
       - name: Smoke-test the installed desktop app
         run: |
@@ -81,7 +121,7 @@ jobs:
             python3 scripts/test-linux-package-launch.py /usr/bin/onda
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
-          name: onda-linux-${{ matrix.arch }}
+          name: onda-linux-x86_64
           path: |
             build/linux/*.deb
             build/linux/*.rpm
@@ -91,17 +131,123 @@ jobs:
           retention-days: 1
           if-no-files-found: error
 
-  install-rpm:
-    needs: package
-    strategy:
-      fail-fast: false
-      matrix:
-        include:
-          - runner: ubuntu-24.04
-            arch: x86_64
-          - runner: ubuntu-24.04-arm
-            arch: arm64
-    runs-on: ${{ matrix.runner }}
+  package-arm64:
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 20
+    env:
+      PKG_CONFIG_PATH: ${{ github.workspace }}/build/linux-layer-shell/install/lib/pkgconfig
+      VERSION: ${{ inputs.version }}
+      CARGO_INCREMENTAL: 0
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Restore git mtimes
+        run: python3 scripts/restore-git-mtimes.py
+      - name: Normalize release tag
+        run: |
+          if [[ "${VERSION}" == *$'\n'* || ! "${VERSION}" =~ ^v?[0-9]+\.[0-9]+\.[0-9]+([-+][0-9A-Za-z.-]+)?$ ]]; then
+            echo "::error::Invalid VERSION input" >&2
+            exit 1
+          fi
+          echo "VERSION=${VERSION#v}" >> "${GITHUB_ENV}"
+      - name: Install build and package verification dependencies
+        run: |
+          sudo apt-get update
+          sudo env DEBIAN_FRONTEND=noninteractive apt-get install -y \
+            --no-install-recommends \
+            build-essential cmake clang libclang-dev pkg-config \
+            libgtk-4-dev libadwaita-1-dev libasound2-dev libssl-dev \
+            libx11-dev libxtst-dev libxkbcommon-dev libwayland-dev \
+            wayland-protocols meson ninja-build desktop-file-utils \
+            rpm cpio zstd shellcheck xvfb dbus-daemon ca-certificates curl
+      - name: Ensure Rust toolchain
+        id: rust
+        run: |
+          if ! command -v rustc >/dev/null 2>&1 \
+            || ! printf '%s\n' "1.99" "$(rustc --version | awk '{print $2}')" | sort -VC; then
+            rustup toolchain install 1.99.1 --profile minimal
+            rustup default 1.99.1
+          fi
+          rustc_hash="$(rustc -vV | sha256sum | cut -c1-16)"
+          echo "rustc_hash=${rustc_hash}" >> "${GITHUB_OUTPUT}"
+      - name: Cache Linux tools (save on main)
+        if: github.ref == 'refs/heads/main'
+        uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
+        with:
+          path: |
+            build/linux-layer-shell/install
+            build/tools
+          key: linux-tools-v1-arm64-${{ hashFiles('scripts/build-linux-layer-shell.sh', 'scripts/package-linux.py') }}
+      - name: Restore Linux tools cache
+        if: github.ref != 'refs/heads/main'
+        uses: actions/cache/restore@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
+        with:
+          path: |
+            build/linux-layer-shell/install
+            build/tools
+          key: linux-tools-v1-arm64-${{ hashFiles('scripts/build-linux-layer-shell.sh', 'scripts/package-linux.py') }}
+      - name: Cache Rust release build (save on main)
+        if: github.ref == 'refs/heads/main'
+        uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
+        with:
+          path: |
+            ~/.cargo/registry/index
+            ~/.cargo/registry/cache
+            ~/.cargo/git/db
+            build/linux-target/release
+          key: linux-release-rust-v1-arm64-${{ steps.rust.outputs.rustc_hash }}-${{ hashFiles('Cargo.lock') }}-${{ hashFiles('Cargo.toml', 'crates/**/Cargo.toml', 'crates/**/src/**', 'shell/linux/Cargo.toml', 'shell/linux/src/**', 'scripts/package-linux.py') }}
+          restore-keys: |
+            linux-release-rust-v1-arm64-${{ steps.rust.outputs.rustc_hash }}-${{ hashFiles('Cargo.lock') }}-
+      - name: Restore Rust release build cache
+        if: github.ref != 'refs/heads/main'
+        uses: actions/cache/restore@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
+        with:
+          path: |
+            ~/.cargo/registry/index
+            ~/.cargo/registry/cache
+            ~/.cargo/git/db
+            build/linux-target/release
+          key: linux-release-rust-v1-arm64-${{ steps.rust.outputs.rustc_hash }}-${{ hashFiles('Cargo.lock') }}-${{ hashFiles('Cargo.toml', 'crates/**/Cargo.toml', 'crates/**/src/**', 'shell/linux/Cargo.toml', 'shell/linux/src/**', 'scripts/package-linux.py') }}
+          restore-keys: |
+            linux-release-rust-v1-arm64-${{ steps.rust.outputs.rustc_hash }}-${{ hashFiles('Cargo.lock') }}-
+      - name: Build private GTK4 Layer Shell
+        run: scripts/build-linux-layer-shell.sh
+      - name: Check packaging scripts
+        run: |
+          shellcheck scripts/build-linux-layer-shell.sh \
+            shell/linux/packaging/install.sh
+          desktop-file-validate shell/linux/com.rselbach.onda.desktop
+      - name: Build packages
+        run: python3 scripts/package-linux.py "${VERSION}"
+      - name: Verify all package payloads and archive installation
+        run: python3 scripts/test-linux-packages.py "${VERSION}"
+      - name: Install Debian package
+        run: |
+          sudo env DEBIAN_FRONTEND=noninteractive apt-get install -y \
+            --no-install-recommends ./build/linux/*.deb
+          test "$(/usr/bin/onda --version)" = "Onda ${VERSION}"
+      - name: Smoke-test the installed desktop app
+        run: |
+          xvfb-run -a dbus-run-session \
+            --config-file=shell/linux/tests/dbus-session.conf -- \
+            python3 scripts/test-linux-package-launch.py /usr/bin/onda
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: onda-linux-arm64
+          path: |
+            build/linux/*.deb
+            build/linux/*.rpm
+            build/linux/*.pkg.tar.zst
+            build/linux/*.tar.gz
+            build/linux/*.sha256
+          retention-days: 1
+          if-no-files-found: error
+
+  install-rpm-x86_64:
+    needs: package-x86_64
+    runs-on: ubuntu-24.04
     timeout-minutes: 10
     container: fedora:44
     env:
@@ -110,14 +256,46 @@ jobs:
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
         with:
           persist-credentials: false
+          sparse-checkout: |
+            scripts/test-linux-package-launch.py
+            shell/linux/tests/dbus-session.conf
       - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
         with:
-          name: onda-linux-${{ matrix.arch }}
+          name: onda-linux-x86_64
           path: packages
       - name: Install RPM and its runtime dependencies on Fedora
         run: |
-          dnf install -y ./packages/*.rpm python3 xorg-x11-server-Xvfb \
-            dbus-daemon xorg-x11-xauth
+          dnf install -y --setopt=install_weak_deps=False --setopt=tsflags=nodocs \
+            ./packages/*.rpm python3 xorg-x11-server-Xvfb dbus-daemon xorg-x11-xauth
+          test "$(/usr/bin/onda --version)" = "Onda ${VERSION#v}"
+      - name: Smoke-test the installed desktop app
+        run: |
+          xvfb-run -a dbus-run-session \
+            --config-file=shell/linux/tests/dbus-session.conf -- \
+            python3 scripts/test-linux-package-launch.py /usr/bin/onda
+
+  install-rpm-arm64:
+    needs: package-arm64
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 10
+    container: fedora:44
+    env:
+      VERSION: ${{ inputs.version }}
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+        with:
+          persist-credentials: false
+          sparse-checkout: |
+            scripts/test-linux-package-launch.py
+            shell/linux/tests/dbus-session.conf
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+        with:
+          name: onda-linux-arm64
+          path: packages
+      - name: Install RPM and its runtime dependencies on Fedora
+        run: |
+          dnf install -y --setopt=install_weak_deps=False --setopt=tsflags=nodocs \
+            ./packages/*.rpm python3 xorg-x11-server-Xvfb dbus-daemon xorg-x11-xauth
           test "$(/usr/bin/onda --version)" = "Onda ${VERSION#v}"
       - name: Smoke-test the installed desktop app
         run: |
@@ -126,7 +304,7 @@ jobs:
             python3 scripts/test-linux-package-launch.py /usr/bin/onda
 
   install-archlinux:
-    needs: package
+    needs: package-x86_64
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     container: archlinux:base
@@ -135,18 +313,21 @@ jobs:
     steps:
       - name: Prepare Arch test environment
         run: |
-          pacman -Syu --noconfirm --needed git python xorg-server-xvfb \
-            xorg-xauth dbus
+          pacman -Syu --noconfirm --noprogressbar --needed git python \
+            xorg-server-xvfb xorg-xauth dbus
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
         with:
           persist-credentials: false
+          sparse-checkout: |
+            scripts/test-linux-package-launch.py
+            shell/linux/tests/dbus-session.conf
       - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
         with:
           name: onda-linux-x86_64
           path: packages
       - name: Install Arch package and its runtime dependencies
         run: |
-          pacman -U --noconfirm ./packages/*.pkg.tar.zst
+          pacman -U --noconfirm --noprogressbar ./packages/*.pkg.tar.zst
           test "$(/usr/bin/onda --version)" = "Onda ${VERSION#v}"
           test "$(cat /usr/lib/onda/package-kind)" = "pkg.tar.zst"
       - name: Smoke-test the installed desktop app
