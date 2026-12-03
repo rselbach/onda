@@ -69,7 +69,7 @@ jobs:
                 run_linux=true
                 run_linux_packages=true
                 ;;
-              Cargo.toml | Cargo.lock | assets/* | .github/workflows/ci.yml)
+              Cargo.toml | Cargo.lock | assets/* | .github/workflows/ci.yml | scripts/restore-git-mtimes.py)
                 run_macos=true
                 run_linux=true
                 run_linux_packages=true
@@ -167,7 +167,11 @@ jobs:
       - name: Checkout
         uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
         with:
+          fetch-depth: 0
           persist-credentials: false
+
+      - name: Restore git mtimes
+        run: python3 scripts/restore-git-mtimes.py
 
       - name: Swift format
         run: swiftformat --lint .
@@ -175,12 +179,27 @@ jobs:
       - name: Set deployment target
         run: |
           target="$(/usr/libexec/PlistBuddy -c 'Print :LSMinimumSystemVersion' shell/macos/Info.plist)"
-          echo "MACOSX_DEPLOYMENT_TARGET=${target}" >> "${GITHUB_ENV}"
+          sdk_build="$(xcrun --sdk macosx --show-sdk-build-version)"
+          {
+            echo "MACOSX_DEPLOYMENT_TARGET=${target}"
+            echo "MACOSX_SDK_BUILD=${sdk_build}"
+          } >> "${GITHUB_ENV}"
 
-      - name: Install Rust
+      - name: Ensure Rust toolchain
+        id: rust
         run: |
-          rustup toolchain install stable --profile minimal --component clippy
-          rustup default stable
+          if ! command -v rustc >/dev/null 2>&1 || ! python3 -c '
+          import subprocess, sys
+          ver = subprocess.check_output(["rustc", "--version"], text=True).split()[1].split("-")[0]
+          parts = tuple(map(int, ver.split(".")[:2]))
+          sys.exit(0 if parts >= (1, 99) else 1)
+          '; then
+            rustup toolchain install stable --profile minimal
+            rustup default stable
+          fi
+          cargo clippy --version >/dev/null 2>&1 || rustup component add clippy
+          rustc_hash="$(rustc -vV | shasum -a 256 | cut -c1-16)"
+          echo "rustc_hash=${rustc_hash}" >> "${GITHUB_OUTPUT}"
 
       - name: Cache Rust
         uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
@@ -222,8 +241,56 @@ jobs:
       - name: Swift tests
         run: swift test --package-path shell/macos --arch arm64
 
+      - name: Cache release Rust
+        if: github.event_name == 'push'
+        id: release-rust-cache
+        uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
+        with:
+          path: |
+            ~/.cargo/registry/index
+            ~/.cargo/registry/cache
+            ~/.cargo/git/db
+            build/macos-release-target/release
+          key: macos-release-rust-v1-${{ steps.rust.outputs.rustc_hash }}-${{ env.MACOSX_DEPLOYMENT_TARGET }}-${{ hashFiles('Cargo.lock') }}-${{ hashFiles('Cargo.toml', 'crates/**/Cargo.toml', 'crates/**/src/**') }}
+          restore-keys: |
+            macos-release-rust-v1-${{ steps.rust.outputs.rustc_hash }}-${{ env.MACOSX_DEPLOYMENT_TARGET }}-${{ hashFiles('Cargo.lock') }}-
+
+      - name: Cache uniffi-bindgen
+        if: github.event_name == 'push'
+        id: uniffi-bindgen-cache
+        uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
+        with:
+          path: build/tools/uniffi-bindgen
+          key: uniffi-bindgen-v1-${{ runner.os }}-${{ runner.arch }}-${{ steps.rust.outputs.rustc_hash }}-${{ hashFiles('Cargo.lock', 'crates/uniffi-bindgen/**') }}
+
+      - name: Build uniffi-bindgen
+        if: github.event_name == 'push' && steps.uniffi-bindgen-cache.outputs.cache-hit != 'true'
+        run: |
+          CARGO_TARGET_DIR="${GITHUB_WORKSPACE}/build/macos-release-target" \
+            CARGO_INCREMENTAL=0 \
+            cargo build --locked --release -p uniffi-bindgen
+          mkdir -p build/tools
+          cp build/macos-release-target/release/uniffi-bindgen build/tools/uniffi-bindgen
+
+      - name: Cache release SwiftPM
+        if: github.event_name == 'push'
+        id: swiftpm-release-cache
+        uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
+        with:
+          path: |
+            shell/macos/.build-release
+            shell/macos/Generated/OndaFFI.xcframework
+            shell/macos/Sources/OndaCore/Generated/onda_ffi.swift
+          key: swiftpm-release-v1-${{ runner.os }}-${{ runner.arch }}-${{ env.MACOSX_DEPLOYMENT_TARGET }}-${{ env.MACOSX_SDK_BUILD }}-${{ hashFiles('shell/macos/Package.swift', 'shell/macos/Package.resolved', 'shell/macos/Sources/**', 'crates/onda-ffi/**') }}
+          restore-keys: |
+            swiftpm-release-v1-${{ runner.os }}-${{ runner.arch }}-${{ env.MACOSX_DEPLOYMENT_TARGET }}-${{ env.MACOSX_SDK_BUILD }}-
+
       - name: App bundle (release)
         if: github.event_name == 'push'
         env:
           SIGNING_IDENTITY: '-'
+          CARGO_TARGET_DIR: ${{ github.workspace }}/build/macos-release-target
+          CARGO_INCREMENTAL: 0
+          SWIFTPM_SCRATCH_PATH: ${{ github.workspace }}/shell/macos/.build-release
+          UNIFFI_BINDGEN: ${{ github.workspace }}/build/tools/uniffi-bindgen
         run: scripts/bundle-app.sh release

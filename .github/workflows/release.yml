@@ -132,6 +132,64 @@ jobs:
           retention-days: 1
           if-no-files-found: error
 
+  update-tool:
+    needs: check-tag
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+    env:
+      CARGO_INCREMENTAL: 0
+    steps:
+      - name: Checkout
+        uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Restore git mtimes
+        run: python3 scripts/restore-git-mtimes.py
+
+      - name: Ensure Rust toolchain
+        id: rust
+        run: |
+          if ! command -v rustc >/dev/null 2>&1 || ! python3 -c '
+          import subprocess, sys
+          ver = subprocess.check_output(["rustc", "--version"], text=True).split()[1].split("-")[0]
+          parts = tuple(map(int, ver.split(".")[:2]))
+          sys.exit(0 if parts >= (1, 99) else 1)
+          '; then
+            rustup toolchain install stable --profile minimal
+            rustup default stable
+          fi
+          rustc_hash="$(rustc -vV | sha256sum | cut -c1-16)"
+          echo "rustc_hash=${rustc_hash}" >> "${GITHUB_OUTPUT}"
+
+      - name: Restore Rust cache
+        uses: actions/cache/restore@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
+        with:
+          path: |
+            ~/.cargo/registry/index
+            ~/.cargo/registry/cache
+            ~/.cargo/git/db
+            target/release
+          key: update-tool-rust-v1-${{ steps.rust.outputs.rustc_hash }}-${{ hashFiles('Cargo.lock') }}-${{ hashFiles('Cargo.toml', 'crates/onda-domain/**', 'crates/onda-update/**') }}
+          restore-keys: |
+            update-tool-rust-v1-${{ steps.rust.outputs.rustc_hash }}-${{ hashFiles('Cargo.lock') }}-
+
+      # the feed signer shares the app's verifier (crates/onda-update), and
+      # signs Sparkle's format too, so no Sparkle tooling is needed
+      - name: Build the update tool
+        run: cargo build --locked --release -p onda-update --bin onda-update-tool
+
+      - name: Upload update tool
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: onda-update-tool
+          path: target/release/onda-update-tool
+          retention-days: 1
+          if-no-files-found: error
+
   macos:
     needs: check-tag
     runs-on: xcode-27
@@ -139,35 +197,73 @@ jobs:
     permissions:
       contents: read
     environment: release
+    env:
+      CARGO_INCREMENTAL: 0
+      CARGO_TARGET_DIR: ${{ github.workspace }}/build/macos-release-target
+      SWIFTPM_SCRATCH_PATH: ${{ github.workspace }}/shell/macos/.build-release
+      UNIFFI_BINDGEN: ${{ github.workspace }}/build/tools/uniffi-bindgen
     steps:
       - name: Checkout
         uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
         with:
+          fetch-depth: 0
           persist-credentials: false
+
+      - name: Restore git mtimes
+        run: python3 scripts/restore-git-mtimes.py
 
       - name: Set deployment target
         run: |
           target="$(/usr/libexec/PlistBuddy -c 'Print :LSMinimumSystemVersion' shell/macos/Info.plist)"
-          echo "MACOSX_DEPLOYMENT_TARGET=${target}" >> "${GITHUB_ENV}"
+          sdk_build="$(xcrun --sdk macosx --show-sdk-build-version)"
+          {
+            echo "MACOSX_DEPLOYMENT_TARGET=${target}"
+            echo "MACOSX_SDK_BUILD=${sdk_build}"
+          } >> "${GITHUB_ENV}"
 
-      - name: Install Rust
+      - name: Ensure Rust toolchain
+        id: rust
         run: |
-          rustup toolchain install stable --profile minimal
-          rustup default stable
+          if ! command -v rustc >/dev/null 2>&1 || ! python3 -c '
+          import subprocess, sys
+          ver = subprocess.check_output(["rustc", "--version"], text=True).split()[1].split("-")[0]
+          parts = tuple(map(int, ver.split(".")[:2]))
+          sys.exit(0 if parts >= (1, 99) else 1)
+          '; then
+            rustup toolchain install stable --profile minimal
+            rustup default stable
+          fi
+          rustc_hash="$(rustc -vV | shasum -a 256 | cut -c1-16)"
+          echo "rustc_hash=${rustc_hash}" >> "${GITHUB_OUTPUT}"
 
-      - name: Cache Rust
-        uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
+      - name: Restore Rust cache
+        uses: actions/cache/restore@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
         with:
-          shared-key: macos-rust
-          env-vars: MACOSX_DEPLOYMENT_TARGET
-
-      - name: Cache SwiftPM
-        uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
-        with:
-          path: shell/macos/.build
-          key: swiftpm-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('shell/macos/Package.swift', 'shell/macos/Package.resolved') }}
+          path: |
+            ~/.cargo/registry/index
+            ~/.cargo/registry/cache
+            ~/.cargo/git/db
+            build/macos-release-target/release
+          key: macos-release-rust-v1-${{ steps.rust.outputs.rustc_hash }}-${{ env.MACOSX_DEPLOYMENT_TARGET }}-${{ hashFiles('Cargo.lock') }}-${{ hashFiles('Cargo.toml', 'crates/**/Cargo.toml', 'crates/**/src/**') }}
           restore-keys: |
-            swiftpm-${{ runner.os }}-${{ runner.arch }}-
+            macos-release-rust-v1-${{ steps.rust.outputs.rustc_hash }}-${{ env.MACOSX_DEPLOYMENT_TARGET }}-${{ hashFiles('Cargo.lock') }}-
+
+      - name: Restore uniffi-bindgen cache
+        uses: actions/cache/restore@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
+        with:
+          path: build/tools/uniffi-bindgen
+          key: uniffi-bindgen-v1-${{ runner.os }}-${{ runner.arch }}-${{ steps.rust.outputs.rustc_hash }}-${{ hashFiles('Cargo.lock', 'crates/uniffi-bindgen/**') }}
+
+      - name: Restore SwiftPM cache
+        uses: actions/cache/restore@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
+        with:
+          path: |
+            shell/macos/.build-release
+            shell/macos/Generated/OndaFFI.xcframework
+            shell/macos/Sources/OndaCore/Generated/onda_ffi.swift
+          key: swiftpm-release-v1-${{ runner.os }}-${{ runner.arch }}-${{ env.MACOSX_DEPLOYMENT_TARGET }}-${{ env.MACOSX_SDK_BUILD }}-${{ hashFiles('shell/macos/Package.swift', 'shell/macos/Package.resolved', 'shell/macos/Sources/**', 'crates/onda-ffi/**') }}
+          restore-keys: |
+            swiftpm-release-v1-${{ runner.os }}-${{ runner.arch }}-${{ env.MACOSX_DEPLOYMENT_TARGET }}-${{ env.MACOSX_SDK_BUILD }}-
 
       - name: Show toolchains
         run: |
@@ -250,7 +346,7 @@ jobs:
           fi
 
   publish:
-    needs: [linux, macos, release-notes]
+    needs: [linux, macos, release-notes, update-tool]
     runs-on: ubuntu-latest
     timeout-minutes: 15
     permissions:
@@ -261,7 +357,7 @@ jobs:
       - name: Checkout
         uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
         with:
-          fetch-depth: 0
+          sparse-checkout: shell/macos/Info.plist
           persist-credentials: false
 
       - name: Validate required secrets
@@ -273,25 +369,19 @@ jobs:
             exit 1
           fi
 
-      - name: Install Rust
-        run: |
-          rustup toolchain install stable --profile minimal
-          rustup default stable
-
-      - name: Cache Rust
-        uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
-        with:
-          shared-key: release-update-tool
-
-      # the feed signer shares the app's verifier (crates/onda-update), and
-      # signs Sparkle's format too, so no Sparkle tooling is needed
-      - name: Build the update tool
-        run: cargo build --locked --release -p onda-update --bin onda-update-tool
-
       - name: Set version
         id: version
         run: |
           echo "version=${GITHUB_REF_NAME#v}" >>"${GITHUB_OUTPUT}"
+
+      - name: Download update tool
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+        with:
+          name: onda-update-tool
+          path: ${{ runner.temp }}/update-tool
+
+      - name: Make update tool executable
+        run: chmod +x "${RUNNER_TEMP}/update-tool/onda-update-tool"
 
       - name: Download macOS release artifacts
         uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
@@ -328,7 +418,7 @@ jobs:
           SIGNING_KEY: ${{ secrets.SPARKLE_EDDSA_PRIVATE_KEY }}
         run: |
           dmg="build/Onda-${VERSION}.dmg"
-          tool="target/release/onda-update-tool"
+          tool="${RUNNER_TEMP}/update-tool/onda-update-tool"
           signature="$("${tool}" sparkle-signature "${dmg}" <<<"${SIGNING_KEY}")"
           if [[ ! "${signature}" =~ ^sparkle:edSignature=\".+\"\ length=\"[0-9]+\"$ ]]; then
             echo "::error::unexpected sparkle-signature output"
@@ -371,7 +461,7 @@ jobs:
           dmg="Onda-${VERSION}.dmg"
           minimum_os="$(python3 -c 'import plistlib; print(plistlib.load(open("shell/macos/Info.plist", "rb"))["LSMinimumSystemVersion"])')"
           mkdir -p _site
-          target/release/onda-update-tool sign-feed \
+          "${RUNNER_TEMP}/update-tool/onda-update-tool" sign-feed \
             --version "${VERSION}" --build "${BUILD}" \
             --arch arm64 --minimum-os "${minimum_os}" \
             --published-at "$(date -u '+%Y-%m-%dT%H:%M:%SZ')" \
@@ -435,7 +525,7 @@ jobs:
           BUILD: ${{ github.run_number }}
         run: |
           for attempt in 1 2 3 4 5; do
-            if target/release/onda-update-tool verify-feed _site/update.json \
+            if "${RUNNER_TEMP}/update-tool/onda-update-tool" verify-feed _site/update.json \
               --version "${VERSION}" --build "${BUILD}" --arch arm64 --download; then
               exit 0
             fi
@@ -469,6 +559,7 @@ jobs:
     steps:
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
         with:
+          sparse-checkout: scripts/verify-published-feeds.py
           persist-credentials: false
       - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
         with:
