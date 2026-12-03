@@ -219,7 +219,7 @@ mod tests {
         wait_for(|| status() == "Control+Alt+Space");
         assert_eq!(keycaps(page), ["Ctrl", "Alt", "Space"]);
         assert!(text_visible(page, "Current shortcut: Ctrl+Alt+Space"));
-        assert!(text_visible(page, "like a gremlin. Your desktop keeps"));
+        wait_for(|| text_visible(page, "like a gremlin. Your desktop keeps"));
         let record = button(page, "Record Shortcut");
         let cancel = button(page, "Cancel");
         let recording = || record.label().as_deref() == Some("Press shortcut...");
