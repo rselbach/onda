@@ -3021,6 +3021,12 @@ async fn win_5_the_checklist_has_a_row_per_permission_the_platform_has() {
             want_rows: vec![SpeechModel],
             want_titles: vec!["Speech Model"],
         },
+        Case {
+            name: "Linux with paste portal",
+            platform: Platform::linux_with_paste_permission(),
+            want_rows: vec![Accessibility, SpeechModel],
+            want_titles: vec!["Paste Access", "Speech Model"],
+        },
     ];
     for tc in cases {
         let h = Harness::on_platform(tc.platform, |_| {}).await;
@@ -4064,4 +4070,156 @@ async fn app_11_disabling_history_cancels_pending_retention_dialog() {
         lock(&h.settings.settings).history_retention,
         HistoryRetention::Month
     );
+}
+
+#[tokio::test(start_paused = true)]
+async fn linux_paste_portal_onboarding_and_getting_started_request_in_place() {
+    use onda_app::views::OnboardingContent;
+    use onda_domain::onboarding::{OnboardingFlags, OnboardingStep};
+    use onda_domain::setup::{PermissionFix, SetupAction, SetupStepId, SetupStepStatus};
+
+    let h = Harness::build_on(None, Platform::linux_with_paste_permission(), |s| {
+        s.onboarding = OnboardingFlags::default();
+    });
+    *lock(&h.models.downloaded) = vec![V2];
+    h.permissions
+        .accessibility
+        .store(false, std::sync::atomic::Ordering::SeqCst);
+    h.app.ui_ready();
+    sleep(800).await;
+
+    h.app.onboarding_continue();
+    sleep(10).await;
+    h.app.onboarding_select_language(en());
+    sleep(10).await;
+    h.app.onboarding_continue();
+    sleep(10).await;
+    h.app.onboarding_continue();
+    sleep(10).await;
+    let view = onboarding(&h);
+    assert_eq!(view.step, OnboardingStep::Permissions);
+    assert!(!view.primary_enabled);
+    assert_eq!(
+        view.hint.as_deref(),
+        Some("Allow paste access or choose clipboard output")
+    );
+    let OnboardingContent::Permissions {
+        typing_access,
+        clipboard_link,
+        ..
+    } = view.content
+    else {
+        panic!("expected Permissions step");
+    };
+    assert_eq!(typing_access.title, "Paste Access");
+    assert!(!typing_access.granted);
+    assert_eq!(
+        typing_access
+            .button
+            .as_ref()
+            .map(|b| (b.title.as_str(), b.fix)),
+        Some(("Allow", PermissionFix::RequestTypingAccess))
+    );
+    assert_eq!(clipboard_link.as_deref(), Some("Use the clipboard instead"));
+
+    // Blocked while Paste Access is missing.
+    h.app.onboarding_continue();
+    sleep(1).await;
+    assert_eq!(onboarding(&h).step, OnboardingStep::Permissions);
+
+    // Hold the prompt while a concurrent permission refresh runs so we verify
+    // that the post-prompt grant is not dropped as stale.
+    struct ReleaseOnDrop(Arc<common::Hold>);
+    impl Drop for ReleaseOnDrop {
+        fn drop(&mut self) {
+            self.0.release();
+        }
+    }
+    let hold = common::Hold::new();
+    let release = ReleaseOnDrop(hold.clone());
+    *lock(&h.permissions.hold_request) = Some(hold.clone());
+    h.app.fix_permission(PermissionFix::RequestTypingAccess);
+    common::eventually("paste access prompt started", || hold.started()).await;
+    let reads_before = h
+        .permissions
+        .trust_reads
+        .load(std::sync::atomic::Ordering::SeqCst);
+    h.app.app_became_active();
+    common::eventually("concurrent permission refresh ran", || {
+        h.permissions
+            .trust_reads
+            .load(std::sync::atomic::Ordering::SeqCst)
+            > reads_before
+    })
+    .await;
+    drop(release);
+    common::eventually("paste access granted", || onboarding(&h).primary_enabled).await;
+
+    assert_eq!(
+        h.log.with("permissions:request-typing-access").len(),
+        1,
+        "RequestTypingAccess invokes Permissions::request_typing_access"
+    );
+    let view = onboarding(&h);
+    assert!(view.primary_enabled);
+    assert_eq!(view.hint, None);
+    let OnboardingContent::Permissions {
+        typing_access,
+        clipboard_link,
+        ..
+    } = view.content
+    else {
+        panic!("expected Permissions step");
+    };
+    assert!(typing_access.granted);
+    assert_eq!(typing_access.button, None);
+    assert_eq!(clipboard_link, None);
+
+    h.app.onboarding_continue();
+    sleep(10).await;
+    assert_eq!(onboarding(&h).step, OnboardingStep::Hotkey);
+    h.app.onboarding_continue();
+    sleep(10).await;
+    assert_eq!(onboarding(&h).step, OnboardingStep::Ready);
+
+    // Also verify Getting Started SetupAction::RequestTypingAccess.
+    h.permissions
+        .accessibility
+        .store(false, std::sync::atomic::Ordering::SeqCst);
+    h.app.page_appeared(MainWindowSection::GettingStarted);
+    sleep(10).await;
+    let getting_started = || {
+        h.last(|e| match e {
+            Event::GettingStartedChanged(page) => Some(*page),
+            _ => None,
+        })
+        .expect("Getting Started")
+    };
+    let page = getting_started();
+    let paste_row = page
+        .steps
+        .iter()
+        .find(|s| s.step == SetupStepId::Accessibility)
+        .expect("Paste Access checklist row");
+    assert_eq!(paste_row.status, SetupStepStatus::NeedsAction);
+    assert_eq!(
+        paste_row
+            .button
+            .as_ref()
+            .map(|b| (b.title.as_str(), b.action)),
+        Some(("Allow", SetupAction::RequestTypingAccess))
+    );
+
+    h.app.setup_action(SetupAction::RequestTypingAccess);
+    common::eventually("setup action requested typing access", || {
+        h.log.with("permissions:request-typing-access").len() == 2
+    })
+    .await;
+    common::eventually("setup checklist marked Paste Access complete", || {
+        getting_started()
+            .steps
+            .iter()
+            .any(|s| s.step == SetupStepId::Accessibility && s.status == SetupStepStatus::Complete)
+    })
+    .await;
 }

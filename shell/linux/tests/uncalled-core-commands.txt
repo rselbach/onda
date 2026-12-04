@@ -8,9 +8,7 @@
 # <command> never <why Linux never needs it>
 
 begin_hotkey_capture             never the record button toggles the capture, as on macOS
-fix_permission                   never Linux has no privacy permission to fix
 flush_events                     never a barrier for the core's own tests
-onboarding_use_clipboard         never the link sits on the Permissions step, which Linux does not have
 open_keyboard_settings           never it sits next to the Fn warning, and Linux has no Fn shortcuts
 open_login_items                 never Linux autostart needs no approval, so the caption never offers it
 press_dictation_hotkey           never the CLI simulates a press while Linux sends real hotkey events to on_hotkey_event

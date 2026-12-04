@@ -7,7 +7,6 @@ pub mod keys;
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
-use ashpd::WindowIdentifier;
 use ashpd::desktop::global_shortcuts::{GlobalShortcuts, NewShortcut};
 use futures_util::StreamExt;
 use onda_app::{HotkeyEvent, ports::HotkeySource};
@@ -397,7 +396,7 @@ async fn portal(
         let mut signals = portal.receive_all_signals().await?;
         let mut closed = session.receive_closed().await?;
         let shortcuts = [NewShortcut::new(shortcut_id.clone(), "Dictate with Onda").preferred_trigger(trigger.as_str())];
-        let parent = DialogParent::ask(events).await;
+        let parent = super::portal::DialogParent::ask(events).await;
         let bound = tokio::select! {
             result = portal.bind_shortcuts(&session, &shortcuts, parent.as_ref().map(|parent| &parent.window), Default::default()) => result?.response()?,
             _ = changes.changed() => return Ok(()),
@@ -475,42 +474,6 @@ async fn portal(
         Err(_) => tracing::debug!("timed out closing shortcut session"),
     }
     result
-}
-
-/// Onda's window as the parent of a dialog the desktop shows, which then
-/// opens above the window and not behind it. The window stays exported
-/// until this is dropped.
-struct DialogParent {
-    window: WindowIdentifier,
-    handle: String,
-    events: async_channel::Sender<Message>,
-}
-
-impl DialogParent {
-    /// `None` when the window is closed, and after a second without an
-    /// answer, so a silent display does not hold the shortcut back.
-    async fn ask(events: &async_channel::Sender<Message>) -> Option<Self> {
-        let (reply, handle) = tokio::sync::oneshot::channel();
-        send(events, Message::DialogParent(reply));
-        let handle = tokio::time::timeout(Duration::from_secs(1), handle)
-            .await
-            .ok()?
-            .ok()?;
-        Some(Self {
-            window: WindowIdentifier::from_xdg_foreign_exported(handle.clone()),
-            handle,
-            events: events.clone(),
-        })
-    }
-}
-
-impl Drop for DialogParent {
-    fn drop(&mut self) {
-        send(
-            &self.events,
-            Message::DialogParentReleased(std::mem::take(&mut self.handle)),
-        );
-    }
 }
 
 fn x11(

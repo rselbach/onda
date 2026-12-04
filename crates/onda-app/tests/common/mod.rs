@@ -228,6 +228,7 @@ pub struct FakePermissions {
     pub microphone: Mutex<MicrophonePermission>,
     pub grant_on_request: AtomicBool,
     pub accessibility: AtomicBool,
+    pub grant_typing_on_request: AtomicBool,
     pub trust_reads: AtomicU64,
     pub hold_request: Mutex<Option<Arc<Hold>>>,
 }
@@ -255,6 +256,17 @@ impl Permissions for FakePermissions {
     fn accessibility_trusted(&self) -> bool {
         self.trust_reads.fetch_add(1, Ordering::SeqCst);
         self.accessibility.load(Ordering::SeqCst)
+    }
+
+    fn request_typing_access(&self) -> bool {
+        self.log.push("permissions:request-typing-access");
+        let hold = lock(&self.hold_request).take();
+        if let Some(hold) = hold {
+            hold.wait();
+        }
+        let granted = self.grant_typing_on_request.load(Ordering::SeqCst);
+        self.accessibility.store(granted, Ordering::SeqCst);
+        granted
     }
 
     fn open_settings(&self, pane: PrivacyPane) {
@@ -1321,6 +1333,7 @@ impl Harness {
             microphone: Mutex::new(MicrophonePermission::Granted),
             grant_on_request: AtomicBool::new(true),
             accessibility: AtomicBool::new(true),
+            grant_typing_on_request: AtomicBool::new(true),
             trust_reads: AtomicU64::new(0),
             hold_request: Mutex::default(),
         });
@@ -1380,7 +1393,7 @@ impl Harness {
             restart_answer: Mutex::default(),
             files_error: Mutex::default(),
         });
-        let catalog = if platform == Platform::linux() {
+        let catalog = if platform.os_name == "Linux" {
             Catalog::gguf()
         } else {
             Catalog::new(system_speech.as_ref().map(|speech| speech.info()))

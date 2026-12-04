@@ -508,6 +508,7 @@ impl Onboarding {
             typing_access: typing_access_card(
                 env.accessibility_granted,
                 self.skipped_accessibility,
+                env.privacy_naming,
             ),
             clipboard_link: (!env.accessibility_granted
                 && !self.skipped_accessibility
@@ -615,7 +616,28 @@ fn microphone_card(microphone: MicrophonePermission) -> PermissionCard {
     }
 }
 
-fn typing_access_card(granted: bool, skipped: bool) -> PermissionCard {
+fn typing_access_card(granted: bool, skipped: bool, naming: PrivacyNaming) -> PermissionCard {
+    if naming.prompts_in_place() {
+        let (detail, button) = match (granted, skipped) {
+            (true, _) => (None, None),
+            (false, true) => (
+                Some("Transcripts go to the clipboard."),
+                Some(PermissionFix::RequestTypingAccess),
+            ),
+            (false, false) => (
+                Some(
+                    "Pastes transcripts into the app you're using. Your desktop will show a Remote Desktop prompt to allow keyboard access.",
+                ),
+                Some(PermissionFix::RequestTypingAccess),
+            ),
+        };
+        return PermissionCard {
+            title: "Paste Access",
+            detail,
+            granted,
+            button,
+        };
+    }
     let (detail, button) = match (granted, skipped) {
         (true, _) => (None, None),
         (false, true) => (
@@ -1090,6 +1112,11 @@ mod tests {
                 name: "Linux has no permission to grant",
                 platform: Platform::linux(),
                 want: vec![Welcome, Language, SpeechModel, Hotkey, Ready],
+            },
+            Case {
+                name: "Linux with paste portal keeps Permissions",
+                platform: Platform::linux_with_paste_permission(),
+                want: OnboardingStep::ALL.to_vec(),
             },
             Case {
                 name: "one permission is enough to keep the step",
@@ -2181,6 +2208,68 @@ mod tests {
                 tc.name
             );
         }
+    }
+
+    #[test]
+    fn onb_6_linux_paste_access_card_and_hint() {
+        let paste_env = |granted: bool| OnboardingEnv {
+            accessibility_granted: granted,
+            privacy_naming: PrivacyNaming::PasteAccess,
+            ..env()
+        };
+        let mut onboarding = Onboarding::open(
+            OnboardingOrigin::Automatic,
+            OnboardingFlags::default(),
+            Some("en".to_owned()),
+            Platform::linux_with_paste_permission(),
+            &Catalog::gguf(),
+        );
+        while onboarding.step() != OnboardingStep::Permissions {
+            onboarding.advance(&paste_env(false));
+        }
+
+        let missing = onboarding.permissions(&paste_env(false));
+        assert_eq!(missing.typing_access.title, "Paste Access");
+        assert_eq!(
+            missing.typing_access.detail,
+            Some(
+                "Pastes transcripts into the app you're using. Your desktop will show a Remote Desktop prompt to allow keyboard access."
+            )
+        );
+        assert!(!missing.typing_access.granted);
+        assert_eq!(
+            missing.typing_access.button,
+            Some(PermissionFix::RequestTypingAccess)
+        );
+        assert_eq!(
+            missing.typing_access.button.map(PermissionFix::title),
+            Some("Allow")
+        );
+        assert_eq!(missing.clipboard_link, Some("Use the clipboard instead"));
+        assert_eq!(
+            onboarding.continue_hint(&paste_env(false)).as_deref(),
+            Some("Allow paste access or choose clipboard output")
+        );
+
+        let granted = onboarding.permissions(&paste_env(true));
+        assert!(granted.typing_access.granted);
+        assert_eq!(granted.typing_access.detail, None);
+        assert_eq!(granted.typing_access.button, None);
+        assert_eq!(granted.clipboard_link, None);
+        assert_eq!(onboarding.continue_hint(&paste_env(true)), None);
+
+        assert_eq!(onboarding.use_clipboard_instead(), OutputMode::Clipboard);
+        let skipped = onboarding.permissions(&paste_env(false));
+        assert_eq!(
+            skipped.typing_access.detail,
+            Some("Transcripts go to the clipboard.")
+        );
+        assert_eq!(
+            skipped.typing_access.button,
+            Some(PermissionFix::RequestTypingAccess)
+        );
+        assert_eq!(skipped.clipboard_link, None);
+        assert_eq!(onboarding.continue_hint(&paste_env(false)), None);
     }
 
     #[test]

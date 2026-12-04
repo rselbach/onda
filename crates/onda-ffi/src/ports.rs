@@ -227,6 +227,8 @@ pub enum PrivacyNaming {
     Accessibility,
     /// "Device Control and Data Access" (macOS 27 and later).
     DeviceControlAndDataAccess,
+    /// "Paste Access" (Linux Wayland RemoteDesktop keyboard portal).
+    PasteAccess,
 }
 
 /// The login-item registry's raw status (macOS `SMAppService.Status`).

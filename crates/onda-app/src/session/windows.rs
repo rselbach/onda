@@ -732,14 +732,15 @@ impl Actor {
                 PermissionFix::OpenAccessibilitySettings => {
                     permissions.open_settings(PrivacyPane::Accessibility);
                 }
+                PermissionFix::RequestTypingAccess => {
+                    let _ = permissions.request_typing_access();
+                }
             }
-            Msg::Permissions {
-                generation,
-                snapshot: PermissionSnapshot {
-                    microphone: permissions.microphone(),
-                    accessibility: permissions.accessibility_trusted(),
-                },
-            }
+            let _ = generation;
+            Msg::PermissionFixed(PermissionSnapshot {
+                microphone: permissions.microphone(),
+                accessibility: permissions.accessibility_trusted(),
+            })
         }));
     }
 
@@ -748,6 +749,9 @@ impl Actor {
             SetupAction::RequestMicrophone => self.fix_permission(PermissionFix::RequestMicrophone),
             SetupAction::OpenAccessibilitySettings => {
                 self.fix_permission(PermissionFix::OpenAccessibilitySettings);
+            }
+            SetupAction::RequestTypingAccess => {
+                self.fix_permission(PermissionFix::RequestTypingAccess);
             }
             SetupAction::DownloadBaseModel => {
                 let selected = self.settings.selected_model;

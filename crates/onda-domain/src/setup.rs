@@ -73,6 +73,8 @@ pub enum SetupAction {
     RequestMicrophone,
     /// Trigger the Accessibility prompt, then open its settings pane.
     OpenAccessibilitySettings,
+    /// Show an in-place prompt for typing/paste access.
+    RequestTypingAccess,
     /// Download [`base_model_to_download`].
     DownloadBaseModel,
 }
@@ -217,15 +219,26 @@ fn accessibility_step(granted: bool, required: bool, naming: PrivacyNaming) -> S
         ),
         (true, true) => (
             SetupStepStatus::Complete,
-            "Onda can type transcriptions into the active app.",
+            if naming.prompts_in_place() {
+                "Onda can paste transcriptions into the active app."
+            } else {
+                "Onda can type transcriptions into the active app."
+            },
             None,
         ),
         (true, false) => (
             SetupStepStatus::NeedsAction,
             naming.allow_message(),
-            Some(SetupButton {
-                title: "Open Settings",
-                action: SetupAction::OpenAccessibilitySettings,
+            Some(if naming.prompts_in_place() {
+                SetupButton {
+                    title: "Allow",
+                    action: SetupAction::RequestTypingAccess,
+                }
+            } else {
+                SetupButton {
+                    title: "Open Settings",
+                    action: SetupAction::OpenAccessibilitySettings,
+                }
             }),
         ),
     };
@@ -304,13 +317,15 @@ pub enum PermissionFix {
     OpenMicrophoneSettings,
     /// Trigger the Accessibility prompt, then open its pane.
     OpenAccessibilitySettings,
+    /// Show an in-place prompt for typing/paste access.
+    RequestTypingAccess,
 }
 
 impl PermissionFix {
     /// Button title.
     pub fn title(self) -> &'static str {
         match self {
-            Self::RequestMicrophone => "Allow",
+            Self::RequestMicrophone | Self::RequestTypingAccess => "Allow",
             Self::OpenMicrophoneSettings | Self::OpenAccessibilitySettings => "Open Settings",
         }
     }
@@ -319,7 +334,7 @@ impl PermissionFix {
     /// System Settings (ONB-6). A system prompt needs no guide.
     pub fn settings_guide(self) -> Option<SettingsGuide> {
         match self {
-            Self::RequestMicrophone => None,
+            Self::RequestMicrophone | Self::RequestTypingAccess => None,
             // the list shows only apps that already asked
             Self::OpenMicrophoneSettings => Some(SettingsGuide {
                 hint: "Turn on Onda in the list in System Settings.",
@@ -397,23 +412,48 @@ pub fn microphone_row(microphone: MicrophonePermission) -> PermissionRow {
 /// permission and naming a lone-key hotkey its way. `needed` comes from
 /// [`accessibility_needed`].
 pub fn accessibility_row(granted: bool, needed: bool, platform: Platform) -> PermissionRow {
-    let lone_key = platform.key_names.alt.right_key;
-    let (needs_attention, detail, fix) = match (granted, needed) {
-        (true, _) => (
-            false,
-            format!("Onda can type into apps and use lone-key hotkeys like {lone_key}."),
-            None,
-        ),
-        (false, true) => (
-            true,
-            format!("Needed to type into apps and for lone-key hotkeys like {lone_key}."),
-            Some(PermissionFix::OpenAccessibilitySettings),
-        ),
-        (false, false) => (
-            false,
-            format!("Only needed to type into apps or for lone-key hotkeys like {lone_key}."),
-            Some(PermissionFix::OpenAccessibilitySettings),
-        ),
+    let fix = if platform.privacy_naming().prompts_in_place() {
+        PermissionFix::RequestTypingAccess
+    } else {
+        PermissionFix::OpenAccessibilitySettings
+    };
+    let (needs_attention, detail, fix) = if platform.lone_modifier_hotkeys {
+        let lone_key = platform.key_names.alt.right_key;
+        match (granted, needed) {
+            (true, _) => (
+                false,
+                format!("Onda can type into apps and use lone-key hotkeys like {lone_key}."),
+                None,
+            ),
+            (false, true) => (
+                true,
+                format!("Needed to type into apps and for lone-key hotkeys like {lone_key}."),
+                Some(fix),
+            ),
+            (false, false) => (
+                false,
+                format!("Only needed to type into apps or for lone-key hotkeys like {lone_key}."),
+                Some(fix),
+            ),
+        }
+    } else {
+        match (granted, needed) {
+            (true, _) => (
+                false,
+                "Onda can paste transcripts into other apps.".to_owned(),
+                None,
+            ),
+            (false, true) => (
+                true,
+                "Needed to paste transcripts into other apps. Your desktop will show a Remote Desktop prompt.".to_owned(),
+                Some(fix),
+            ),
+            (false, false) => (
+                false,
+                "Only needed to paste transcripts into other apps. Your desktop will show a Remote Desktop prompt.".to_owned(),
+                Some(fix),
+            ),
+        }
     };
     PermissionRow {
         title: platform.privacy_naming().name(),
@@ -1162,6 +1202,11 @@ mod tests {
                 fix: PermissionFix::OpenAccessibilitySettings,
                 want: Some(true),
             },
+            Case {
+                name: "an in-place typing prompt needs no guide",
+                fix: PermissionFix::RequestTypingAccess,
+                want: None,
+            },
         ];
         for tc in cases {
             let got = tc.fix.settings_guide();
@@ -1175,5 +1220,79 @@ mod tests {
                 assert!(guide.hint.contains("System Settings"), "{}", tc.name);
             }
         }
+    }
+
+    #[test]
+    fn linux_with_paste_permission_checklist_and_row() {
+        let linux_paste = Platform::linux_with_paste_permission();
+        let checklist = SetupChecklist::resolve(SetupChecklistInput {
+            platform: linux_paste,
+            microphone: NotDetermined,
+            accessibility_granted: false,
+            accessibility_required: true,
+            selected_model_downloaded: true,
+            any_download_running: false,
+        });
+        assert_eq!(
+            checklist.steps.iter().map(|s| s.id).collect::<Vec<_>>(),
+            [SetupStepId::Accessibility, SetupStepId::SpeechModel]
+        );
+        let paste_step = checklist.steps[0];
+        assert_eq!(paste_step.title, "Paste Access");
+        assert_eq!(paste_step.status, SetupStepStatus::NeedsAction);
+        assert_eq!(
+            paste_step.message,
+            "Allow paste access so Onda can paste into other apps. Your desktop will show a Remote Desktop prompt."
+        );
+        assert_eq!(
+            paste_step.button,
+            Some(SetupButton {
+                title: "Allow",
+                action: SetupAction::RequestTypingAccess,
+            })
+        );
+
+        let granted_checklist = SetupChecklist::resolve(SetupChecklistInput {
+            platform: linux_paste,
+            microphone: NotDetermined,
+            accessibility_granted: true,
+            accessibility_required: true,
+            selected_model_downloaded: true,
+            any_download_running: false,
+        });
+        assert_eq!(granted_checklist.steps[0].status, SetupStepStatus::Complete);
+        assert_eq!(
+            granted_checklist.steps[0].message,
+            "Onda can paste transcriptions into the active app."
+        );
+
+        let missing_needed = accessibility_row(false, true, linux_paste);
+        assert_eq!(missing_needed.title, "Paste Access");
+        assert!(missing_needed.needs_attention);
+        assert_eq!(
+            missing_needed.detail,
+            "Needed to paste transcripts into other apps. Your desktop will show a Remote Desktop prompt."
+        );
+        assert_eq!(missing_needed.fix, Some(PermissionFix::RequestTypingAccess));
+        assert_eq!(missing_needed.fix.map(PermissionFix::title), Some("Allow"));
+
+        let missing_optional = accessibility_row(false, false, linux_paste);
+        assert!(!missing_optional.needs_attention);
+        assert_eq!(
+            missing_optional.detail,
+            "Only needed to paste transcripts into other apps. Your desktop will show a Remote Desktop prompt."
+        );
+        assert_eq!(
+            missing_optional.fix,
+            Some(PermissionFix::RequestTypingAccess)
+        );
+
+        let granted_row = accessibility_row(true, true, linux_paste);
+        assert!(!granted_row.needs_attention);
+        assert_eq!(
+            granted_row.detail,
+            "Onda can paste transcripts into other apps."
+        );
+        assert_eq!(granted_row.fix, None);
     }
 }

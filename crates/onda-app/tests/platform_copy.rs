@@ -16,6 +16,7 @@ use onda_domain::messages::UserMessage;
 use onda_domain::models::ModelId;
 use onda_domain::onboarding::{OnboardingFlags, OnboardingStep};
 use onda_domain::platform::Platform;
+use onda_domain::privacy_naming::PrivacyNaming;
 use onda_domain::types::OutputMode;
 use onda_domain::updates::{UpdateFailure, UpdateStatus};
 use uuid::Uuid;
@@ -249,7 +250,15 @@ async fn no_linux_view_names_a_mac_term() {
     let mut seen = BTreeSet::new();
     for (name, h) in [
         ("first run", first_run().await),
+        (
+            "first run with paste portal",
+            first_run_with_paste_portal().await,
+        ),
         ("main window", main_window().await),
+        (
+            "main window with paste portal",
+            main_window_with_paste_portal().await,
+        ),
         ("settings from a Mac", settings_from_a_mac().await),
     ] {
         let (views, texts) = shown(&h);
@@ -263,6 +272,67 @@ async fn no_linux_view_names_a_mac_term() {
         .filter(|view| !seen.contains(view))
         .collect();
     assert!(missing.is_empty(), "views never built: {missing:?}");
+}
+
+async fn first_run_with_paste_portal() -> Harness {
+    let h = Harness::build_on(None, Platform::linux_with_paste_permission(), |s| {
+        s.onboarding = OnboardingFlags::default();
+    });
+    h.permissions
+        .accessibility
+        .store(false, std::sync::atomic::Ordering::SeqCst);
+    h.app.ui_ready();
+    sleep(800).await;
+    let step = |h: &Harness| {
+        h.last(|event| match event {
+            Event::OnboardingChanged(view) => Some(view.step),
+            _ => None,
+        })
+    };
+    for _ in 0..OnboardingStep::ALL.len() {
+        let Some(current) = step(&h) else {
+            break;
+        };
+        if current == OnboardingStep::Ready {
+            break;
+        }
+        if current == OnboardingStep::Language {
+            h.app.onboarding_select_language(
+                onda_domain::languages::LanguageSetting::parse("en").unwrap(),
+            );
+            sleep(10).await;
+        }
+        if current == OnboardingStep::Permissions {
+            // Exercise both ungranted, clipboard-skipped, and granted views.
+            h.app.onboarding_use_clipboard();
+            sleep(10).await;
+            h.app
+                .fix_permission(onda_domain::setup::PermissionFix::RequestTypingAccess);
+            sleep(10).await;
+        }
+        h.app.onboarding_continue();
+        sleep(10).await;
+    }
+    assert_eq!(step(&h), Some(OnboardingStep::Ready));
+    h
+}
+
+async fn main_window_with_paste_portal() -> Harness {
+    let h = Harness::build_on(None, Platform::linux_with_paste_permission(), |_| {});
+    h.permissions
+        .accessibility
+        .store(false, std::sync::atomic::Ordering::SeqCst);
+    h.app.ui_ready();
+    sleep(10).await;
+    h.app.page_appeared(MainWindowSection::GettingStarted);
+    h.app.page_appeared(MainWindowSection::General);
+    sleep(10).await;
+    h.permissions
+        .accessibility
+        .store(true, std::sync::atomic::Ordering::SeqCst);
+    h.app.app_became_active();
+    sleep(10).await;
+    h
 }
 
 #[tokio::test(start_paused = true)]
@@ -460,16 +530,22 @@ fn next_message(message: Option<&UserMessage>) -> Option<UserMessage> {
 
 #[test]
 fn no_linux_message_names_a_mac_term() {
-    let platform = Platform::linux();
-    let messages: Vec<UserMessage> =
-        std::iter::successors(next_message(None), |message| next_message(Some(message))).collect();
-    assert_eq!(messages.len(), 24, "every message and its variations");
-    for message in messages {
-        let title = message.title(platform.privacy_naming());
-        let body = message.body(platform.tray_term, platform.privacy_naming());
-        assert_eq!(banned_word(title), None, "{message:?}: {title}");
-        assert_eq!(banned_word(&body), None, "{message:?}: {body}");
+    for platform in [Platform::linux(), Platform::linux_with_paste_permission()] {
+        let messages: Vec<UserMessage> =
+            std::iter::successors(next_message(None), |message| next_message(Some(message)))
+                .collect();
+        assert_eq!(messages.len(), 24, "every message and its variations");
+        for message in messages {
+            let title = message.title(platform.privacy_naming());
+            let body = message.body(platform.tray_term, platform.privacy_naming());
+            assert_eq!(banned_word(title), None, "{message:?}: {title}");
+            assert_eq!(banned_word(&body), None, "{message:?}: {body}");
+        }
     }
+    assert_eq!(
+        Platform::linux_with_paste_permission().privacy_naming(),
+        PrivacyNaming::PasteAccess
+    );
 }
 
 #[test]

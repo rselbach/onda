@@ -205,6 +205,12 @@ pub trait Permissions: Send + Sync {
     /// Whether Accessibility is granted, read fresh.
     fn accessibility_trusted(&self) -> bool;
 
+    /// Shows an in-place prompt for typing/paste access and blocks until
+    /// answered. Returns whether access was granted.
+    fn request_typing_access(&self) -> bool {
+        self.accessibility_trusted()
+    }
+
     /// Opens the privacy settings pane for `pane`, falling back to the
     /// general privacy pane (PERM-3).
     fn open_settings(&self, pane: PrivacyPane);

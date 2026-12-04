@@ -304,7 +304,7 @@ private struct OnboardingPermissionCard: View {
             fix(button)
         }
         switch button.fix {
-        case .requestMicrophone:
+        case .requestMicrophone, .requestTypingAccess:
             action.buttonStyle(.borderedProminent)
         case .openMicrophoneSettings, .openAccessibilitySettings:
             action.buttonStyle(.bordered)

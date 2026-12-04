@@ -1,6 +1,6 @@
 //! Linux desktop services supplied to the application core.
 
-use super::{Message, process, send};
+use super::{Message, output::Output, process, send};
 use gtk::{gio, glib, prelude::*};
 use onda_app::{ports::*, seams::SecretSource};
 use onda_domain::{
@@ -9,10 +9,12 @@ use onda_domain::{
     types::MicrophonePermission,
 };
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
 use std::time::Duration;
 
 pub struct Desktop {
     pub events: async_channel::Sender<Message>,
+    pub output: Arc<Output>,
 }
 
 impl Permissions for Desktop {
@@ -22,10 +24,11 @@ impl Permissions for Desktop {
     fn request_microphone(&self) -> bool {
         true
     }
-    // Unsandboxed Linux audio has no macOS privacy grant. Keyboard portal
-    // consent is requested at delivery, and refusal preserves the transcript.
     fn accessibility_trusted(&self) -> bool {
-        true
+        self.output.keyboard_access_granted()
+    }
+    fn request_typing_access(&self) -> bool {
+        self.output.request_keyboard_access()
     }
     fn open_settings(&self, _: PrivacyPane) {}
 }

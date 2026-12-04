@@ -100,6 +100,8 @@ pub enum PermissionFix {
     OpenMicrophoneSettings,
     /// Prompt for Accessibility, then open its pane.
     OpenAccessibilitySettings,
+    /// Show an in-place prompt for typing/paste access.
+    RequestTypingAccess,
 }
 
 /// A checklist row (WIN-5).
@@ -131,6 +133,8 @@ pub enum SetupAction {
     RequestMicrophone,
     /// Prompt for Accessibility, then open its pane.
     OpenAccessibilitySettings,
+    /// Show an in-place prompt for typing/paste access.
+    RequestTypingAccess,
     /// Download the base model.
     DownloadBaseModel,
 }

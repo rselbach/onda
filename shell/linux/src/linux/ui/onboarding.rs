@@ -13,13 +13,14 @@ use adw::prelude::*;
 use gtk::{accessible, glib};
 use onda_app::views::{
     LanguageCardView, ModelCardAction, ModelCardView, OnboardingContent, OnboardingView,
-    OtherModelsView, PresetCardView,
+    OtherModelsView, PermissionCardView, PresetCardView,
 };
 use onda_domain::{
     hotkey::{HotkeyPreset, HotkeyView},
     languages::LanguageSetting,
     models::ModelId,
     onboarding::OnboardingStep,
+    setup::PermissionFix,
 };
 
 use super::{Window, recorder, try_it::TryIt};
@@ -69,6 +70,16 @@ impl Onboarding {
         if let Some(wizard) = self.open.take() {
             wizard.window.destroy();
         }
+    }
+
+    /// The wizard window's Wayland surface while it is open and visible.
+    pub fn toplevel(&self) -> Option<gdk4_wayland::WaylandToplevel> {
+        self.open
+            .borrow()
+            .as_ref()
+            .filter(|wizard| wizard.window.is_visible())
+            .and_then(|wizard| wizard.window.surface())
+            .and_then(|surface| surface.downcast().ok())
     }
 
     #[cfg(test)]
@@ -308,9 +319,7 @@ fn title(content: &OnboardingContent) -> &str {
 enum Body {
     Welcome(adw::StatusPage),
     Language(Languages),
-    // Linux has no privacy permission to grant, so the core's Linux wizard
-    // has no such step (`OnboardingStep::on_platform`)
-    Permissions,
+    Permissions(Permissions),
     Hotkey(Shortcuts),
     SpeechModel(Models),
     Ready(Ready),
@@ -328,7 +337,10 @@ impl Body {
                 let (body, widget) = Languages::new(owner);
                 (Self::Language(body), widget)
             }
-            OnboardingStep::Permissions => (Self::Permissions, gtk::Box::default().upcast()),
+            OnboardingStep::Permissions => {
+                let (body, widget) = Permissions::new(owner);
+                (Self::Permissions(body), widget)
+            }
             OnboardingStep::Hotkey => {
                 let (body, widget) = Shortcuts::new(owner);
                 (Self::Hotkey(body), widget)
@@ -362,6 +374,15 @@ impl Body {
                     query: _,
                 },
             ) => body.update(&title, &search_placeholder, toggle_title, &cards),
+            (
+                Self::Permissions(body),
+                OnboardingContent::Permissions {
+                    title,
+                    microphone: _,
+                    typing_access,
+                    clipboard_link,
+                },
+            ) => body.update(&title, &typing_access, clipboard_link),
             (
                 Self::Hotkey(body),
                 OnboardingContent::Hotkey {
@@ -408,9 +429,104 @@ impl Body {
                 body.note.set_visible(retention_note.is_some());
                 body.note.set_label(&retention_note.unwrap_or_default());
             }
-            // Linux shows no Permissions step, and every other page gets
-            // the content of the step it was built for
+            // Every page gets the content of the step it was built for
             _ => {}
+        }
+    }
+}
+
+struct Permissions {
+    heading: gtk::Label,
+    row: adw::ActionRow,
+    ready: gtk::Box,
+    ready_label: gtk::Label,
+    allow: gtk::Button,
+    fix: Rc<Cell<Option<PermissionFix>>>,
+    clipboard: gtk::Button,
+}
+
+impl Permissions {
+    fn new(owner: &Rc<Window>) -> (Self, gtk::Widget) {
+        let heading = heading();
+        let list = gtk::ListBox::builder()
+            .selection_mode(gtk::SelectionMode::None)
+            .css_classes(["boxed-list"])
+            .build();
+        let row = adw::ActionRow::builder().use_markup(false).build();
+        row.add_prefix(&gtk::Image::from_icon_name("input-keyboard-symbolic"));
+
+        let ready_label = gtk::Label::new(None);
+        let ready = gtk::Box::builder()
+            .spacing(6)
+            .valign(gtk::Align::Center)
+            .css_classes(["success"])
+            .visible(false)
+            .build();
+        ready.append(&gtk::Image::from_icon_name("object-select-symbolic"));
+        ready.append(&ready_label);
+
+        let fix: Rc<Cell<Option<PermissionFix>>> = Rc::new(Cell::new(None));
+        let allow = gtk::Button::builder()
+            .valign(gtk::Align::Center)
+            .css_classes(["suggested-action"])
+            .visible(false)
+            .build();
+        let weak = Rc::downgrade(owner);
+        let stored_fix = fix.clone();
+        allow.connect_clicked(move |_| {
+            if let Some(owner) = weak.upgrade()
+                && let Some(fix) = stored_fix.get()
+            {
+                owner.core.app.fix_permission(fix);
+            }
+        });
+        row.add_suffix(&ready);
+        row.add_suffix(&allow);
+        list.append(&row);
+
+        let clipboard = gtk::Button::builder()
+            .halign(gtk::Align::Center)
+            .css_classes(["flat"])
+            .visible(false)
+            .build();
+        let weak = Rc::downgrade(owner);
+        clipboard.connect_clicked(move |_| {
+            if let Some(owner) = weak.upgrade() {
+                owner.core.app.onboarding_use_clipboard();
+            }
+        });
+
+        let content = column();
+        content.append(&heading);
+        content.append(&list);
+        content.append(&clipboard);
+        let body = Self {
+            heading,
+            row,
+            ready,
+            ready_label,
+            allow,
+            fix,
+            clipboard,
+        };
+        (body, scrolled(&content).upcast())
+    }
+
+    fn update(&self, title: &str, card: &PermissionCardView, clipboard_link: Option<String>) {
+        self.heading.set_label(title);
+        self.row.set_title(&card.title);
+        self.row.set_subtitle(card.detail.as_deref().unwrap_or(""));
+        self.ready.set_visible(card.granted);
+        self.ready_label.set_label(&card.ready_label);
+        let fix = card.button.as_ref().map(|button| {
+            self.allow.set_label(&button.title);
+            button.fix
+        });
+        self.fix.set(fix);
+        self.allow.set_visible(fix.is_some());
+        self.clipboard.set_visible(clipboard_link.is_some());
+        if let Some(link) = clipboard_link {
+            self.clipboard.set_label(&link);
         }
     }
 }
@@ -978,7 +1094,7 @@ mod tests {
         Event,
         views::{
             ModelCardAction, ModelCardView, OnboardingContent, OnboardingProgress, OnboardingView,
-            OtherModelsView,
+            OtherModelsView, PermissionCardView, PermissionFixButton,
         },
     };
     use onda_domain::{
@@ -986,6 +1102,7 @@ mod tests {
         languages::LanguageSetting,
         models::Catalog,
         onboarding::{AUTOMATIC_ONBOARDING_DELAY, OnboardingStep},
+        setup::PermissionFix,
     };
 
     use super::super::{
@@ -1497,6 +1614,100 @@ mod tests {
                 .exists(),
             "closing the wizard must not download a model"
         );
+        quit(&owner);
+    }
+
+    fn permissions_step(granted: bool, skipped: bool) -> OnboardingView {
+        let mic = PermissionCardView {
+            title: "Microphone".into(),
+            detail: None,
+            granted: true,
+            ready_label: "Ready".into(),
+            button: None,
+        };
+        let paste = if granted {
+            PermissionCardView {
+                title: "Paste Access".into(),
+                detail: None,
+                granted: true,
+                ready_label: "Ready".into(),
+                button: None,
+            }
+        } else {
+            PermissionCardView {
+                title: "Paste Access".into(),
+                detail: Some(if skipped {
+                    "Transcripts go to the clipboard.".into()
+                } else {
+                    "Pastes transcripts into the app you're using. Your desktop will show a Remote Desktop prompt to allow keyboard access.".into()
+                }),
+                granted: false,
+                ready_label: "Ready".into(),
+                button: Some(PermissionFixButton {
+                    title: "Allow".into(),
+                    fix: PermissionFix::RequestTypingAccess,
+                    guide: None,
+                }),
+            }
+        };
+        OnboardingView {
+            step: OnboardingStep::Permissions,
+            forward: true,
+            progress: Some(OnboardingProgress {
+                total: 5,
+                filled: 3,
+            }),
+            download: None,
+            back_visible: true,
+            back_title: "Back".into(),
+            hint: (!granted && !skipped)
+                .then(|| "Allow paste access or choose clipboard output".into()),
+            primary_title: "Continue".into(),
+            primary_enabled: granted || skipped,
+            content: OnboardingContent::Permissions {
+                title: "Allow access".into(),
+                microphone: mic,
+                typing_access: paste,
+                clipboard_link: (!granted && !skipped).then(|| "Use the clipboard instead".into()),
+            },
+        }
+    }
+
+    #[test]
+    #[ignore = "requires an isolated GTK display, D-Bus session, and ONDA_DATA_DIR"]
+    fn real_gui_permissions_step_shows_paste_access_states() {
+        let owner = launch(Start::FirstRun);
+        let window = wizard(&owner);
+        arrive(&window, "welcome");
+        let show = |view| owner.event(Message::Core(Event::OnboardingChanged(Box::new(view))));
+
+        show(permissions_step(false, false));
+        let page = arrive(&window, "permissions");
+        assert!(shown(&page, "Allow access"));
+        assert!(shown(&page, "Paste Access"));
+        assert!(shown(
+            &page,
+            "Pastes transcripts into the app you're using. Your desktop will show a Remote Desktop prompt to allow keyboard access."
+        ));
+        assert!(button(&page, "Allow").has_css_class("suggested-action"));
+        assert!(button(&page, "Use the clipboard instead").is_visible());
+        assert!(!button(&page, "Continue").is_sensitive());
+        capture_window(&window, "onboarding-permissions");
+
+        show(permissions_step(false, true));
+        assert!(shown(&page, "Transcripts go to the clipboard."));
+        assert!(button(&page, "Allow").is_visible());
+        assert!(!button(&page, "Use the clipboard instead").is_visible());
+        assert!(button(&page, "Continue").is_sensitive());
+
+        show(permissions_step(true, false));
+        assert!(shown(&page, "Ready"));
+        assert!(!button(&page, "Allow").is_visible());
+        assert!(!button(&page, "Use the clipboard instead").is_visible());
+        assert!(button(&page, "Continue").is_sensitive());
+
+        window.close();
+        wait_for(|| owner.onboarding.window().is_none());
         quit(&owner);
     }
 }

@@ -61,7 +61,11 @@ impl Core {
         std::fs::create_dir_all(paths.root())?;
         let settings = Arc::new(Settings::open(paths.settings_file()));
         settings.canonicalize()?;
-        let platform = Platform::linux();
+        let platform = if super::output::needs_portal_keyboard() {
+            Platform::linux_with_paste_permission()
+        } else {
+            Platform::linux()
+        };
         let catalog = Catalog::gguf();
         let language = std::env::var("LANG")
             .ok()
@@ -101,14 +105,18 @@ impl Core {
                 })),
         );
         let held = Arc::new(HeldKeys::default());
+        let needs_portal = platform.typing_permission.is_some();
         let output = Arc::new(Output::new(
             runtime.handle().clone(),
+            events.clone(),
             paths.root(),
+            needs_portal,
             held.clone(),
             settings.clone(),
         ));
         let desktop = Arc::new(Desktop {
             events: events.clone(),
+            output: output.clone(),
         });
         let hotkeys = Arc::new(Hotkeys::new(runtime.handle(), events.clone(), held));
         let updater = super::updates::Updates::new(paths.root(), events.clone(), runtime.handle())?;

@@ -21,7 +21,11 @@ use adw::prelude::*;
 use gtk::{gio, glib};
 use onda_app::{Event, views::MainWindowSection};
 use onda_domain::non_dictation_ui::DownloadOverlayView;
-use std::{cell::Cell, rc::Rc};
+use std::{
+    cell::{Cell, RefCell},
+    collections::HashMap,
+    rc::Rc,
+};
 
 use super::{
     Message,
@@ -53,6 +57,7 @@ pub struct Window {
     overlay_visible: Cell<bool>,
     inhibitor: Cell<Option<u32>>,
     tray: Option<super::tray::TrayHandle>,
+    exported_handles: RefCell<HashMap<String, gdk4_wayland::WaylandToplevel>>,
 }
 
 impl Window {
@@ -162,6 +167,7 @@ impl Window {
             overlay_visible: Cell::new(false),
             inhibitor: Cell::new(None),
             tray,
+            exported_handles: RefCell::default(),
         });
         this.getting_started.connect(&this);
         this.speech.connect(&this);
@@ -236,19 +242,34 @@ impl Window {
         self.window.surface()?.downcast().ok()
     }
 
-    /// Answers with the open window's handle once the compositor has
-    /// exported it. A closed window drops `reply`, which reads as no parent.
-    fn export_window(&self, reply: tokio::sync::oneshot::Sender<String>) {
-        let Some(toplevel) = self.toplevel().filter(|_| self.window.is_visible()) else {
+    /// Answers with an open window's handle once the compositor has exported
+    /// it, preferring the onboarding wizard when it is visible. A closed
+    /// window drops `reply`, which reads as no parent.
+    fn export_window(self: &Rc<Self>, reply: tokio::sync::oneshot::Sender<String>) {
+        let Some(toplevel) = self
+            .onboarding
+            .toplevel()
+            .or_else(|| self.toplevel().filter(|_| self.window.is_visible()))
+        else {
             return;
         };
         let reply = Cell::new(Some(reply));
+        let weak = Rc::downgrade(self);
         toplevel.export_handle(move |toplevel, handle| {
-            if let (Some(reply), Ok(handle)) = (reply.take(), handle)
+            if let (Some(reply), Ok(handle)) = (reply.take(), handle) {
+                let handle_str: String = handle.into();
+                if let Some(this) = weak.upgrade() {
+                    this.exported_handles
+                        .borrow_mut()
+                        .insert(handle_str.clone(), toplevel.clone());
+                }
                 // the worker stopped waiting, so nothing else releases it
-                && let Err(handle) = reply.send(handle.into())
-            {
-                toplevel.drop_exported_handle(&handle);
+                if let Err(handle) = reply.send(handle_str) {
+                    if let Some(this) = weak.upgrade() {
+                        this.exported_handles.borrow_mut().remove(&handle);
+                    }
+                    toplevel.drop_exported_handle(&handle);
+                }
             }
         });
     }
@@ -313,7 +334,9 @@ impl Window {
             }
             Message::DialogParent(reply) => self.export_window(reply),
             Message::DialogParentReleased(handle) => {
-                if let Some(toplevel) = self.toplevel() {
+                if let Some(toplevel) = self.exported_handles.borrow_mut().remove(&handle) {
+                    toplevel.drop_exported_handle(&handle);
+                } else if let Some(toplevel) = self.toplevel() {
                     toplevel.drop_exported_handle(&handle);
                 }
             }

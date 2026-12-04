@@ -1,7 +1,7 @@
 use super::{Window, page};
 use adw::prelude::*;
 use onda_app::views::{GeneralPage, InputOption, OutputModeOption};
-use onda_domain::{types::OutputMode, updates::UpdateAction};
+use onda_domain::{setup::PermissionFix, types::OutputMode, updates::UpdateAction};
 use std::{
     cell::{Cell, RefCell},
     rc::Rc,
@@ -9,6 +9,11 @@ use std::{
 
 pub(super) struct Page {
     pub widget: gtk::Box,
+    permissions_group: adw::PreferencesGroup,
+    paste_row: adw::ActionRow,
+    paste_granted: gtk::Label,
+    paste_button: gtk::Button,
+    paste_fix: Cell<Option<PermissionFix>>,
     inputs: adw::ComboRow,
     input_options: RefCell<Vec<InputOption>>,
     output: adw::ComboRow,
@@ -28,6 +33,26 @@ pub(super) struct Page {
 impl Page {
     pub fn new(terminal_paste_shortcut: bool) -> Self {
         let widget = page();
+
+        let permissions_group = adw::PreferencesGroup::builder()
+            .title("Permissions")
+            .visible(false)
+            .build();
+        let paste_row = adw::ActionRow::builder().use_markup(false).build();
+        let paste_granted = gtk::Label::builder()
+            .valign(gtk::Align::Center)
+            .css_classes(["success"])
+            .visible(false)
+            .build();
+        let paste_button = gtk::Button::builder()
+            .valign(gtk::Align::Center)
+            .css_classes(["suggested-action"])
+            .visible(false)
+            .build();
+        paste_row.add_suffix(&paste_granted);
+        paste_row.add_suffix(&paste_button);
+        permissions_group.add(&paste_row);
+        widget.append(&permissions_group);
 
         let group = adw::PreferencesGroup::builder().title("Microphone").build();
         let inputs = adw::ComboRow::builder().use_markup(false).build();
@@ -81,6 +106,11 @@ impl Page {
 
         Self {
             widget,
+            permissions_group,
+            paste_row,
+            paste_granted,
+            paste_button,
+            paste_fix: Cell::new(None),
             inputs,
             input_options: RefCell::default(),
             output,
@@ -99,6 +129,15 @@ impl Page {
     }
 
     pub fn connect(&self, owner: &Rc<Window>) {
+        let weak = Rc::downgrade(owner);
+        self.paste_button.connect_clicked(move |_| {
+            if let Some(owner) = weak.upgrade()
+                && let Some(fix) = owner.general.paste_fix.get()
+            {
+                owner.core.app.fix_permission(fix);
+            }
+        });
+
         let weak = Rc::downgrade(owner);
         self.inputs.connect_selected_notify(move |row| {
             if let Some(owner) = weak.upgrade()
@@ -193,6 +232,28 @@ impl Page {
     pub fn update(&self, owner: &Rc<Window>, page: GeneralPage) {
         self.updating.set(true);
 
+        if let Some(paste) = page.accessibility {
+            self.permissions_group.set_visible(true);
+            self.paste_row.set_title(&paste.title);
+            self.paste_row.set_subtitle(&paste.detail);
+            if paste.detail_warning {
+                self.paste_row.add_css_class("warning");
+            } else {
+                self.paste_row.remove_css_class("warning");
+            }
+            self.paste_granted.set_visible(paste.granted);
+            self.paste_granted.set_label(&paste.granted_label);
+            let fix = paste.fix.as_ref().map(|button| {
+                self.paste_button.set_label(&button.title);
+                button.fix
+            });
+            self.paste_fix.set(fix);
+            self.paste_button.set_visible(fix.is_some());
+        } else {
+            self.permissions_group.set_visible(false);
+            self.paste_fix.set(None);
+        }
+
         self.inputs.set_title(&page.input.label);
         if *self.input_options.borrow() != page.input.options {
             let names: Vec<_> = page
@@ -238,12 +299,8 @@ impl Page {
                 .position(|option| option.mode == page.output.selected)
                 .unwrap_or(0) as u32,
         );
-        self.output.set_subtitle(
-            page.output
-                .caption
-                .as_deref()
-                .unwrap_or("Your desktop may request keyboard access on the first paste."),
-        );
+        self.output
+            .set_subtitle(page.output.caption.as_deref().unwrap_or(""));
 
         self.terminal
             .set_active(owner.core.settings.terminal_paste_shortcut());

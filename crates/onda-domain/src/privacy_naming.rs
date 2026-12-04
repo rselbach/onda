@@ -10,15 +10,24 @@ pub enum PrivacyNaming {
     Accessibility,
     /// "Device Control and Data Access" (macOS 27 and later).
     DeviceControlAndDataAccess,
+    /// "Paste Access" (Linux Wayland RemoteDesktop keyboard portal).
+    PasteAccess,
 }
 
 impl PrivacyNaming {
+    /// Whether the OS asks for this permission via an in-place prompt rather
+    /// than a settings pane the user toggles separately.
+    pub fn prompts_in_place(self) -> bool {
+        matches!(self, Self::PasteAccess)
+    }
+
     /// The permission's name: the setup checklist row and the General page
     /// permission row title (WIN-5, WIN-8).
     pub fn name(self) -> &'static str {
         match self {
             Self::Accessibility => "Accessibility",
             Self::DeviceControlAndDataAccess => "Device Control and Data Access",
+            Self::PasteAccess => "Paste Access",
         }
     }
 
@@ -30,6 +39,9 @@ impl PrivacyNaming {
             Self::DeviceControlAndDataAccess => {
                 "Allow Device Control and Data Access so Onda can type into other apps."
             }
+            Self::PasteAccess => {
+                "Allow paste access so Onda can paste into other apps. Your desktop will show a Remote Desktop prompt."
+            }
         }
     }
 
@@ -38,6 +50,7 @@ impl PrivacyNaming {
         match self {
             Self::Accessibility => "Accessibility Permission Required",
             Self::DeviceControlAndDataAccess => "Device Control and Data Access Required",
+            Self::PasteAccess => "Paste Access Required",
         }
     }
 
@@ -49,6 +62,9 @@ impl PrivacyNaming {
             }
             Self::DeviceControlAndDataAccess => {
                 "Grant Device Control and Data Access before dictating into the active app, or switch output to Copy to clipboard in Settings."
+            }
+            Self::PasteAccess => {
+                "Allow paste access before dictating into the active app, or switch output to Copy to clipboard in Settings."
             }
         }
     }
@@ -63,6 +79,9 @@ impl PrivacyNaming {
             Self::DeviceControlAndDataAccess => {
                 "Grant Device Control and Data Access in Privacy & Security to enable direct typing into apps."
             }
+            Self::PasteAccess => {
+                "Allow paste access in General settings to paste directly into apps."
+            }
         }
     }
 
@@ -76,6 +95,7 @@ impl PrivacyNaming {
             Self::DeviceControlAndDataAccess => {
                 "Lone modifier keys require Device Control and Data Access in System Settings."
             }
+            Self::PasteAccess => "Lone modifier keys require paste access.",
         }
     }
 
@@ -86,6 +106,7 @@ impl PrivacyNaming {
             Self::DeviceControlAndDataAccess => {
                 "Enable Device Control and Data Access or choose clipboard output"
             }
+            Self::PasteAccess => "Allow paste access or choose clipboard output",
         }
     }
 
@@ -94,6 +115,7 @@ impl PrivacyNaming {
         match self {
             Self::Accessibility => "Accessibility Access Needed",
             Self::DeviceControlAndDataAccess => "Device Control and Data Access Needed",
+            Self::PasteAccess => "Paste Access Needed",
         }
     }
 
@@ -103,6 +125,7 @@ impl PrivacyNaming {
         match self {
             Self::Accessibility => "Onda, accessibility access needed",
             Self::DeviceControlAndDataAccess => "Onda, device control and data access needed",
+            Self::PasteAccess => "Onda, paste access needed",
         }
     }
 }
@@ -119,6 +142,7 @@ mod tests {
             phrase: Phrase,
             want_accessibility: &'static str,
             want_device_control: &'static str,
+            want_paste_access: &'static str,
         }
         let cases = [
             Case {
@@ -126,54 +150,63 @@ mod tests {
                 phrase: PrivacyNaming::name,
                 want_accessibility: "Accessibility",
                 want_device_control: "Device Control and Data Access",
+                want_paste_access: "Paste Access",
             },
             Case {
                 name: "allow message",
                 phrase: PrivacyNaming::allow_message,
                 want_accessibility: "Allow Accessibility so Onda can type into other apps.",
                 want_device_control: "Allow Device Control and Data Access so Onda can type into other apps.",
+                want_paste_access: "Allow paste access so Onda can paste into other apps. Your desktop will show a Remote Desktop prompt.",
             },
             Case {
                 name: "required title",
                 phrase: PrivacyNaming::required_title,
                 want_accessibility: "Accessibility Permission Required",
                 want_device_control: "Device Control and Data Access Required",
+                want_paste_access: "Paste Access Required",
             },
             Case {
                 name: "required body",
                 phrase: PrivacyNaming::required_body,
                 want_accessibility: "Grant accessibility permission before dictating into the active app, or switch output to Copy to clipboard in Settings.",
                 want_device_control: "Grant Device Control and Data Access before dictating into the active app, or switch output to Copy to clipboard in Settings.",
+                want_paste_access: "Allow paste access before dictating into the active app, or switch output to Copy to clipboard in Settings.",
             },
             Case {
                 name: "OUT-1 copied to clipboard body",
                 phrase: PrivacyNaming::copied_to_clipboard_body,
                 want_accessibility: "Grant Accessibility permission in Privacy & Security to enable direct typing into apps.",
                 want_device_control: "Grant Device Control and Data Access in Privacy & Security to enable direct typing into apps.",
+                want_paste_access: "Allow paste access in General settings to paste directly into apps.",
             },
             Case {
                 name: "HOT-19 lone modifier requirement",
                 phrase: PrivacyNaming::lone_modifier_requirement,
                 want_accessibility: "Lone modifier keys require Accessibility permission in System Settings.",
                 want_device_control: "Lone modifier keys require Device Control and Data Access in System Settings.",
+                want_paste_access: "Lone modifier keys require paste access.",
             },
             Case {
                 name: "onboarding hint",
                 phrase: PrivacyNaming::onboarding_hint,
                 want_accessibility: "Enable Accessibility or choose clipboard output",
                 want_device_control: "Enable Device Control and Data Access or choose clipboard output",
+                want_paste_access: "Allow paste access or choose clipboard output",
             },
             Case {
                 name: "status menu header",
                 phrase: PrivacyNaming::needed_header,
                 want_accessibility: "Accessibility Access Needed",
                 want_device_control: "Device Control and Data Access Needed",
+                want_paste_access: "Paste Access Needed",
             },
             Case {
                 name: "tray label",
                 phrase: PrivacyNaming::needed_label,
                 want_accessibility: "Onda, accessibility access needed",
                 want_device_control: "Onda, device control and data access needed",
+                want_paste_access: "Onda, paste access needed",
             },
         ];
         for tc in cases {
@@ -186,6 +219,15 @@ mod tests {
             let got = (tc.phrase)(PrivacyNaming::DeviceControlAndDataAccess);
             assert_eq!(got, tc.want_device_control, "{}", tc.name);
             assert!(!got.contains("Access Access"), "{}: {got}", tc.name);
+            assert_eq!(
+                (tc.phrase)(PrivacyNaming::PasteAccess),
+                tc.want_paste_access,
+                "{}",
+                tc.name
+            );
         }
+        assert!(!PrivacyNaming::Accessibility.prompts_in_place());
+        assert!(!PrivacyNaming::DeviceControlAndDataAccess.prompts_in_place());
+        assert!(PrivacyNaming::PasteAccess.prompts_in_place());
     }
 }

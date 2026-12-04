@@ -186,6 +186,7 @@ pub(crate) enum Msg {
         generation: u64,
         snapshot: PermissionSnapshot,
     },
+    PermissionFixed(PermissionSnapshot),
     Downloaded {
         generation: u64,
         models: Vec<ModelId>,
@@ -688,6 +689,10 @@ impl Actor {
                 if generation == self.permissions_gen {
                     self.permissions = snapshot;
                 }
+            }
+            Msg::PermissionFixed(snapshot) => {
+                self.permissions_gen += 1;
+                self.permissions = snapshot;
             }
             Msg::Downloaded { generation, models } => {
                 if generation == self.downloaded_gen {

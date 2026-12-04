@@ -70,8 +70,9 @@ impl Platform {
         }
     }
 
-    /// The Linux desktop. It has no privacy permission to grant ahead of
-    /// time: the desktop asks for keyboard consent at the first paste.
+    /// A Linux desktop without a keyboard-consent portal (X11 or Wayland with
+    /// virtual keyboards): no privacy permission needs to be granted ahead of
+    /// time.
     pub fn linux() -> Self {
         Self {
             os_name: "Linux",
@@ -87,6 +88,15 @@ impl Platform {
             default_shortcut: &Shortcut::CONTROL_ALT_SPACE,
             lone_modifier_hotkeys: false,
             hotkey_presets: &HotkeyPreset::LINUX,
+        }
+    }
+
+    /// A Linux Wayland desktop that needs RemoteDesktop portal consent to paste
+    /// into other apps (such as GNOME or Plasma without virtual keyboards).
+    pub fn linux_with_paste_permission() -> Self {
+        Self {
+            typing_permission: Some(PrivacyNaming::PasteAccess),
+            ..Self::linux()
         }
     }
 
@@ -200,9 +210,18 @@ mod tests {
                 platform: Platform::linux(),
                 want: PrivacyNaming::Accessibility,
             },
+            Case {
+                name: "Linux with paste portal uses Paste Access",
+                platform: Platform::linux_with_paste_permission(),
+                want: PrivacyNaming::PasteAccess,
+            },
         ];
         for tc in cases {
             assert_eq!(tc.platform.privacy_naming(), tc.want, "{}", tc.name);
         }
+        let paste = Platform::linux_with_paste_permission();
+        assert_eq!(paste.typing_permission, Some(PrivacyNaming::PasteAccess));
+        assert!(!paste.microphone_permission);
+        assert!(!paste.lone_modifier_hotkeys);
     }
 }

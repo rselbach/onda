@@ -187,12 +187,15 @@ removes your custom prompt. Onda does not accept a blank prompt.
   on the keyboard, so a shortcut stays on the keys you pressed in every
   keyboard layout.
 - **Paste:** `wl-copy` plus `wtype` when the compositor advertises virtual
-  keyboards, otherwise a keyboard-only RemoteDesktop portal session. X11 uses
-  `xclip` for the clipboard and XTEST for the paste keys. Onda sends Ctrl+V
-  on the active X11 layout without remapping keys or switching layouts. If
-  Onda cannot send the shortcut safely, paste the transcript manually from
-  the clipboard. Onda sends no keys if it detects a newer copy before
-  dispatch. **Terminal paste shortcut** selects
+  keyboards, otherwise a keyboard-only RemoteDesktop portal session. On
+  desktops that need the portal, the setup wizard's **Allow access** step
+  (and the **Setup** checklist and **General** page) offers an **Allow**
+  button to open the desktop's Remote Desktop consent prompt up front before
+  your first dictation. X11 uses `xclip` for the clipboard and XTEST for the
+  paste keys. Onda sends Ctrl+V on the active X11 layout without remapping
+  keys or switching layouts. If Onda cannot send the shortcut safely, paste
+  the transcript manually from the clipboard. Onda sends no keys if it
+  detects a newer copy before dispatch. **Terminal paste shortcut** selects
   Ctrl+Shift+V and is saved with the other settings.
 - **Permission lifetime:** portal restore tokens are kept with owner-only
   permissions. A restorable keyboard session closes after 15 idle seconds.
