@@ -20,6 +20,8 @@ pub enum ModelId {
     ParakeetJapanese,
     /// `parakeet-unified`, English with streaming decode.
     ParakeetUnified,
+    /// `cohere-transcribe-2-nano`, 14 languages (Apache 2.0).
+    CohereTranscribe2Nano,
     /// `system-speech`, the platform engine; present only when the shell
     /// provides one (MOD-4).
     SystemSpeech,
@@ -27,11 +29,12 @@ pub enum ModelId {
 
 impl ModelId {
     /// Every id, in catalog order.
-    pub const ALL: [ModelId; 5] = [
+    pub const ALL: [ModelId; 6] = [
         ModelId::ParakeetTdtV2,
         ModelId::ParakeetUltra,
         ModelId::ParakeetJapanese,
         ModelId::ParakeetUnified,
+        ModelId::CohereTranscribe2Nano,
         ModelId::SystemSpeech,
     ];
 
@@ -42,6 +45,7 @@ impl ModelId {
             ModelId::ParakeetUltra => "parakeet-ultra",
             ModelId::ParakeetJapanese => "parakeet-ja",
             ModelId::ParakeetUnified => "parakeet-unified",
+            ModelId::CohereTranscribe2Nano => "cohere-transcribe-2-nano",
             ModelId::SystemSpeech => "system-speech",
         }
     }
@@ -53,6 +57,7 @@ impl ModelId {
                 ModelFamily::ParakeetTdt
             }
             ModelId::ParakeetUnified => ModelFamily::ParakeetUnified,
+            ModelId::CohereTranscribe2Nano => ModelFamily::CohereTranscribe,
             ModelId::SystemSpeech => ModelFamily::SystemEngine,
         }
     }
@@ -76,6 +81,8 @@ pub enum ModelFamily {
     ParakeetTdt,
     /// Parakeet Unified: incremental streaming decode.
     ParakeetUnified,
+    /// Cohere Transcribe: encoder-decoder whole-buffer decode.
+    CohereTranscribe,
     /// The platform speech engine.
     SystemEngine,
 }
@@ -86,6 +93,7 @@ impl ModelFamily {
         match self {
             ModelFamily::ParakeetTdt => "Parakeet TDT",
             ModelFamily::ParakeetUnified => "Parakeet Unified (streaming)",
+            ModelFamily::CohereTranscribe => "Cohere Transcribe",
             ModelFamily::SystemEngine => "System engine",
         }
     }
@@ -185,12 +193,19 @@ pub const PARAKEET_ULTRA_LANGUAGES: &[&str] = &[
     "lv", "mt", "nl", "pl", "pt", "ro", "ru", "sk", "sl", "sr", "sv", "uk",
 ];
 
+/// Languages supported by Cohere Transcribe 2 Nano.
+pub const COHERE_TRANSCRIBE_LANGUAGES: &[&str] = &[
+    "ar", "de", "el", "en", "es", "fr", "it", "ja", "ko", "nl", "pl", "pt", "vi", "zh",
+];
+
 const CC_BY_4: &str = "CC BY 4.0";
 const CC_BY_4_URL: &str = "https://creativecommons.org/licenses/by/4.0/";
+const APACHE_2: &str = "Apache 2.0";
+const APACHE_2_URL: &str = "https://www.apache.org/licenses/LICENSE-2.0";
 
 // size hints are each download's total in decimal MB; a test in onda-asr-coreml
 // checks them against the backend's manifests (MOD-2).
-const STATIC_MODELS: [ModelInfo<'static>; 4] = [
+const STATIC_MODELS: [ModelInfo<'static>; 5] = [
     ModelInfo {
         id: ModelId::ParakeetTdtV2,
         family: ModelFamily::ParakeetTdt,
@@ -242,6 +257,19 @@ const STATIC_MODELS: [ModelInfo<'static>; 4] = [
         attribution: "Parakeet Unified 0.6B by NVIDIA; CoreML conversion by FluidInference",
         source: ModelSource::Downloaded,
         languages: LanguageSet::Static(&["en"]),
+    },
+    ModelInfo {
+        id: ModelId::CohereTranscribe2Nano,
+        family: ModelFamily::CohereTranscribe,
+        name: "Cohere Transcribe 2 Nano",
+        description: "Cohere Transcribe 2 Nano — 14 languages including Arabic, Chinese, Korean, and Vietnamese",
+        size_hint: "~530MB",
+        live_preview: false,
+        license_name: APACHE_2,
+        license_url: APACHE_2_URL,
+        attribution: "Cohere Transcribe 2 Nano by Cohere; CoreML conversion by FluidInference",
+        source: ModelSource::Downloaded,
+        languages: LanguageSet::Static(COHERE_TRANSCRIBE_LANGUAGES),
     },
 ];
 
@@ -303,6 +331,10 @@ impl Catalog {
                         "Parakeet 0.6B Japanese by NVIDIA; GGUF conversion by ASRISEx",
                     ),
                     ModelId::ParakeetUnified | ModelId::SystemSpeech => ("~731MB", HANDY),
+                    ModelId::CohereTranscribe2Nano => (
+                        "~528MB",
+                        "Cohere Transcribe 2 Nano by Cohere; GGUF conversion by handy-computer",
+                    ),
                 };
                 if id == ModelId::ParakeetUnified {
                     info.description = "NVIDIA Parakeet Unified — English transcription";
@@ -461,7 +493,7 @@ pub(crate) mod tests {
         let catalog = Catalog::gguf();
         assert!(!catalog.contains(ModelId::SystemSpeech));
         let ids: Vec<ModelId> = catalog.models().iter().map(|model| model.id).collect();
-        assert_eq!(ids, ModelId::ALL[..4]);
+        assert_eq!(ids, ModelId::ALL[..5]);
         let previews: Vec<ModelId> = catalog
             .models()
             .iter()
@@ -479,7 +511,10 @@ pub(crate) mod tests {
             crate::languages::LanguageSetting::parse("ja").unwrap(),
         );
         let models: Vec<ModelId> = routes.iter().map(|route| route.model).collect();
-        assert_eq!(models, [ModelId::ParakeetJapanese]);
+        assert_eq!(
+            models,
+            [ModelId::ParakeetJapanese, ModelId::CohereTranscribe2Nano]
+        );
         assert!(routes[0].is_recommended);
     }
 
@@ -495,6 +530,10 @@ pub(crate) mod tests {
                 "Parakeet 0.6B Japanese by NVIDIA; GGUF conversion by ASRISEx",
             ),
             (ModelId::ParakeetUnified, handy),
+            (
+                ModelId::CohereTranscribe2Nano,
+                "Cohere Transcribe 2 Nano by Cohere; GGUF conversion by handy-computer",
+            ),
         ];
         let catalog = Catalog::gguf();
         for (id, want) in cases {
@@ -544,7 +583,7 @@ pub(crate) mod tests {
             Case {
                 name: "without system engine",
                 catalog: without_system(),
-                want: ModelId::ALL[..4].to_vec(),
+                want: ModelId::ALL[..5].to_vec(),
             },
         ];
         for tc in cases {
@@ -616,6 +655,10 @@ pub(crate) mod tests {
             (
                 ModelId::ParakeetUnified,
                 "Parakeet Unified 0.6B by NVIDIA; CoreML conversion by FluidInference",
+            ),
+            (
+                ModelId::CohereTranscribe2Nano,
+                "Cohere Transcribe 2 Nano by Cohere; CoreML conversion by FluidInference",
             ),
             (ModelId::SystemSpeech, "Apple Speech Framework"),
         ];

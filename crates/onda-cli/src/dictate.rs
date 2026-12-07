@@ -35,7 +35,7 @@ use onda_app::seams::{ModelStore, SecretSource, SettingsSource};
 use onda_app::views::UpdaterState;
 use onda_app::{App, DictationPressState as PressState, Event, EventSink, HotkeyEvent, Ports};
 use onda_asr::SpeechEngine;
-use onda_asr_coreml::ParakeetEngine;
+use onda_asr_coreml::CoreMlEngine;
 use onda_asr_coreml::manifest::manifest;
 use onda_audio::{AudioCapture, AudioDeviceEvents, DeviceSelection, PollingDeviceEvents};
 use onda_cleanup::CleanupClient;
@@ -134,7 +134,7 @@ pub fn run(args: &Args, paths: &DataPaths, models_dir: &Path) -> Result<()> {
     let models = Models::new(
         manager,
         catalog.clone(),
-        Box::new(parakeet_engine),
+        Box::new(coreml_engine),
         runtime.handle().clone(),
         download_listener,
     );
@@ -280,8 +280,8 @@ fn secrets() -> Arc<dyn SecretSource> {
     }))
 }
 
-fn parakeet_engine(model: ModelId, dir: &Path) -> Option<Box<dyn SpeechEngine>> {
-    let engine = ParakeetEngine::new(model, dir)?;
+fn coreml_engine(model: ModelId, dir: &Path) -> Option<Box<dyn SpeechEngine>> {
+    let engine = CoreMlEngine::new(model, dir)?;
     Some(Box::new(engine))
 }
 

@@ -1,6 +1,6 @@
 [package]
 name = "onda-asr-coreml"
-description = "Parakeet on CoreML (Apple Silicon) behind the onda-asr interface."
+description = "CoreML speech engines (Parakeet and Cohere Transcribe on Apple Silicon) behind onda-asr."
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true

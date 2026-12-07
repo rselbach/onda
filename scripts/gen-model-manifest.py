@@ -50,7 +50,16 @@ MODELS = [
         "parakeet_unified_joint_decision_single_step.mlmodelc",
         "vocab.json", "metadata.json", "config.json",
     ]),
+    ("CohereTranscribe2Nano", "FluidInference/cohere-transcribe-2.0-nano-coreml", [
+        "q8/cohere_encoder.mlmodelc",
+        "q8/cohere_decoder_cache_external_v3.mlmodelc",
+        "q8/vocab.json",
+    ]),
 ]
+
+
+def matches_required(path, req):
+    return path == req or path.startswith(req + "/")
 
 
 def fetch_json(url):
@@ -122,7 +131,7 @@ def manifest_for(variant, repo, required, pinned):
         if item["type"] != "file":
             continue
         path = validate_path(repo, item["path"])
-        if path.split("/")[0] not in required:
+        if not any(matches_required(path, req) for req in required):
             continue
         lfs = item.get("lfs")
         if lfs:
@@ -135,8 +144,11 @@ def manifest_for(variant, repo, required, pinned):
         url = f"https://huggingface.co/{repo}/resolve/{revision}/{encoded_path}"
         sha = validate_sha256(repo, path, fetch_sha256(url, size))
         files.append((path, size, sha))
-    found = {path.split("/")[0] for path, _, _ in files}
-    missing = sorted(set(required) - found)
+    missing = sorted(
+        req
+        for req in required
+        if not any(matches_required(path, req) for path, _, _ in files)
+    )
     if missing:
         sys.exit(f"{repo}@{revision} is missing {missing}")
     files.sort()

@@ -2,7 +2,9 @@
 //! compatibility note.
 
 use crate::languages::{Language, LanguageSetting, display_name_for_code};
-use crate::models::{Catalog, ModelFamily, ModelId, PARAKEET_ULTRA_LANGUAGES};
+use crate::models::{
+    COHERE_TRANSCRIBE_LANGUAGES, Catalog, ModelFamily, ModelId, PARAKEET_ULTRA_LANGUAGES,
+};
 use crate::tray::percent;
 
 /// One model offered for a language.
@@ -45,6 +47,7 @@ fn available_routes(catalog: &Catalog, language: LanguageSetting) -> Vec<Route> 
                 route(ModelId::ParakeetUltra, system.is_none()),
                 route(ModelId::ParakeetTdtV2, false),
                 route(ModelId::ParakeetUnified, false),
+                route(ModelId::CohereTranscribe2Nano, false),
             ];
             if system.is_some() {
                 parakeet.insert(0, route(ModelId::SystemSpeech, true));
@@ -60,17 +63,35 @@ fn available_routes(catalog: &Catalog, language: LanguageSetting) -> Vec<Route> 
             .into_iter()
     };
 
-    let parakeet: Vec<Route> = match code {
+    let mut local: Vec<Route> = match code {
         "en" => vec![
             route(ModelId::ParakeetTdtV2, true),
             route(ModelId::ParakeetUltra, false),
             route(ModelId::ParakeetUnified, false),
+            route(ModelId::CohereTranscribe2Nano, false),
         ],
-        _ if PARAKEET_ULTRA_LANGUAGES.contains(&code) => vec![route(ModelId::ParakeetUltra, true)],
-        "ja" => vec![route(ModelId::ParakeetJapanese, true)],
+        "el" => vec![
+            route(ModelId::CohereTranscribe2Nano, true),
+            route(ModelId::ParakeetUltra, false),
+        ],
+        "ja" => vec![
+            route(ModelId::ParakeetJapanese, true),
+            route(ModelId::CohereTranscribe2Nano, false),
+        ],
+        _ if PARAKEET_ULTRA_LANGUAGES.contains(&code) => {
+            let mut routes = vec![route(ModelId::ParakeetUltra, true)];
+            if COHERE_TRANSCRIBE_LANGUAGES.contains(&code) {
+                routes.push(route(ModelId::CohereTranscribe2Nano, false));
+            }
+            routes
+        }
+        _ if COHERE_TRANSCRIBE_LANGUAGES.contains(&code) => {
+            vec![route(ModelId::CohereTranscribe2Nano, true)]
+        }
         _ => return system_route(true).collect(),
     };
-    parakeet.into_iter().chain(system_route(false)).collect()
+    local.extend(system_route(false));
+    local
 }
 
 /// The recommended model for `language` (LANG-5), or `None` when no model in
@@ -294,6 +315,7 @@ mod tests {
     const ULTRA: ModelId = ModelId::ParakeetUltra;
     const JA: ModelId = ModelId::ParakeetJapanese;
     const UNIFIED: ModelId = ModelId::ParakeetUnified;
+    const COHERE: ModelId = ModelId::CohereTranscribe2Nano;
     const SYS: ModelId = ModelId::SystemSpeech;
 
     fn lang(code: &str) -> LanguageSetting {
@@ -323,19 +345,31 @@ mod tests {
                 name: "auto recommends system speech",
                 system: true,
                 language: "auto",
-                want: vec![(SYS, true), (ULTRA, false), (V2, false), (UNIFIED, false)],
+                want: vec![
+                    (SYS, true),
+                    (ULTRA, false),
+                    (V2, false),
+                    (UNIFIED, false),
+                    (COHERE, false),
+                ],
             },
             Case {
                 name: "english recommends parakeet v2",
                 system: true,
                 language: "en",
-                want: vec![(V2, true), (ULTRA, false), (UNIFIED, false), (SYS, false)],
+                want: vec![
+                    (V2, true),
+                    (ULTRA, false),
+                    (UNIFIED, false),
+                    (COHERE, false),
+                    (SYS, false),
+                ],
             },
             Case {
-                name: "german recommends ultra then system",
+                name: "german recommends ultra then cohere then system",
                 system: true,
                 language: "de",
-                want: vec![(ULTRA, true), (SYS, false)],
+                want: vec![(ULTRA, true), (COHERE, false), (SYS, false)],
             },
             Case {
                 name: "russian cyrillic recommends ultra",
@@ -344,10 +378,10 @@ mod tests {
                 want: vec![(ULTRA, true), (SYS, false)],
             },
             Case {
-                name: "greek recommends ultra",
+                name: "greek recommends cohere then ultra then system",
                 system: true,
                 language: "el",
-                want: vec![(ULTRA, true), (SYS, false)],
+                want: vec![(COHERE, true), (ULTRA, false), (SYS, false)],
             },
             Case {
                 name: "belarusian has no system route",
@@ -356,45 +390,85 @@ mod tests {
                 want: vec![(ULTRA, true)],
             },
             Case {
-                name: "japanese recommends parakeet japanese",
+                name: "japanese recommends parakeet japanese then cohere then system",
                 system: true,
                 language: "ja",
-                want: vec![(JA, true), (SYS, false)],
+                want: vec![(JA, true), (COHERE, false), (SYS, false)],
             },
             Case {
-                name: "chinese only offers system speech",
+                name: "chinese recommends cohere then system",
                 system: true,
                 language: "zh",
+                want: vec![(COHERE, true), (SYS, false)],
+            },
+            Case {
+                name: "arabic recommends cohere then system",
+                system: true,
+                language: "ar",
+                want: vec![(COHERE, true), (SYS, false)],
+            },
+            Case {
+                name: "korean recommends cohere then system",
+                system: true,
+                language: "ko",
+                want: vec![(COHERE, true), (SYS, false)],
+            },
+            Case {
+                name: "vietnamese recommends cohere then system",
+                system: true,
+                language: "vi",
+                want: vec![(COHERE, true), (SYS, false)],
+            },
+            Case {
+                name: "hindi only offers system speech",
+                system: true,
+                language: "hi",
                 want: vec![(SYS, true)],
             },
             Case {
                 name: "LANG-5 auto without system recommends ultra",
                 system: false,
                 language: "auto",
-                want: vec![(ULTRA, true), (V2, false), (UNIFIED, false)],
+                want: vec![
+                    (ULTRA, true),
+                    (V2, false),
+                    (UNIFIED, false),
+                    (COHERE, false),
+                ],
             },
             Case {
                 name: "LANG-5 english without system",
                 system: false,
                 language: "en",
-                want: vec![(V2, true), (ULTRA, false), (UNIFIED, false)],
+                want: vec![
+                    (V2, true),
+                    (ULTRA, false),
+                    (UNIFIED, false),
+                    (COHERE, false),
+                ],
             },
             Case {
                 name: "LANG-5 german without system",
                 system: false,
                 language: "de",
-                want: vec![(ULTRA, true)],
+                want: vec![(ULTRA, true), (COHERE, false)],
             },
             Case {
                 name: "LANG-5 japanese without system",
                 system: false,
                 language: "ja",
-                want: vec![(JA, true)],
+                want: vec![(JA, true), (COHERE, false)],
+            },
+            Case {
+                name: "LANG-5 chinese without system",
+                system: false,
+                language: "zh",
+                want: vec![(COHERE, true)],
             },
             Case {
                 name: "LANG-5 system-only language without system has no routes",
                 system: false,
-                language: "ko",
+                language: "hi",
                 want: vec![],
             },
         ];
@@ -432,11 +506,11 @@ mod tests {
             Case {
                 name: "unreported language loses it",
                 language: "de",
-                want: vec![(ULTRA, true)],
+                want: vec![(ULTRA, true), (COHERE, false)],
             },
             Case {
                 name: "unreported system-only language has no routes",
-                language: "ar",
+                language: "hi",
                 want: vec![],
             },
         ];
@@ -472,9 +546,15 @@ mod tests {
         }
         let cases = [
             Case {
-                name: "chinese recommends system speech",
+                name: "chinese recommends cohere",
                 system: true,
                 language: "zh",
+                want: Some(COHERE),
+            },
+            Case {
+                name: "hindi recommends system speech",
+                system: true,
+                language: "hi",
                 want: Some(SYS),
             },
             Case {
@@ -498,8 +578,14 @@ mod tests {
             Case {
                 name: "unsupported language without system has no recommendation",
                 system: false,
-                language: "zh",
+                language: "hi",
                 want: None,
+            },
+            Case {
+                name: "chinese without system",
+                system: false,
+                language: "zh",
+                want: Some(COHERE),
             },
             Case {
                 name: "japanese without system",
@@ -524,11 +610,12 @@ mod tests {
     }
 
     #[test]
-    fn every_ultra_language_recommends_ultra() {
+    fn every_ultra_language_recommends_ultra_except_english_and_greek() {
         // guards the pairing: a language ultra handles never recommends system speech
         for catalog in [with_system(), without_system()] {
             for l in Language::all() {
-                if l.code() == "en" || !PARAKEET_ULTRA_LANGUAGES.contains(&l.code()) {
+                if matches!(l.code(), "en" | "el") || !PARAKEET_ULTRA_LANGUAGES.contains(&l.code())
+                {
                     continue;
                 }
                 assert_eq!(
@@ -538,6 +625,7 @@ mod tests {
                     l.code()
                 );
             }
+            assert_eq!(recommended_model(&catalog, lang("el")), Some(COHERE), "el");
         }
     }
 
@@ -566,16 +654,13 @@ mod tests {
 
     #[test]
     fn system_only_languages_lack_a_model_without_system_engine() {
-        // the ten system-only languages
+        // the six system-only languages
         let catalog = without_system();
         let none: Vec<&str> = Language::all()
             .filter(|l| recommended_model(&catalog, LanguageSetting::Specific(*l)).is_none())
             .map(Language::code)
             .collect();
-        assert_eq!(
-            none,
-            ["ar", "yue", "zh", "hi", "id", "ko", "ms", "th", "tr", "vi"]
-        );
+        assert_eq!(none, ["yue", "hi", "id", "ms", "th", "tr"]);
     }
 
     #[test]
@@ -596,7 +681,7 @@ mod tests {
             },
             Case {
                 name: "only the system engine covers these",
-                languages: &["ar", "id", "ms", "th", "tr", "vi"],
+                languages: &["hi", "id", "ms", "th", "tr"],
                 want_system: true,
                 want_only_system: true,
             },
@@ -694,6 +779,48 @@ mod tests {
                 want: false,
             },
             Case {
+                name: "cohere arabic",
+                system: true,
+                language: "ar",
+                model: COHERE,
+                want: true,
+            },
+            Case {
+                name: "cohere chinese",
+                system: true,
+                language: "zh",
+                model: COHERE,
+                want: true,
+            },
+            Case {
+                name: "cohere english",
+                system: true,
+                language: "en",
+                model: COHERE,
+                want: true,
+            },
+            Case {
+                name: "cohere japanese",
+                system: true,
+                language: "ja",
+                model: COHERE,
+                want: true,
+            },
+            Case {
+                name: "cohere rejects russian",
+                system: true,
+                language: "ru",
+                model: COHERE,
+                want: false,
+            },
+            Case {
+                name: "cohere rejects hindi",
+                system: true,
+                language: "hi",
+                model: COHERE,
+                want: false,
+            },
+            Case {
                 name: "system speech korean",
                 system: true,
                 language: "ko",
@@ -760,10 +887,16 @@ mod tests {
                 want: SYS,
             },
             Case {
-                name: "korean with system",
+                name: "hindi with system",
+                system: true,
+                default_language: "hi",
+                want: SYS,
+            },
+            Case {
+                name: "korean routes to cohere even with system",
                 system: true,
                 default_language: "ko",
-                want: SYS,
+                want: COHERE,
             },
             Case {
                 name: "auto without system",
@@ -772,9 +905,15 @@ mod tests {
                 want: ULTRA,
             },
             Case {
-                name: "korean without system falls back to the auto recommendation",
+                name: "korean without system routes to cohere",
                 system: false,
                 default_language: "ko",
+                want: COHERE,
+            },
+            Case {
+                name: "hindi without system falls back to the auto recommendation",
+                system: false,
+                default_language: "hi",
                 want: ULTRA,
             },
         ];
@@ -912,27 +1051,36 @@ mod tests {
                 Some(Supported),
             ),
             case(
-                "korean on v2 recommends system",
+                "korean on v2 recommends cohere",
                 "ko",
                 V2,
                 pt,
                 Some(Unsupported {
-                    recommended: Some(SYS),
+                    recommended: Some(COHERE),
                 }),
             ),
             case(
-                "korean on ultra recommends system",
+                "korean on ultra recommends cohere",
                 "ko",
                 ULTRA,
                 pt,
                 Some(Unsupported {
-                    recommended: Some(SYS),
+                    recommended: Some(COHERE),
                 }),
             ),
             case(
-                "korean on japanese recommends system",
+                "korean on japanese recommends cohere",
                 "ko",
                 JA,
+                pt,
+                Some(Unsupported {
+                    recommended: Some(COHERE),
+                }),
+            ),
+            case(
+                "hindi on v2 recommends system",
+                "hi",
+                V2,
                 pt,
                 Some(Unsupported {
                     recommended: Some(SYS),
@@ -1004,9 +1152,9 @@ mod tests {
                 Some(AssumesLanguage(l("en"))),
             ),
             Case {
-                name: "LANG-5 korean on ultra without system has no recommendation",
+                name: "LANG-5 hindi on ultra without system has no recommendation",
                 system: false,
-                language: "ko",
+                language: "hi",
                 model: ULTRA,
                 system_language: pt,
                 want: Some(Unsupported { recommended: None }),
@@ -1111,21 +1259,21 @@ mod tests {
             Case {
                 name: "unsupported, system speech recommended and built in",
                 system: true,
-                language: "ko",
+                language: "hi",
                 model: V2,
                 system_language: None,
                 availability: ModelAvailability::Downloaded,
-                want_text: "Parakeet TDT v2 can't transcribe Korean, so dictation will come out garbled.",
+                want_text: "Parakeet TDT v2 can't transcribe Hindi, so dictation will come out garbled.",
                 want_action: Some(("Use System Speech", NoteActionKind::Use, true)),
             },
             Case {
                 name: "LANG-5 unsupported without any model has no button",
                 system: false,
-                language: "ko",
+                language: "hi",
                 model: V2,
                 system_language: None,
                 availability: ModelAvailability::NotDownloaded,
-                want_text: "Parakeet TDT v2 can't transcribe Korean, so dictation will come out garbled.",
+                want_text: "Parakeet TDT v2 can't transcribe Hindi, so dictation will come out garbled.",
                 want_action: None,
             },
             Case {

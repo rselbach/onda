@@ -29,14 +29,19 @@ pub(crate) struct MelExtractor {
 }
 
 impl MelExtractor {
-    /// An extractor for windows of `window_samples` samples.
+    /// An extractor for windows of `window_samples` samples (`window_samples / hop + 1` frames).
     pub(crate) fn new(window_samples: usize) -> MelExtractor {
+        MelExtractor::new_fixed(window_samples, window_samples / HOP + 1)
+    }
+
+    /// An extractor for windows of `window_samples` samples and an explicit `total_frames` count.
+    pub(crate) fn new_fixed(window_samples: usize, total_frames: usize) -> MelExtractor {
         let hann = (0..WIN)
             .map(|i| (0.5 * (1.0 - (2.0 * PI * i as f64 / (WIN - 1) as f64).cos())) as f32)
             .collect();
         MelExtractor {
             window_samples,
-            total_frames: window_samples / HOP + 1,
+            total_frames,
             hann,
             filters: slaney_filters(),
             fft: Fft::new(),
@@ -78,7 +83,41 @@ impl MelExtractor {
             previous = sample;
         }
 
-        // only valid frames matter: normalization zeroes the rest
+        self.stft_log_mel(&padded, &mut mel, valid);
+        normalize_per_feature(&mut mel, self.total_frames, valid);
+        (mel, valid)
+    }
+
+    /// Cohere Transcribe mel features (`[N_MELS, total_frames]` row-major) and
+    /// valid frame count (`min(audio.len() / hop, total_frames)`). Preemphasis
+    /// stops at `audio.len()` so zero padding stays strictly zero, and CMVN runs
+    /// only when `valid > 1`. Frames past `valid` remain zero.
+    pub(crate) fn features_cohere(&self, audio: &[f32]) -> (Vec<f32>, usize) {
+        let mut mel = vec![0.0f32; N_MELS * self.total_frames];
+        let audio = &audio[..audio.len().min(self.window_samples)];
+        let valid = (audio.len() / HOP).min(self.total_frames);
+        if valid == 0 {
+            return (mel, 0);
+        }
+
+        let pad = N_FFT / 2;
+        let mut padded = vec![0.0f32; self.window_samples + 2 * pad];
+        let mut previous = 0.0;
+        for (slot, &raw) in padded[pad..pad + audio.len()].iter_mut().zip(audio.iter()) {
+            let sample = if raw.is_finite() { raw } else { 0.0 };
+            *slot = sample - PREEMPHASIS * previous;
+            previous = sample;
+        }
+
+        self.stft_log_mel(&padded, &mut mel, valid);
+        if valid > 1 {
+            normalize_per_feature(&mut mel, self.total_frames, valid);
+        }
+        (mel, valid)
+    }
+
+    fn stft_log_mel(&self, padded: &[f32], mel: &mut [f32], valid: usize) {
+        // only valid frames matter: normalization leaves the rest zeroed
         let offset = (N_FFT - WIN) / 2;
         let mut frame = [0.0f32; N_FFT];
         let mut power = [0.0f32; BINS];
@@ -99,8 +138,6 @@ impl MelExtractor {
                 mel[m * self.total_frames + t] = (energy + LOG_GUARD).ln();
             }
         }
-        normalize_per_feature(&mut mel, self.total_frames, valid);
-        (mel, valid)
     }
 }
 
@@ -341,5 +378,39 @@ mod tests {
         let (mel, valid) = extractor.features(&audio);
         assert_eq!(valid, 5);
         assert!(mel.iter().all(|v| v.is_finite()));
+    }
+
+    #[test]
+    fn cohere_mel_handles_frame_counts_padding_and_no_preemphasis_bleed() {
+        let extractor = MelExtractor::new_fixed(560_000, 3_500);
+        assert_eq!(extractor.total_frames(), 3_500);
+
+        let (empty, valid) = extractor.features_cohere(&[]);
+        assert_eq!(valid, 0);
+        assert_eq!(empty.len(), N_MELS * 3_500);
+        assert!(empty.iter().all(|&v| v == 0.0));
+
+        // valid == 1 skips CMVN, so log(LOG_GUARD) stays negative instead of 0.0
+        let (one, valid) = extractor.features_cohere(&vec![0.0; 160]);
+        assert_eq!(valid, 1);
+        assert!(one[0] < -10.0);
+        for row in one.chunks(3_500) {
+            assert!(row[1..].iter().all(|&v| v == 0.0));
+        }
+
+        // Non-zero constant ends at audio.len() with zero bleed past it
+        let mut short = vec![0.25f32; 800];
+        short[17] = f32::NAN;
+        let (mel, valid) = extractor.features_cohere(&short);
+        assert_eq!(valid, 5);
+        assert!(mel.iter().all(|v| v.is_finite()));
+        for row in mel.chunks(3_500) {
+            assert!(row[5..].iter().all(|&v| v == 0.0));
+        }
+
+        let (full, valid) = extractor.features_cohere(&vec![0.1; 560_000]);
+        assert_eq!(valid, 3_500);
+        assert_eq!(full.len(), N_MELS * 3_500);
+        assert!(full.iter().all(|v| v.is_finite()));
     }
 }

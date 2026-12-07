@@ -13,6 +13,7 @@ pub fn manifest(model: ModelId) -> Option<&'static ModelManifest> {
         ModelId::ParakeetUltra => Some(&PARAKEETULTRA),
         ModelId::ParakeetJapanese => Some(&PARAKEETJAPANESE),
         ModelId::ParakeetUnified => Some(&PARAKEETUNIFIED),
+        ModelId::CohereTranscribe2Nano => Some(&COHERETRANSCRIBE2NANO),
         ModelId::SystemSpeech => None,
     }
 }
@@ -436,6 +437,68 @@ static PARAKEETUNIFIED: ModelManifest = ModelManifest {
             path: "vocab.json",
             size: 15088,
             sha256: Some("e1a7bff4f5df133c0f4ad47b8e43c96f6bf1865d99126a4c4725ef51d0108bec"),
+        },
+    ],
+};
+
+// FluidInference/cohere-transcribe-2.0-nano-coreml: 11 files, 529794507 bytes
+static COHERETRANSCRIBE2NANO: ModelManifest = ModelManifest {
+    base_url: "https://huggingface.co/FluidInference/cohere-transcribe-2.0-nano-coreml/resolve/e662d2c9cf781c4a6303f023d99999e8acfcbe87",
+    files: &[
+        ManifestFile {
+            path: "q8/cohere_decoder_cache_external_v3.mlmodelc/analytics/coremldata.bin",
+            size: 243,
+            sha256: Some("59e1059c7766ca10b1bb9117628781d57bbce5109e99dd43a8bef008ddcc62ad"),
+        },
+        ManifestFile {
+            path: "q8/cohere_decoder_cache_external_v3.mlmodelc/coremldata.bin",
+            size: 1127,
+            sha256: Some("4aee9019bf9be03b38543480feb7a76e01a415762bd96474f8f2f591705dd277"),
+        },
+        ManifestFile {
+            path: "q8/cohere_decoder_cache_external_v3.mlmodelc/metadata.json",
+            size: 8727,
+            sha256: Some("2b0cea92a591f7870656c67c443da500fd7fcaae1cdb9988f09d077533e8cf45"),
+        },
+        ManifestFile {
+            path: "q8/cohere_decoder_cache_external_v3.mlmodelc/model.mil",
+            size: 198499,
+            sha256: Some("664cb97f69c9385d15f3fec2d14dea3fb67bd0d69fed42cbcc83d88182a34d4f"),
+        },
+        ManifestFile {
+            path: "q8/cohere_decoder_cache_external_v3.mlmodelc/weights/weight.bin",
+            size: 167981120,
+            sha256: Some("466109cd7329c4c821a9dcd6fe100280aa07a64c7f2882a40788243d6403417f"),
+        },
+        ManifestFile {
+            path: "q8/cohere_encoder.mlmodelc/analytics/coremldata.bin",
+            size: 243,
+            sha256: Some("c150fc09c261bf8463ba41155267c03c19dbf2be7312077f32c618e26aee574d"),
+        },
+        ManifestFile {
+            path: "q8/cohere_encoder.mlmodelc/coremldata.bin",
+            size: 540,
+            sha256: Some("576fc238202d7677759121887a2fc97c904a330cafc08d40dbf77b4d83608769"),
+        },
+        ManifestFile {
+            path: "q8/cohere_encoder.mlmodelc/metadata.json",
+            size: 2869,
+            sha256: Some("f8514a5765b65fcb6851df62365d1d93b1f2399b587834039532d6e4bf3ee5de"),
+        },
+        ManifestFile {
+            path: "q8/cohere_encoder.mlmodelc/model.mil",
+            size: 1301280,
+            sha256: Some("2b6bcd7b39131ff3b87268781fdcaa14a8c13cef2fd6cb8b48500e23be20c5b8"),
+        },
+        ManifestFile {
+            path: "q8/cohere_encoder.mlmodelc/weights/weight.bin",
+            size: 359977728,
+            sha256: Some("6c7432dab450c7ada136c3b7efaceaac68cbddfba32c0cf664b07e79c8229475"),
+        },
+        ManifestFile {
+            path: "q8/vocab.json",
+            size: 322131,
+            sha256: Some("43439bf10b6818ed8df748a119abd0c8bd8d4d783baf5fa470d3a16903311076"),
         },
     ],
 };

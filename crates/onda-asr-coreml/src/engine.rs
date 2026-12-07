@@ -1,6 +1,7 @@
-//! Parakeet on CoreML behind [`SpeechEngine`]. The TDT models (v2, Ultra,
-//! Japanese) are ported from FluidAudio's `AsrModels` and `AsrManager`;
-//! Parakeet Unified streams through [`crate::unified`].
+//! CoreML speech engines behind [`SpeechEngine`]. The Parakeet TDT models
+//! (v2, Ultra, Japanese) are ported from FluidAudio's `AsrModels` and
+//! `AsrManager`; Parakeet Unified streams through [`crate::unified`]; Cohere
+//! Transcribe 2 Nano runs through [`crate::cohere`].
 
 use std::path::{Path, PathBuf};
 use std::time::Instant;
@@ -11,6 +12,7 @@ use onda_domain::models::ModelId;
 
 use crate::chunk::{self, FRAME_SAMPLES, Layout, MAX_MODEL_SAMPLES, MIN_SAMPLES, SAMPLE_RATE};
 use crate::chunk::{PreviewWindows, WindowRequest};
+use crate::cohere::CohereEngine;
 use crate::coreml::{Array, BoundInputs, ComputeUnits, Model};
 use crate::language::TokenFilter;
 use crate::recovery::{self, LengthPolicy, RECOVERY_POLICIES};
@@ -23,41 +25,44 @@ const ENCODER_HIDDEN: usize = 1024;
 const DECODER_HIDDEN: usize = 640;
 const DECODER_LAYERS: usize = 2;
 
-/// A Parakeet model on CoreML, loaded from FluidInference's conversion in
+/// A speech model on CoreML, loaded from FluidInference's conversion in
 /// a model folder (MOD-1).
-pub struct ParakeetEngine {
+pub struct CoreMlEngine {
     inner: Inner,
 }
 
 enum Inner {
     Tdt(TdtEngine),
     Unified(UnifiedEngine),
+    Cohere(CohereEngine),
 }
 
-impl ParakeetEngine {
+impl CoreMlEngine {
     /// An unloaded engine for `model` whose files are in `dir`; `None` for
     /// models this backend does not run.
-    pub fn new(model: ModelId, dir: impl Into<PathBuf>) -> Option<ParakeetEngine> {
+    pub fn new(model: ModelId, dir: impl Into<PathBuf>) -> Option<CoreMlEngine> {
         let dir = dir.into();
         let inner = match model {
             ModelId::ParakeetTdtV2 => Inner::Tdt(TdtEngine::new(&V2, dir)),
             ModelId::ParakeetUltra => Inner::Tdt(TdtEngine::new(&ULTRA, dir)),
             ModelId::ParakeetJapanese => Inner::Tdt(TdtEngine::new(&JAPANESE, dir)),
             ModelId::ParakeetUnified => Inner::Unified(UnifiedEngine::new(dir)),
+            ModelId::CohereTranscribe2Nano => Inner::Cohere(CohereEngine::new(dir)),
             ModelId::SystemSpeech => return None,
         };
-        Some(ParakeetEngine { inner })
+        Some(CoreMlEngine { inner })
     }
 
     fn engine(&mut self) -> &mut dyn SpeechEngine {
         match &mut self.inner {
             Inner::Tdt(engine) => engine,
             Inner::Unified(engine) => engine,
+            Inner::Cohere(engine) => engine,
         }
     }
 }
 
-impl SpeechEngine for ParakeetEngine {
+impl SpeechEngine for CoreMlEngine {
     fn load(&mut self, progress: &mut dyn FnMut(LoadProgress)) -> Result<(), AsrError> {
         self.engine().load(progress)
     }
@@ -70,13 +75,16 @@ impl SpeechEngine for ParakeetEngine {
         match &self.inner {
             Inner::Tdt(engine) => engine.supports_preview(),
             Inner::Unified(engine) => engine.supports_preview(),
+            Inner::Cohere(engine) => engine.supports_preview(),
         }
     }
 
-    // FluidAudio rejects anything under 0.3 s; the unified stream keeps the
-    // same floor so every Parakeet model judges short clips alike
+    // FluidAudio rejects anything under 0.3 s for Parakeet; Cohere allows 20 ms
     fn min_samples(&self) -> usize {
-        MIN_SAMPLES
+        match &self.inner {
+            Inner::Tdt(_) | Inner::Unified(_) => MIN_SAMPLES,
+            Inner::Cohere(engine) => engine.min_samples(),
+        }
     }
 
     fn transcribe(
@@ -363,8 +371,12 @@ pub(crate) fn load_model(
     count: usize,
     progress: &mut dyn FnMut(LoadProgress),
 ) -> Result<Model, AsrError> {
+    let display = Path::new(name)
+        .file_name()
+        .and_then(|s| s.to_str())
+        .unwrap_or(name);
     progress(LoadProgress {
-        status: format!("Compiling {name}..."),
+        status: format!("Compiling {display}..."),
         fraction: index as f64 / count as f64,
     });
     let started = Instant::now();

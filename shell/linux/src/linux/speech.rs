@@ -7,8 +7,8 @@ use std::time::Instant;
 
 use onda_asr::{AsrError, LoadProgress, ManifestFile, ModelManifest, SpeechEngine};
 use onda_domain::languages::Language;
-use onda_domain::models::{Catalog, ModelId};
-use transcribe_cpp::{Backend, Model, ModelOptions, RunOptions, StreamOptions};
+use onda_domain::models::{COHERE_TRANSCRIBE_LANGUAGES, Catalog, ModelId};
+use transcribe_cpp::{Backend, Model, ModelOptions, RunOptions, StreamOptions, TimestampKind};
 
 pub fn manifest(model: ModelId) -> Option<&'static ModelManifest> {
     match model {
@@ -27,6 +27,10 @@ pub fn manifest(model: ModelId) -> Option<&'static ModelManifest> {
         ModelId::ParakeetUnified => Some(&ModelManifest {
             base_url: "https://huggingface.co/handy-computer/parakeet-unified-en-0.6b-gguf/resolve/7e948f21b7bdbac698d3318db9d350f1096f3b6c",
             files: &UNIFIED,
+        }),
+        ModelId::CohereTranscribe2Nano => Some(&ModelManifest {
+            base_url: "https://huggingface.co/handy-computer/cohere-transcribe-2.0-nano-gguf/resolve/e964315c3683c5c767418452ccce0819f455ac11",
+            files: &COHERE_NANO,
         }),
         _ => None,
     }
@@ -51,6 +55,11 @@ const UNIFIED: [ManifestFile; 1] = [ManifestFile {
     path: "parakeet-unified-en-0.6b-Q8_0.gguf",
     size: 731_357_568,
     sha256: Some("4b50b6dd862bf6e346929aaf4f5eaacec003bfa3f56462d6c874b41ef2f38795"),
+}];
+const COHERE_NANO: [ManifestFile; 1] = [ManifestFile {
+    path: "cohere-transcribe-2.0-nano-Q8_0.gguf",
+    size: 527_797_280,
+    sha256: Some("2afb16bce03e75f2c25aefc3dbc0eaba8734a98a6ddb3bba50147d6b6fcbcd89"),
 }];
 
 // fewest CPUs that run the live preview. the stream encodes a 7.68 s window
@@ -93,6 +102,7 @@ pub fn preview_note(cpus: usize) -> String {
 pub fn engine(id: ModelId, directory: &Path) -> Option<Box<dyn SpeechEngine>> {
     let manifest = manifest(id)?;
     Some(Box::new(Gguf {
+        id,
         path: directory.join(manifest.files[0].path),
         previews: previews(id, cpus()),
         stream: None,
@@ -108,7 +118,22 @@ fn previews(id: ModelId, cpus: usize) -> bool {
             .is_some_and(|model| model.live_preview)
 }
 
+fn run_options(id: ModelId, language: Option<Language>) -> RunOptions {
+    if id != ModelId::CohereTranscribe2Nano {
+        return RunOptions::default();
+    }
+    RunOptions {
+        language: language
+            .map(Language::code)
+            .filter(|code| COHERE_TRANSCRIBE_LANGUAGES.contains(code))
+            .map(str::to_owned),
+        timestamps: TimestampKind::None,
+        ..RunOptions::default()
+    }
+}
+
 struct Gguf {
+    id: ModelId,
     path: PathBuf,
     previews: bool,
     // Drop the worker stream before unloading the model it borrows from.
@@ -150,17 +175,28 @@ impl SpeechEngine for Gguf {
     fn supports_preview(&self) -> bool {
         self.previews
     }
+    fn min_samples(&self) -> usize {
+        if self.id == ModelId::CohereTranscribe2Nano {
+            320
+        } else {
+            0
+        }
+    }
     // the preview stream's text is not the offline decode's (the stream drops
     // the last period of jfk.wav), so the final transcript never comes from
     // it: with or without a preview, it is one offline decode of the recording
-    fn transcribe(&mut self, samples: &[f32], _: Option<Language>) -> Result<String, AsrError> {
+    fn transcribe(
+        &mut self,
+        samples: &[f32],
+        language: Option<Language>,
+    ) -> Result<String, AsrError> {
         // the library refuses an offline run while a stream is active
         self.reset_preview();
         let model = self.model.as_ref().ok_or(AsrError::NotReady)?;
         // A fresh session releases recording-sized inference scratch after each run.
         let mut session = model.session().map_err(failed)?;
         let transcript = session
-            .run(samples, &RunOptions::default())
+            .run(samples, &run_options(self.id, language))
             .map_err(failed)?;
         Ok(transcript.text.trim().to_owned())
     }
@@ -343,6 +379,12 @@ mod tests {
             ("unified on 4 CPUs", ModelId::ParakeetUnified, 4, true),
             ("unified on 3 CPUs", ModelId::ParakeetUnified, 3, false),
             ("unified on 2 CPUs", ModelId::ParakeetUnified, 2, false),
+            (
+                "cohere nano does not stream",
+                ModelId::CohereTranscribe2Nano,
+                8,
+                false,
+            ),
         ];
         for (name, id, cpus, want) in cases {
             assert_eq!(previews(id, cpus), want, "{name}");
@@ -373,6 +415,7 @@ mod tests {
     #[test]
     fn an_engine_without_preview_refuses_one() {
         let mut engine = Gguf {
+            id: ModelId::ParakeetTdtV2,
             path: PathBuf::from("greendale.gguf"),
             model: None,
             previews: false,
@@ -383,6 +426,27 @@ mod tests {
             engine.preview(&[0.0; 16_000], None),
             Err(AsrError::Unsupported { .. })
         ));
+    }
+
+    #[test]
+    fn run_options_passes_supported_languages_for_cohere_only() {
+        let lang = |code| Some(Language::from_code(code).expect("offered language"));
+
+        let ar = run_options(ModelId::CohereTranscribe2Nano, lang("ar"));
+        assert_eq!(ar.language.as_deref(), Some("ar"));
+        assert_eq!(ar.timestamps, TimestampKind::None);
+
+        let unsupported = run_options(ModelId::CohereTranscribe2Nano, lang("ru"));
+        assert_eq!(unsupported.language, None);
+        assert_eq!(unsupported.timestamps, TimestampKind::None);
+
+        let auto = run_options(ModelId::CohereTranscribe2Nano, None);
+        assert_eq!(auto.language, None);
+        assert_eq!(auto.timestamps, TimestampKind::None);
+
+        let parakeet = run_options(ModelId::ParakeetUltra, lang("en"));
+        assert_eq!(parakeet.language, None);
+        assert_eq!(parakeet.timestamps, TimestampKind::Auto);
     }
 
     /// The folder in `ONDA_TEST_MODEL_DIR`, holding the pinned GGUF files and
@@ -398,6 +462,7 @@ mod tests {
 
     fn loaded(fixtures: &Path, id: ModelId, previews: bool) -> Gguf {
         let mut engine = Gguf {
+            id,
             path: fixtures.join(manifest(id).unwrap().files[0].path),
             model: None,
             previews,

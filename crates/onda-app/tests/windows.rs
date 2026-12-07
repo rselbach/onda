@@ -1559,7 +1559,7 @@ async fn ui_2_window_presence_follows_open_windows() {
         })
         .expect("the About page");
     assert_eq!(about.version, "Version 1.2.3");
-    assert_eq!(about.models.len(), 4);
+    assert_eq!(about.models.len(), 5);
 }
 
 // ---------------------------------------------------------------------------

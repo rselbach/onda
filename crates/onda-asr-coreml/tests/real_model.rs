@@ -1,4 +1,4 @@
-//! Runs the Parakeet models for real. Needs macOS `say` and
+//! Runs the CoreML speech models for real. Needs macOS `say` and
 //! `ONDA_TEST_MODEL_DIR` set to one model's folder, or to the models folder
 //! holding several; tests for models not found there are skipped:
 //!
@@ -12,7 +12,7 @@ use std::process::Command;
 use std::sync::atomic::{AtomicUsize, Ordering};
 
 use onda_asr::{AsrError, SpeechEngine};
-use onda_asr_coreml::ParakeetEngine;
+use onda_asr_coreml::CoreMlEngine;
 use onda_domain::languages::Language;
 use onda_domain::models::ModelId;
 
@@ -33,9 +33,9 @@ fn model_dir(model: ModelId) -> Option<PathBuf> {
     found
 }
 
-fn loaded(model: ModelId) -> Option<ParakeetEngine> {
+fn loaded(model: ModelId) -> Option<CoreMlEngine> {
     let dir = model_dir(model)?;
-    let mut engine = ParakeetEngine::new(model, dir).expect("supported model");
+    let mut engine = CoreMlEngine::new(model, dir).expect("supported model");
     engine.load(&mut |_| {}).expect("load");
     Some(engine)
 }
@@ -83,7 +83,7 @@ fn transcribes_speech_with_the_real_model() {
     let Some(dir) = model_dir(ModelId::ParakeetTdtV2) else {
         return;
     };
-    let mut engine = ParakeetEngine::new(ModelId::ParakeetTdtV2, dir).expect("v2 supported");
+    let mut engine = CoreMlEngine::new(ModelId::ParakeetTdtV2, dir).expect("v2 supported");
     let samples = speak("Samantha", GREENDALE);
     assert_eq!(engine.transcribe(&samples, None), Err(AsrError::NotReady));
 
@@ -309,4 +309,82 @@ fn unified_streams_previews_into_the_final_transcript() {
     // after a reset, the next call starts a new stream too
     engine.reset_preview();
     assert_eq!(engine.transcribe(&speech, None), Ok(offline));
+}
+
+#[test]
+#[ignore = "needs ONDA_TEST_MODEL_DIR and the downloaded model"]
+fn cohere_nano_transcribes_multilingual_and_long_audio() {
+    let Some(dir) = model_dir(ModelId::CohereTranscribe2Nano) else {
+        return;
+    };
+    let mut engine =
+        CoreMlEngine::new(ModelId::CohereTranscribe2Nano, dir).expect("cohere supported");
+    let en = speak("Samantha", GREENDALE);
+    assert_eq!(engine.transcribe(&en, None), Err(AsrError::NotReady));
+    assert!(!engine.supports_preview());
+
+    let mut fractions = Vec::new();
+    engine
+        .load(&mut |progress| fractions.push(progress.fraction))
+        .expect("load");
+    assert_eq!(fractions.last(), Some(&1.0));
+    assert!(matches!(
+        engine.preview(&en, None),
+        Err(AsrError::Unsupported { .. })
+    ));
+
+    let text_en = engine
+        .transcribe(&en, language("en"))
+        .expect("transcribe en");
+    eprintln!("cohere en: {text_en}");
+    let lower_en = text_en.to_lowercase();
+    assert!(lower_en.contains("troy"), "{text_en}");
+    assert!(
+        lower_en.contains("greendale community college"),
+        "{text_en}"
+    );
+
+    let text_auto = engine.transcribe(&en, None).expect("transcribe auto");
+    eprintln!("cohere auto: {text_auto}");
+    assert!(
+        text_auto
+            .to_lowercase()
+            .contains("greendale community college"),
+        "{text_auto}"
+    );
+
+    let de = speak(
+        "Anna",
+        "Troy und Abed studieren Spanisch am Greendale Community College.",
+    );
+    let text_de = engine
+        .transcribe(&de, language("de"))
+        .expect("transcribe de");
+    eprintln!("cohere de: {text_de}");
+    let lower_de = text_de.to_lowercase();
+    assert!(
+        lower_de.contains("spanisch") || lower_de.contains("greendale"),
+        "{text_de}"
+    );
+
+    // > 35 s recording exercises pause-aligned chunking (MAX_WINDOW_SAMPLES = 560_000)
+    let mut long = Vec::new();
+    while long.len() <= 600_000 {
+        long.extend_from_slice(&en);
+        long.resize(long.len() + 16_000, 0.0);
+    }
+    let text_long = engine
+        .transcribe(&long, language("en"))
+        .expect("transcribe long");
+    eprintln!(
+        "cohere long ({:.1} s): {text_long}",
+        long.len() as f64 / 16_000.0
+    );
+    assert!(
+        text_long.to_lowercase().matches("greendale").count() >= 4,
+        "{text_long}"
+    );
+
+    engine.unload();
+    assert_eq!(engine.transcribe(&en, None), Err(AsrError::NotReady));
 }

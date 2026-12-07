@@ -212,7 +212,7 @@ pub(crate) struct ArrayRef<'a> {
     _borrow: PhantomData<&'a MLMultiArray>,
 }
 
-/// An `MLMultiArray` of `f32` or `i32` scalars.
+/// An `MLMultiArray` of `f32`, `f16` (stored as `u16` bits), or `i32` scalars.
 pub(crate) struct Array {
     array: Retained<MLMultiArray>,
 }
@@ -227,6 +227,14 @@ impl Array {
         let count = checked_element_count(shape)?;
         let mut array = Array::new(shape, MLMultiArrayDataType::Float32)?;
         array.write_f32(&vec![0.0; count])?;
+        Ok(array)
+    }
+
+    /// A zeroed `f16` array.
+    pub(crate) fn zeros_f16(shape: &[usize]) -> Result<Array, String> {
+        let count = checked_element_count(shape)?;
+        let mut array = Array::new(shape, MLMultiArrayDataType::Float16)?;
+        array.write_f16(&vec![0; count])?;
         Ok(array)
     }
 
@@ -262,6 +270,12 @@ impl Array {
         self.write(MLMultiArrayDataType::Float32, values)
     }
 
+    /// Overwrites the `f16` array with raw IEEE-754 binary16 `values` in
+    /// row-major order.
+    pub(crate) fn write_f16(&mut self, values: &[u16]) -> Result<(), String> {
+        self.write(MLMultiArrayDataType::Float16, values)
+    }
+
     /// Overwrites the `i32` array with `values` in row-major order.
     pub(crate) fn write_i32(&mut self, values: &[i32]) -> Result<(), String> {
         self.write(MLMultiArrayDataType::Int32, values)
@@ -273,6 +287,11 @@ impl Array {
             array: self.array.clone(),
             _borrow: PhantomData,
         }
+    }
+
+    /// Converts this uniquely owned array into a read-only [`OwnedArray`].
+    pub(crate) fn into_owned(self) -> OwnedArray {
+        OwnedArray { array: self.array }
     }
 
     fn write<T: Scalar>(
@@ -347,6 +366,14 @@ impl Array {
 }
 
 impl ArrayRef<'_> {
+    /// Retains a read-only handle to this array beyond the current [`Features`]
+    /// borrow so CoreML outputs can be forwarded without copying.
+    pub(crate) fn to_owned(&self) -> OwnedArray {
+        OwnedArray {
+            array: self.array.clone(),
+        }
+    }
+
     /// Copies an `f32` array out, keeping CoreML's strides.
     pub(crate) fn read_f32(&self) -> Result<Tensor, String> {
         self.check_type(MLMultiArrayDataType::Float32)?;
@@ -362,6 +389,43 @@ impl ArrayRef<'_> {
             shape,
             strides,
         })
+    }
+
+    /// Copies a `Float32` or `Float16` array out as `f32` in row-major order.
+    pub(crate) fn read_f32_row_major(&self) -> Result<Vec<f32>, String> {
+        // SAFETY: reading the data type property has no preconditions.
+        let data_type = guarded("reading a data type", || unsafe { self.array.dataType() })?;
+        let shape = self.shape()?;
+        let count = checked_element_count(&shape)?;
+        // SAFETY: reading the strides property has no preconditions.
+        let strides = numbers(&*guarded("reading strides", || unsafe {
+            self.array.strides()
+        })?)?;
+        let len = storage_len(&shape, &strides).ok_or_else(|| "invalid strides".to_owned())?;
+        let row_major = is_row_major(&shape, &strides);
+        if data_type == MLMultiArrayDataType::Float32 {
+            let data = self.read::<f32>(len)?;
+            if row_major {
+                return Ok(data[..count.min(len)].to_vec());
+            }
+            return Ok(offsets(&shape, &strides)
+                .map(|offset| data.get(offset).copied().unwrap_or(0.0))
+                .collect());
+        }
+        if data_type == MLMultiArrayDataType::Float16 {
+            let data = self.read::<u16>(len)?;
+            if row_major {
+                return Ok(data[..count.min(len)]
+                    .iter()
+                    .copied()
+                    .map(f16_to_f32)
+                    .collect());
+            }
+            return Ok(offsets(&shape, &strides)
+                .map(|offset| f16_to_f32(data.get(offset).copied().unwrap_or(0)))
+                .collect());
+        }
+        Err(format!("unexpected multi-array type {data_type:?}"))
     }
 
     /// Copies an `i32` array out in row-major order.
@@ -466,6 +530,106 @@ impl ArrayRef<'_> {
     }
 }
 
+/// A read-only owned `MLMultiArray` handle that can be held across steps and
+/// passed into [`Model::predict_borrowed`] without copying.
+pub(crate) struct OwnedArray {
+    array: Retained<MLMultiArray>,
+}
+
+// SAFETY: `OwnedArray` exposes no mutation methods, CoreML predictions borrow
+// inputs synchronously, and `OwnedArray` is not `Sync`.
+unsafe impl Send for OwnedArray {}
+
+impl OwnedArray {
+    /// Borrows this owned array as a read-only view.
+    pub(crate) fn as_ref(&self) -> ArrayRef<'_> {
+        ArrayRef {
+            array: self.array.clone(),
+            _borrow: PhantomData,
+        }
+    }
+}
+
+/// Encodes an IEEE-754 single-precision float as binary16 bits with
+/// round-to-nearest-even rounding.
+pub(crate) fn f32_to_f16(value: f32) -> u16 {
+    let bits = value.to_bits();
+    let sign = ((bits >> 16) & 0x8000) as u16;
+    let exp = ((bits >> 23) & 0xFF) as i32;
+    let frac = bits & 0x007F_FFFF;
+
+    if exp == 0xFF {
+        if frac == 0 {
+            return sign | 0x7C00;
+        }
+        let payload = (frac >> 13).max(1) as u16;
+        return sign | 0x7E00 | (payload & 0x03FF);
+    }
+
+    let unbiased = exp - 127;
+    if unbiased > 15 {
+        return sign | 0x7C00;
+    }
+
+    if unbiased < -14 {
+        if exp == 0 || unbiased < -25 {
+            return sign;
+        }
+        let mant = 0x0080_0000 | frac;
+        let shift = (-1 - unbiased) as u32;
+        let half_bit = 1u32 << (shift - 1);
+        let sticky_mask = half_bit - 1;
+        let mut out_mant = mant >> shift;
+        let round_bit = mant & half_bit;
+        let sticky = mant & sticky_mask;
+        if round_bit != 0 && (sticky != 0 || (out_mant & 1) != 0) {
+            out_mant += 1;
+        }
+        return sign | (out_mant as u16);
+    }
+
+    let f16_exp = ((unbiased + 15) as u16) << 10;
+    let mut out_mant = (frac >> 13) as u16;
+    let round_bit = frac & 0x1000;
+    let sticky = frac & 0x0FFF;
+    if round_bit != 0 && (sticky != 0 || (out_mant & 1) != 0) {
+        out_mant += 1;
+        if out_mant == 0x0400 {
+            return sign | (f16_exp + 0x0400);
+        }
+    }
+    sign | f16_exp | out_mant
+}
+
+/// Decodes IEEE-754 binary16 bits to `f32`.
+pub(crate) fn f16_to_f32(bits: u16) -> f32 {
+    let sign = u32::from(bits & 0x8000) << 16;
+    let exp = u32::from((bits >> 10) & 0x1F);
+    let frac = u32::from(bits & 0x03FF);
+
+    let f32_bits = if exp == 0 {
+        if frac == 0 {
+            sign
+        } else {
+            let shift = frac.leading_zeros() - 21;
+            let norm_frac = (frac << shift) & 0x03FF;
+            let unbiased = 1 - 15 - (shift as i32);
+            let f32_exp = ((unbiased + 127) as u32) << 23;
+            sign | f32_exp | (norm_frac << 13)
+        }
+    } else if exp == 0x1F {
+        if frac == 0 {
+            sign | 0x7F80_0000
+        } else {
+            sign | 0x7FC0_0000 | (frac << 13)
+        }
+    } else {
+        let f32_exp = (exp + (127 - 15)) << 23;
+        sign | f32_exp | (frac << 13)
+    };
+    f32::from_bits(f32_bits)
+}
+
 /// Primitive scalar types whose bit patterns have no padding bytes and can be
 /// safely copied byte-for-byte.
 ///
@@ -476,6 +640,7 @@ impl ArrayRef<'_> {
 unsafe trait Scalar: Copy + Default {}
 unsafe impl Scalar for f32 {}
 unsafe impl Scalar for i32 {}
+unsafe impl Scalar for u16 {}
 
 fn checked_element_count(shape: &[usize]) -> Result<usize, String> {
     shape
@@ -538,5 +703,50 @@ mod tests {
             .err()
             .expect("overflowing shape must fail");
         assert!(err.contains("overflow"), "{err}");
+    }
+
+    #[test]
+    fn f16_conversions_cover_specials_subnormals_and_round_trip() {
+        assert_eq!(f32_to_f16(0.0), 0x0000);
+        assert_eq!(f32_to_f16(-0.0), 0x8000);
+        assert_eq!(f32_to_f16(1.0), 0x3C00);
+        assert_eq!(f32_to_f16(-1.0), 0xBC00);
+        assert_eq!(f32_to_f16(-10_000.0), 0xF0E2);
+        assert_eq!(f32_to_f16(f32::INFINITY), 0x7C00);
+        assert_eq!(f32_to_f16(f32::NEG_INFINITY), 0xFC00);
+        assert_eq!(f32_to_f16(100_000.0), 0x7C00);
+        assert!(f16_to_f32(f32_to_f16(f32::NAN)).is_nan());
+
+        // Smallest positive subnormal: 2^-24 == 5.9604645e-8
+        assert_eq!(f32_to_f16(2f32.powi(-24)), 0x0001);
+        assert_eq!(f16_to_f32(0x0001), 2f32.powi(-24));
+        assert_eq!(f32_to_f16(2f32.powi(-25)), 0x0000);
+        // Tie-to-even at subnormal/normal boundary and normal rounding
+        assert_eq!(f32_to_f16(1.0 + 2f32.powi(-11)), 0x3C00);
+        assert_eq!(f32_to_f16(1.0 + 2f32.powi(-10) + 2f32.powi(-11)), 0x3C02);
+
+        for sample in [-10_000.0f32, -3.125, -0.5, -0.001, 0.0, 0.001, 0.5, 42.25] {
+            let decoded = f16_to_f32(f32_to_f16(sample));
+            assert!(
+                (decoded - sample).abs() <= sample.abs() * 1e-3 + 1e-4,
+                "{sample} -> {decoded}"
+            );
+        }
+    }
+
+    #[test]
+    fn f16_array_and_owned_array_round_trip() {
+        let mut array = Array::zeros_f16(&[2, 3]).expect("zeros_f16");
+        let bits: Vec<u16> = [-10_000.0f32, -0.5, 0.0, 0.25, 1.0, 3.5]
+            .into_iter()
+            .map(f32_to_f16)
+            .collect();
+        array.write_f16(&bits).expect("write_f16");
+        let owned = array.into_owned();
+        assert_eq!(owned.as_ref().shape().expect("shape"), vec![2, 3]);
+        assert_eq!(
+            owned.as_ref().read_f32_row_major().expect("read f16"),
+            vec![-10_000.0, -0.5, 0.0, 0.25, 1.0, 3.5]
+        );
     }
 }

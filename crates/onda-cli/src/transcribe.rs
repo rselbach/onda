@@ -11,7 +11,7 @@ use std::time::{Duration, Instant};
 
 use anyhow::{Context, Result, bail};
 use onda_asr::SpeechEngine;
-use onda_asr_coreml::ParakeetEngine;
+use onda_asr_coreml::CoreMlEngine;
 use onda_asr_coreml::manifest::manifest;
 use onda_domain::languages::{Language, LanguageSetting};
 use onda_domain::models::ModelId;
@@ -53,9 +53,12 @@ pub fn run(args: &Args, models_dir: &Path) -> Result<()> {
     let audio_seconds = samples.len() as f64 / f64::from(SAMPLE_RATE);
     let language = args.language.engine_language();
     let (manager, _events) = ModelManager::new(models_dir, manifest)?;
-    let Some(mut engine) = ParakeetEngine::new(args.model, manager.model_dir(args.model)) else {
+    let Some(mut engine) = CoreMlEngine::new(args.model, manager.model_dir(args.model)) else {
         bail!("{} has no engine yet", args.model);
     };
+    if (args.bench || args.stream) && !engine.supports_preview() {
+        bail!("{} does not support live preview", args.model);
+    }
     eprintln!("Verifying model...");
     manager.verify_contents(args.model)?;
 
@@ -143,7 +146,7 @@ fn ms(duration: Duration) -> f64 {
     duration.as_secs_f64() * 1e3
 }
 
-fn bench(engine: &mut ParakeetEngine, samples: &[f32], language: Option<Language>) -> Result<()> {
+fn bench(engine: &mut CoreMlEngine, samples: &[f32], language: Option<Language>) -> Result<()> {
     println!("preview latency ({BENCH_RUNS} runs after {BENCH_WARMUP} warm-up):");
     for seconds in BENCH_PREFIXES {
         let Some(prefix) = samples.get(..seconds * SAMPLE_RATE as usize) else {
@@ -177,7 +180,7 @@ fn bench(engine: &mut ParakeetEngine, samples: &[f32], language: Option<Language
 // 300 ms after it returns, so slow decodes see larger jumps. The preview
 // still running when the audio ends delays the final decode.
 fn stream(
-    engine: &mut ParakeetEngine,
+    engine: &mut CoreMlEngine,
     samples: &[f32],
     language: Option<Language>,
     offline: &str,

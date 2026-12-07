@@ -318,9 +318,17 @@ mod tests {
                 want: MenuModelChoice::Use(ParakeetUnified),
             },
             Case {
+                name: "korean chooses downloaded cohere",
+                system: true,
+                language: "ko",
+                current: "parakeet-ultra",
+                on_disk: vec![CohereTranscribe2Nano],
+                want: MenuModelChoice::Use(CohereTranscribe2Nano),
+            },
+            Case {
                 name: "LANG-5 system-only language without system engine",
                 system: false,
-                language: "ko",
+                language: "hi",
                 current: "parakeet-ultra",
                 on_disk: vec![ParakeetUltra, ParakeetTdtV2],
                 want: MenuModelChoice::OpenSpeechSettings,

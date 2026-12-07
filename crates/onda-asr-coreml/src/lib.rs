@@ -1,12 +1,12 @@
-//! Parakeet speech engines on CoreML, using FluidInference's conversions
-//! (MOD-1). The only platform-specific crate in the core (ARCH-1).
+//! CoreML speech engines using FluidInference's conversions (MOD-1). The only
+//! platform-specific crate in the core (ARCH-1).
 //!
-//! The decode logic is a port of FluidAudio's Parakeet pipeline: the TDT
-//! models (v2, Ultra, Japanese) and Parakeet Unified's streaming RNNT.
-//! Unsafe code is confined to the `coreml` module.
+//! Runs Parakeet TDT (v2, Ultra, Japanese), Parakeet Unified's streaming RNNT,
+//! and Cohere Transcribe 2 Nano. Unsafe code is confined to the `coreml` module.
 #![deny(unsafe_code)]
 
 mod chunk;
+mod cohere;
 mod coreml;
 mod engine;
 mod language;
@@ -18,7 +18,7 @@ mod tensor;
 mod unified;
 mod vocab;
 
-pub use engine::ParakeetEngine;
+pub use engine::CoreMlEngine;
 
 #[cfg(test)]
 mod tests {

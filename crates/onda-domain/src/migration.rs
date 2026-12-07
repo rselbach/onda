@@ -440,7 +440,7 @@ mod tests {
                 name: "LANG-5 system-only default language without engine",
                 system: false,
                 stored: "greendale-human-being",
-                default_language: "ko",
+                default_language: "hi",
                 on_disk: vec![],
                 want: NeedsDownload(migration("greendale-human-being", ParakeetUltra)),
             },
@@ -648,7 +648,7 @@ mod tests {
             Case {
                 name: "LANG-5 no recommendation uses first downloaded",
                 system: false,
-                selected_language: "ko",
+                selected_language: "hi",
                 on_disk: vec![ParakeetJapanese],
                 want: Some(ParakeetJapanese),
             },

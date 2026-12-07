@@ -1128,7 +1128,7 @@ fn computed_defaults_follow_the_os_locale_until_set_lang_2() {
     let path = settings_path(&dir);
     let settings = Settings::open(&path);
     let no_system = Catalog::new(None);
-    let system = system_catalog(&["en", "fr", "ko"]);
+    let system = system_catalog(&["en", "fr", "hi", "ko"]);
 
     struct Case {
         os: Option<&'static str>,
@@ -1177,12 +1177,24 @@ fn computed_defaults_follow_the_os_locale_until_set_lang_2() {
             os: Some("ko"),
             catalog: "system",
             want_language: "ko",
-            want_model: "system-speech",
+            want_model: "cohere-transcribe-2-nano",
         },
         Case {
             os: Some("ko"),
             catalog: "none",
             want_language: "ko",
+            want_model: "cohere-transcribe-2-nano",
+        },
+        Case {
+            os: Some("hi"),
+            catalog: "system",
+            want_language: "hi",
+            want_model: "system-speech",
+        },
+        Case {
+            os: Some("hi"),
+            catalog: "none",
+            want_language: "hi",
             want_model: "parakeet-ultra",
         },
     ];

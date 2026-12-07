@@ -1756,7 +1756,7 @@ mod tests {
         let unsupported_opened = Onboarding::open(
             OnboardingOrigin::Automatic,
             OnboardingFlags::default(),
-            Some("ko".to_owned()),
+            Some("hi".to_owned()),
             Platform::linux(),
             &Catalog::gguf(),
         );
@@ -2363,12 +2363,16 @@ mod tests {
         }
         let gguf_popular = language_step(&Catalog::gguf(), "", false, None);
         let gguf_codes: Vec<&str> = gguf_popular.cards.iter().map(|c| c.code.as_str()).collect();
-        for unsupported in ["ko", "zh", "hi", "ar"] {
+        for supported in ["ko", "zh", "ar"] {
             assert!(
-                !gguf_codes.contains(&unsupported),
-                "gguf catalog should not offer {unsupported}"
+                gguf_codes.contains(&supported),
+                "gguf catalog should offer {supported}"
             );
         }
+        assert!(
+            !gguf_codes.contains(&"hi"),
+            "gguf catalog should not offer hi"
+        );
     }
 
     #[test]

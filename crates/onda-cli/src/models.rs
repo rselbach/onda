@@ -73,7 +73,7 @@ fn list(manager: &ModelManager, catalog: &Catalog) -> Result<()> {
             false => "not downloaded",
         };
         println!(
-            "{:<18} {:<18} {:>8}  {status}",
+            "{:<26} {:<26} {:>8}  {status}",
             info.id.as_str(),
             info.name,
             info.size_hint,

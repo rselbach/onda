@@ -30,7 +30,7 @@ use onda_app::seams::SettingsSource;
 use onda_app::system_speech::SystemSpeechEngine;
 use onda_app::{App, HotkeyEvent, Ports};
 use onda_asr::SpeechEngine;
-use onda_asr_coreml::ParakeetEngine;
+use onda_asr_coreml::CoreMlEngine;
 use onda_asr_coreml::manifest::manifest;
 use onda_audio::{AudioCapture, AudioDeviceEvents, DeviceSelection, PollingDeviceEvents};
 use onda_cleanup::CleanupClient;
@@ -242,7 +242,7 @@ impl OndaCore {
                     speech.clone(),
                     engine_settings.clone(),
                 ))),
-                _ => parakeet_engine(model, dir),
+                _ => coreml_engine(model, dir),
             }),
             runtime.handle().clone(),
             download_listener.clone(),
@@ -553,8 +553,8 @@ fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
     mutex.lock().unwrap_or_else(PoisonError::into_inner)
 }
 
-fn parakeet_engine(model: ModelId, dir: &Path) -> Option<Box<dyn SpeechEngine>> {
-    let engine = ParakeetEngine::new(model, dir)?;
+fn coreml_engine(model: ModelId, dir: &Path) -> Option<Box<dyn SpeechEngine>> {
+    let engine = CoreMlEngine::new(model, dir)?;
     Some(Box::new(engine))
 }
 
