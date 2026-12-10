@@ -332,7 +332,7 @@ impl PermissionFix {
 
     /// How the window walks the user through the grant once this fix opens
     /// System Settings (ONB-6). A system prompt needs no guide.
-    pub fn settings_guide(self) -> Option<SettingsGuide> {
+    pub fn settings_guide(self, naming: PrivacyNaming) -> Option<SettingsGuide> {
         match self {
             Self::RequestMicrophone | Self::RequestTypingAccess => None,
             // the list shows only apps that already asked
@@ -341,8 +341,8 @@ impl PermissionFix {
                 accepts_dropped_app: false,
             }),
             Self::OpenAccessibilitySettings => Some(SettingsGuide {
-                hint: "Drag the Onda icon into the list in System Settings, or turn on Onda if it's listed.",
-                accepts_dropped_app: true,
+                hint: naming.settings_guide_hint(),
+                accepts_dropped_app: naming.accepts_dropped_app(),
             }),
         }
     }
@@ -1041,6 +1041,12 @@ mod tests {
                 want_title: "Device Control and Data Access",
                 want_message: "Allow Device Control and Data Access so Onda can type into other apps.",
             },
+            Case {
+                name: "system and app protection override",
+                naming: PrivacyNaming::SystemAndAppProtectionOverride,
+                want_title: "System & App Protection Override",
+                want_message: "Allow System & App Protection Override so Onda can type into other apps.",
+            },
         ];
         for tc in cases {
             let checklist = SetupChecklist::resolve(SetupChecklistInput {
@@ -1184,40 +1190,64 @@ mod tests {
         struct Case {
             name: &'static str,
             fix: PermissionFix,
+            naming: PrivacyNaming,
             want: Option<bool>,
+            want_hint_part: Option<&'static str>,
         }
         let cases = [
             Case {
                 name: "a system prompt needs no guide",
                 fix: PermissionFix::RequestMicrophone,
+                naming: PrivacyNaming::Accessibility,
                 want: None,
+                want_hint_part: None,
             },
             Case {
                 name: "the microphone list shows only apps that asked",
                 fix: PermissionFix::OpenMicrophoneSettings,
+                naming: PrivacyNaming::Accessibility,
                 want: Some(false),
+                want_hint_part: Some("System Settings"),
             },
             Case {
-                name: "the Accessibility list takes a dropped app",
+                name: "macOS 26 Accessibility list takes a dropped app",
                 fix: PermissionFix::OpenAccessibilitySettings,
+                naming: PrivacyNaming::Accessibility,
                 want: Some(true),
+                want_hint_part: Some("Drag the Onda icon"),
+            },
+            Case {
+                name: "macOS 27.0-27.2 Device Control list takes a dropped app",
+                fix: PermissionFix::OpenAccessibilitySettings,
+                naming: PrivacyNaming::DeviceControlAndDataAccess,
+                want: Some(true),
+                want_hint_part: Some("Drag the Onda icon"),
+            },
+            Case {
+                name: "macOS 27.3+ System & App Protection Override does not take a dropped app",
+                fix: PermissionFix::OpenAccessibilitySettings,
+                naming: PrivacyNaming::SystemAndAppProtectionOverride,
+                want: Some(false),
+                want_hint_part: Some("Control Your Entire Mac and All Apps"),
             },
             Case {
                 name: "an in-place typing prompt needs no guide",
                 fix: PermissionFix::RequestTypingAccess,
+                naming: PrivacyNaming::PasteAccess,
                 want: None,
+                want_hint_part: None,
             },
         ];
         for tc in cases {
-            let got = tc.fix.settings_guide();
+            let got = tc.fix.settings_guide(tc.naming);
             assert_eq!(
                 got.map(|guide| guide.accepts_dropped_app),
                 tc.want,
                 "{}",
                 tc.name
             );
-            if let Some(guide) = got {
-                assert!(guide.hint.contains("System Settings"), "{}", tc.name);
+            if let (Some(guide), Some(part)) = (got, tc.want_hint_part) {
+                assert!(guide.hint.contains(part), "{}: {}", tc.name, guide.hint);
             }
         }
     }

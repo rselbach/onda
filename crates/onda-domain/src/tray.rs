@@ -290,6 +290,10 @@ mod tests {
                 PrivacyNaming::DeviceControlAndDataAccess,
                 "Onda, device control and data access needed",
             ),
+            (
+                PrivacyNaming::SystemAndAppProtectionOverride,
+                "Onda, system and app protection override needed",
+            ),
         ];
         for (naming, want) in cases {
             let got = tray_view(

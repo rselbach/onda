@@ -361,10 +361,16 @@ async fn accessibility_copy_uses_the_os_naming() {
             want_tray: "Onda, accessibility access needed",
         },
         Case {
-            name: "macOS 27",
+            name: "macOS 27.0-27.2",
             naming: PrivacyNaming::DeviceControlAndDataAccess,
             want_notice: "Device Control and Data Access Required",
             want_tray: "Onda, device control and data access needed",
+        },
+        Case {
+            name: "macOS 27.3+",
+            naming: PrivacyNaming::SystemAndAppProtectionOverride,
+            want_notice: "System & App Protection Override Required",
+            want_tray: "Onda, system and app protection override needed",
         },
     ];
     for tc in cases {

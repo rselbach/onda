@@ -225,8 +225,10 @@ pub enum PrivacyPane {
 pub enum PrivacyNaming {
     /// "Accessibility" (macOS 26).
     Accessibility,
-    /// "Device Control and Data Access" (macOS 27 and later).
+    /// "Device Control and Data Access" (macOS 27.0–27.2).
     DeviceControlAndDataAccess,
+    /// "System & App Protection Override" (macOS 27.3 and later).
+    SystemAndAppProtectionOverride,
     /// "Paste Access" (Linux Wayland RemoteDesktop keyboard portal).
     PasteAccess,
 }

@@ -201,9 +201,14 @@ mod tests {
                 want: PrivacyNaming::Accessibility,
             },
             Case {
-                name: "macOS 27",
+                name: "macOS 27.0-27.2",
                 platform: Platform::macos(PrivacyNaming::DeviceControlAndDataAccess),
                 want: PrivacyNaming::DeviceControlAndDataAccess,
+            },
+            Case {
+                name: "macOS 27.3+",
+                platform: Platform::macos(PrivacyNaming::SystemAndAppProtectionOverride),
+                want: PrivacyNaming::SystemAndAppProtectionOverride,
             },
             Case {
                 name: "Linux has no typing permission",

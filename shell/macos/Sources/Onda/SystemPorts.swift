@@ -29,12 +29,27 @@ final class Permissions: PermissionsPort, Sendable {
         return answer.get()
     }
 
+    /// On macOS 27.3+, per-app System & App Protection Override makes
+    /// `AXIsProcessTrusted()` return true while `CGPreflightPostEventAccess()`
+    /// stays false and both typing and global hotkeys fail. Requiring both
+    /// matches macOS 26 (where Accessibility grants both) and ensures 27.3+
+    /// reports granted only once full access is enabled.
     func accessibilityTrusted() -> Bool {
-        AXIsProcessTrusted()
+        AXIsProcessTrusted() && CGPreflightPostEventAccess()
+    }
+
+    func accessibilityLogSummary() -> String {
+        let ax = AXIsProcessTrusted()
+        let postEvent = CGPreflightPostEventAccess()
+        return "accessibility \(ax && postEvent) (ax \(ax), postEvent \(postEvent))"
     }
 
     /// PERM-3: the specific privacy pane, else the general one.
     func openSettings(pane: PrivacyPane) {
+        if pane == .accessibility, !accessibilityTrusted() {
+            let options = [kAXTrustedCheckOptionPrompt.takeUnretainedValue() as String: true] as CFDictionary
+            _ = AXIsProcessTrustedWithOptions(options)
+        }
         let anchor = switch pane {
         case .microphone: "Privacy_Microphone"
         case .accessibility: "Privacy_Accessibility"

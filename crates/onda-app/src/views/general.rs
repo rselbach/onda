@@ -164,15 +164,18 @@ pub struct GeneralPage {
 
 /// Builds the General page.
 pub fn general_page(inputs: GeneralInputs<'_>) -> GeneralPage {
+    let naming = inputs.platform.privacy_naming();
     GeneralPage {
-        microphone: microphone_row(inputs.microphone).into(),
+        microphone: PermissionRowView::from_row(microphone_row(inputs.microphone), naming),
         accessibility: inputs.platform.typing_permission.map(|_| {
-            accessibility_row(
-                inputs.accessibility_granted,
-                inputs.accessibility_needed,
-                inputs.platform,
+            PermissionRowView::from_row(
+                accessibility_row(
+                    inputs.accessibility_granted,
+                    inputs.accessibility_needed,
+                    inputs.platform,
+                ),
+                naming,
             )
-            .into()
         }),
         input: input_picker(inputs.devices, inputs.selected_uid, inputs.platform.os_name),
         output: OutputModePicker {

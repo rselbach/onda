@@ -47,6 +47,7 @@ pub use speech::{
     SpeechInputs, SpeechPage, speech_page,
 };
 
+use onda_domain::privacy_naming::PrivacyNaming;
 use onda_domain::setup::{GRANTED_LABEL, PermissionFix, PermissionRow};
 
 /// A main window page (WIN-2), in sidebar order.
@@ -211,12 +212,13 @@ pub struct SettingsGuideView {
     pub accepts_dropped_app: bool,
 }
 
-impl From<PermissionFix> for PermissionFixButton {
-    fn from(fix: PermissionFix) -> Self {
+impl PermissionFixButton {
+    /// Builds a fix button using the running OS's typing permission guide.
+    pub fn new(fix: PermissionFix, naming: PrivacyNaming) -> Self {
         Self {
             title: fix.title().to_owned(),
             fix,
-            guide: fix.settings_guide().map(|guide| SettingsGuideView {
+            guide: fix.settings_guide(naming).map(|guide| SettingsGuideView {
                 hint: guide.hint.to_owned(),
                 accepts_dropped_app: guide.accepts_dropped_app,
             }),
@@ -241,15 +243,16 @@ pub struct PermissionRowView {
     pub fix: Option<PermissionFixButton>,
 }
 
-impl From<PermissionRow> for PermissionRowView {
-    fn from(row: PermissionRow) -> Self {
+impl PermissionRowView {
+    /// Builds a permission row using the running OS's typing permission guide.
+    pub fn from_row(row: PermissionRow, naming: PrivacyNaming) -> Self {
         Self {
             title: row.title.to_owned(),
             granted: row.granted,
             granted_label: GRANTED_LABEL.to_owned(),
             detail: row.detail,
             detail_warning: row.needs_attention,
-            fix: row.fix.map(PermissionFixButton::from),
+            fix: row.fix.map(|fix| PermissionFixButton::new(fix, naming)),
         }
     }
 }

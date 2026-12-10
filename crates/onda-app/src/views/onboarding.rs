@@ -12,6 +12,7 @@ use onda_domain::onboarding::{
     WELCOME_TITLE, hotkey_step, language_step, model_step, ready_step,
 };
 use onda_domain::platform::Platform;
+use onda_domain::privacy_naming::PrivacyNaming;
 use onda_domain::types::{ActivationMode, HistoryRetention, OutputMode};
 
 use super::PermissionFixButton;
@@ -65,14 +66,17 @@ pub struct PermissionCardView {
     pub button: Option<PermissionFixButton>,
 }
 
-impl From<PermissionCard> for PermissionCardView {
-    fn from(card: PermissionCard) -> Self {
+impl PermissionCardView {
+    /// Builds a permission card using the running OS's typing permission guide.
+    pub fn from_card(card: PermissionCard, naming: PrivacyNaming) -> Self {
         Self {
             title: card.title.to_owned(),
             detail: card.detail.map(str::to_owned),
             granted: card.granted,
             ready_label: PERMISSION_READY_LABEL.to_owned(),
-            button: card.button.map(PermissionFixButton::from),
+            button: card
+                .button
+                .map(|fix| PermissionFixButton::new(fix, naming)),
         }
     }
 }
@@ -352,10 +356,11 @@ fn content(inputs: &OnboardingInputs<'_>) -> OnboardingContent {
         }
         OnboardingStep::Permissions => {
             let step = inputs.wizard.permissions(inputs.env);
+            let naming = inputs.platform.privacy_naming();
             OnboardingContent::Permissions {
                 title: PERMISSIONS_TITLE.to_owned(),
-                microphone: step.microphone.into(),
-                typing_access: step.typing_access.into(),
+                microphone: PermissionCardView::from_card(step.microphone, naming),
+                typing_access: PermissionCardView::from_card(step.typing_access, naming),
                 clipboard_link: step.clipboard_link.map(str::to_owned),
             }
         }

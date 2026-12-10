@@ -30,7 +30,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         self.hotkeys = hotkeys
         let permissions = Permissions()
         Log.system.info(
-            "Permissions at launch: microphone \(String(describing: permissions.microphone()), privacy: .public), accessibility \(permissions.accessibilityTrusted(), privacy: .public)"
+            "Permissions at launch: microphone \(String(describing: permissions.microphone()), privacy: .public), \(permissions.accessibilityLogSummary(), privacy: .public)"
         )
         // an ONDA_DATA_DIR verification run never checks for updates on its own
         let isolated = ProcessInfo.processInfo.environment["ONDA_DATA_DIR"]?.isEmpty == false
@@ -166,12 +166,19 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "0.0.0"
     }
 
-    /// macOS 27 renamed the Accessibility privacy pane to "Device Control
-    /// and Data Access"; copy uses the name this OS shows.
-    private static func privacyNaming() -> PrivacyNaming {
-        ProcessInfo.processInfo.operatingSystemVersion.majorVersion >= 27
-            ? .deviceControlAndDataAccess
-            : .accessibility
+    /// macOS 27.0–27.2 renamed the Accessibility privacy pane to "Device Control
+    /// and Data Access", and macOS 27.3 renamed it to "System & App Protection
+    /// Override"; copy uses the name this OS shows.
+    static func privacyNaming(
+        for version: OperatingSystemVersion = ProcessInfo.processInfo.operatingSystemVersion
+    ) -> PrivacyNaming {
+        if version.majorVersion > 27 || (version.majorVersion == 27 && version.minorVersion >= 3) {
+            return .systemAndAppProtectionOverride
+        }
+        if version.majorVersion == 27 {
+            return .deviceControlAndDataAccess
+        }
+        return .accessibility
     }
 
     private func render(_ tray: TrayState) {

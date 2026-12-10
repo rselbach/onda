@@ -3006,12 +3006,22 @@ async fn win_5_the_checklist_has_a_row_per_permission_the_platform_has() {
             want_titles: vec!["Microphone", "Accessibility", "Speech Model"],
         },
         Case {
-            name: "macOS 27",
+            name: "macOS 27.0-27.2",
             platform: Platform::macos(PrivacyNaming::DeviceControlAndDataAccess),
             want_rows: vec![Microphone, Accessibility, SpeechModel],
             want_titles: vec![
                 "Microphone",
                 "Device Control and Data Access",
+                "Speech Model",
+            ],
+        },
+        Case {
+            name: "macOS 27.3+",
+            platform: Platform::macos(PrivacyNaming::SystemAndAppProtectionOverride),
+            want_rows: vec![Microphone, Accessibility, SpeechModel],
+            want_titles: vec![
+                "Microphone",
+                "System & App Protection Override",
                 "Speech Model",
             ],
         },
@@ -4222,4 +4232,44 @@ async fn linux_paste_portal_onboarding_and_getting_started_request_in_place() {
             .any(|s| s.step == SetupStepId::Accessibility && s.status == SetupStepStatus::Complete)
     })
     .await;
+}
+
+#[tokio::test(start_paused = true)]
+async fn onb_6_macos_27_3_settings_guide_omits_drag_and_names_global_toggle() {
+    let h = Harness::build_on(
+        None,
+        Platform::macos(PrivacyNaming::SystemAndAppProtectionOverride),
+        |s| {
+            s.onboarding = OnboardingFlags::default();
+        },
+    );
+    *lock(&h.models.downloaded) = vec![V2];
+    h.permissions
+        .accessibility
+        .store(false, std::sync::atomic::Ordering::SeqCst);
+    h.app.ui_ready();
+    sleep(800).await;
+    // Welcome -> Language -> SpeechModel -> Permissions
+    h.app.onboarding_continue();
+    sleep(10).await;
+    h.app.onboarding_select_language(en());
+    sleep(10).await;
+    h.app.onboarding_continue();
+    sleep(10).await;
+    h.app.onboarding_continue();
+    sleep(10).await;
+    let view = onboarding(&h);
+    assert_eq!(view.step, OnboardingStep::Permissions);
+    assert_eq!(
+        view.hint.as_deref(),
+        Some("Enable System & App Protection Override or choose clipboard output")
+    );
+    let OnboardingContent::Permissions { typing_access, .. } = view.content else {
+        panic!("expected Permissions step");
+    };
+    let button = typing_access.button.expect("Open Settings button");
+    assert_eq!(button.fix, PermissionFix::OpenAccessibilitySettings);
+    let guide = button.guide.expect("settings guide");
+    assert!(!guide.accepts_dropped_app);
+    assert!(guide.hint.contains("Control Your Entire Mac and All Apps"));
 }

@@ -455,6 +455,10 @@ mod tests {
                 PrivacyNaming::DeviceControlAndDataAccess,
                 "Device Control and Data Access Needed",
             ),
+            (
+                PrivacyNaming::SystemAndAppProtectionOverride,
+                "System & App Protection Override Needed",
+            ),
         ];
         for (naming, want) in cases {
             let got = StatusMenu::resolve(StatusMenuInput {
