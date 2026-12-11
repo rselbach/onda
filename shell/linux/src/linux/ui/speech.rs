@@ -409,7 +409,7 @@ mod tests {
         let japanese = row("Parakeet Japanese").unwrap();
         assert_eq!(
             japanese.subtitle().as_deref(),
-            Some("~733MB · NVIDIA Parakeet 0.6B tuned for Japanese")
+            Some("~733MB · Japanese only")
         );
         button(&japanese, "Download & Use");
         capture(&owner, "speech-japanese");
