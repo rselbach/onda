@@ -207,7 +207,7 @@ impl OndaCore {
         }
     }
 
-    /// A download's "Cancel" (DL-3, ONB-8).
+    /// A download's "Cancel" (DL-3).
     pub fn cancel_download(&self, id: String) {
         if let Some(model) = model(&id) {
             self.with_app(|app| app.cancel_download(model));
@@ -462,25 +462,6 @@ impl OndaCore {
     /// A hotkey preset card (ONB-7).
     pub fn onboarding_select_hotkey(&self, preset: HotkeyPreset) {
         self.with_app(|app| app.onboarding_select_hotkey(preset));
-    }
-
-    /// "Use This Model" (ONB-8).
-    pub fn onboarding_choose_model(&self, id: String) {
-        if let Some(model) = model(&id) {
-            self.with_app(|app| app.onboarding_choose_model(model));
-        }
-    }
-
-    /// "Download" (ONB-8).
-    pub fn onboarding_download_model(&self, id: String) {
-        if let Some(model) = model(&id) {
-            self.with_app(|app| app.onboarding_download_model(model));
-        }
-    }
-
-    /// "Show other models" / "Hide other models" (ONB-8).
-    pub fn onboarding_toggle_other_models(&self) {
-        self.with_app(App::onboarding_toggle_other_models);
     }
 
     // --- the update notice ---

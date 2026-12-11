@@ -230,7 +230,7 @@ link), `libraries`.
 
 - `OpenOnboarding`: create (once) and show the 720×560 window. Content:
   `OnboardingChanged(view: OnboardingView)`. `CloseOnboarding`: close it
-  (after "Start Dictating"). If the user closes it: `onboardingClosed()`.
+  (after "Finish Setup"). If the user closes it: `onboardingClosed()`.
 - Frame: `progress`, `backVisible`/`backTitle` → `onboardingBack()`, `hint`,
   `primaryTitle`/`primaryEnabled` → `onboardingContinue()` (Return); slide
   direction from `forward`.
@@ -245,10 +245,8 @@ link), `libraries`.
     commands, same key monitor as the Hotkey page; closing the window or
     leaving the step ends a capture in the core); Fn warning button →
     `openKeyboardSettings()`.
-  - `.speechModel`: card actions `.download` → `onboardingDownloadModel(id:)`,
-    `.useThisModel` → `onboardingChooseModel(id:)`, `.downloading` cancel →
-    `cancelDownload(id:)`; other models toggle → `onboardingToggleOtherModels()`;
-    red `error`.
+  - `.modelUnavailable` shows the final step's status until the speech engine
+    is ready. The footer shows download progress starting after Language.
   - `.ready`: prompt + keycaps, try-it placeholder, retention note.
 - The core refreshes permissions, the hotkey, the Fn setting, and models
   every second while onboarding is open, and owns the 750 ms first-run

@@ -171,7 +171,7 @@ async fn onb_12_completed_users_get_the_notification_request_at_launch() {
 }
 
 #[tokio::test(start_paused = true)]
-async fn onb_1_to_10_first_run_from_welcome_to_start_dictating() {
+async fn onb_1_to_10_first_run_from_welcome_to_finish_setup() {
     let h = Harness::unstarted(|s| {
         first_run(s);
         s.language = LanguageSetting::Auto;
@@ -243,21 +243,10 @@ async fn onb_1_to_10_first_run_from_welcome_to_start_dictating() {
         .download_event(download(V2, DownloadUpdateKind::Progress(0.42)));
     sleep(1).await;
     let view = onboarding(&h);
-    assert_eq!(view.step, OnboardingStep::SpeechModel);
-    assert_eq!(
-        view.hint, None,
-        "a running download does not block Continue"
-    );
-    assert!(view.primary_enabled);
-    assert_eq!(view.download, None, "the model's card shows the progress");
-
-    h.app.onboarding_continue();
-    sleep(1).await;
-    let view = onboarding(&h);
     assert_eq!(view.step, OnboardingStep::Permissions);
     assert_eq!(
         view.download.map(|d| (d.progress, d.label)),
-        Some((0.42, "Downloading Parakeet TDT v2 — 42%".to_owned()))
+        Some((0.42, "Downloading Parakeet TDT v2... 42%".to_owned()))
     );
     assert_eq!(
         view.hint.as_deref(),
@@ -314,7 +303,7 @@ async fn onb_1_to_10_first_run_from_welcome_to_start_dictating() {
     sleep(1).await;
     let view = onboarding(&h);
     assert_eq!(view.step, OnboardingStep::Ready);
-    assert_eq!(view.primary_title, "Start Dictating");
+    assert_eq!(view.primary_title, "Finish Setup");
     let OnboardingContent::Ready {
         retention_note,
         try_it_placeholder,
@@ -360,17 +349,45 @@ async fn onb_9_ready_reached_mid_download_loads_once_the_download_finishes() {
     assert_eq!(view.step, OnboardingStep::Ready, "no step waited for it");
     assert_eq!(
         view.download.map(|d| d.label).as_deref(),
-        Some("Downloading Parakeet TDT v2 — 60%")
+        Some("Downloading Parakeet TDT v2... 60%")
     );
     assert!(view.primary_enabled);
+    assert_eq!(view.primary_title, "Finish Setup");
+    assert!(
+        matches!(view.content, OnboardingContent::ModelUnavailable { title } if title == "Preparing your speech model…")
+    );
     assert!(h.script.calls().is_empty(), "nothing to load yet");
 
     lock(&h.models.downloaded).push(V2);
     h.app
         .download_event(download(V2, DownloadUpdateKind::Finished));
     sleep(10).await;
-    assert_eq!(onboarding(&h).download, None);
+    let view = onboarding(&h);
+    assert_eq!(view.download, None);
+    assert_eq!(view.primary_title, "Finish Setup");
+    assert!(matches!(view.content, OnboardingContent::Ready { .. }));
     assert_eq!(h.script.calls(), vec![EngineCall::Load(V2)]);
+}
+
+#[tokio::test(start_paused = true)]
+async fn rerunning_setup_keeps_a_compatible_model_without_downloading_the_default() {
+    let h = Harness::unstarted(|s| {
+        s.language = en();
+        s.selected_model = UNIFIED;
+        s.stored_model = UNIFIED.as_str().to_owned();
+    });
+    *lock(&h.models.downloaded) = vec![UNIFIED];
+    h.app.ui_ready();
+    sleep(800).await;
+    h.app.run_setup_again();
+    sleep(1).await;
+    h.app.onboarding_continue();
+    sleep(1).await;
+    h.app.onboarding_continue();
+    sleep(10).await;
+    assert_eq!(onboarding(&h).step, OnboardingStep::Permissions);
+    assert_eq!(lock(&h.settings.settings).selected_model, UNIFIED);
+    assert!(h.log.with("download:").is_empty());
 }
 
 #[tokio::test(start_paused = true)]
@@ -400,7 +417,7 @@ async fn onboarding_select_language_clears_pending_download_selection() {
 
 #[tokio::test(start_paused = true)]
 async fn onb_1_the_wizard_has_a_permissions_step_only_where_permissions_exist() {
-    use OnboardingStep::{Hotkey, Language, Permissions, Ready, SpeechModel, Welcome};
+    use OnboardingStep::{Hotkey, Language, Permissions, Ready, Welcome};
     struct Case {
         name: &'static str,
         platform: Platform,
@@ -412,11 +429,10 @@ async fn onb_1_the_wizard_has_a_permissions_step_only_where_permissions_exist() 
             platform: Platform::macos(PrivacyNaming::Accessibility),
             want: vec![
                 (Welcome, None),
-                (Language, Some((5, 1))),
-                (SpeechModel, Some((5, 2))),
-                (Permissions, Some((5, 3))),
-                (Hotkey, Some((5, 4))),
-                (Ready, Some((5, 5))),
+                (Language, Some((4, 1))),
+                (Permissions, Some((4, 2))),
+                (Hotkey, Some((4, 3))),
+                (Ready, Some((4, 4))),
             ],
         },
         Case {
@@ -424,10 +440,9 @@ async fn onb_1_the_wizard_has_a_permissions_step_only_where_permissions_exist() 
             platform: Platform::linux(),
             want: vec![
                 (Welcome, None),
-                (Language, Some((4, 1))),
-                (SpeechModel, Some((4, 2))),
-                (Hotkey, Some((4, 3))),
-                (Ready, Some((4, 4))),
+                (Language, Some((3, 1))),
+                (Hotkey, Some((3, 2))),
+                (Ready, Some((3, 3))),
             ],
         },
     ];
@@ -463,7 +478,7 @@ async fn onb_7_linux_offers_presets_it_can_register() {
     // permission the system does not have
     h.permissions.accessibility.store(false, Ordering::SeqCst);
     sleep(800).await;
-    for _ in 0..3 {
+    for _ in 0..2 {
         h.app.onboarding_continue();
         sleep(1).await;
     }
@@ -615,7 +630,7 @@ async fn onb_2_onboarding_rereads_permissions_every_second() {
     *lock(&h.permissions.microphone) = MicrophonePermission::NotDetermined;
     h.app.ui_ready();
     sleep(800).await;
-    for _ in 0..3 {
+    for _ in 0..2 {
         h.app.onboarding_continue();
     }
     sleep(1).await;
@@ -3907,7 +3922,7 @@ async fn cleanup_disabled_mid_session_skips_keychain_and_refining() {
 #[tokio::test(start_paused = true)]
 async fn app_1_onboarding_switch_during_download_wait_loads_chosen_model() {
     let h = Harness::unstarted(first_run);
-    *lock(&h.models.downloaded) = vec![UNIFIED];
+    *lock(&h.models.downloaded) = vec![ULTRA];
     h.app.ui_ready();
     sleep(800).await;
 
@@ -3919,7 +3934,7 @@ async fn app_1_onboarding_switch_during_download_wait_loads_chosen_model() {
     h.app
         .download_event(download(V2, DownloadUpdateKind::Started));
     sleep(1).await;
-    for _ in 0..3 {
+    for _ in 0..2 {
         h.app.onboarding_continue();
         sleep(1).await;
     }
@@ -3930,8 +3945,8 @@ async fn app_1_onboarding_switch_during_download_wait_loads_chosen_model() {
         h.app.onboarding_back();
         sleep(1).await;
     }
-    assert_eq!(onboarding(&h).step, OnboardingStep::SpeechModel);
-    h.app.onboarding_choose_model(UNIFIED);
+    assert_eq!(onboarding(&h).step, OnboardingStep::Language);
+    h.app.onboarding_select_language(language("es"));
     sleep(1).await;
     for _ in 0..3 {
         h.app.onboarding_continue();
@@ -3946,7 +3961,7 @@ async fn app_1_onboarding_switch_during_download_wait_loads_chosen_model() {
         .download_event(download(V2, DownloadUpdateKind::Finished));
     sleep(10).await;
     assert_eq!(h.tray().icon, TrayIcon::Ready);
-    assert!(h.script.calls().contains(&EngineCall::Load(UNIFIED)));
+    assert!(h.script.calls().contains(&EngineCall::Load(ULTRA)));
 }
 
 #[tokio::test(start_paused = true)]
@@ -3965,7 +3980,7 @@ async fn app_2_switching_back_to_resident_model_after_failed_download_restores_r
     h.app
         .download_event(download(ULTRA, DownloadUpdateKind::Started));
     sleep(1).await;
-    for _ in 0..3 {
+    for _ in 0..2 {
         h.app.onboarding_continue();
         sleep(1).await;
     }
@@ -3979,8 +3994,11 @@ async fn app_2_switching_back_to_resident_model_after_failed_download_restores_r
     ));
     sleep(1).await;
     assert_eq!(h.tray().icon, TrayIcon::Warning);
+    assert!(
+        matches!(onboarding(&h).content, OnboardingContent::ModelUnavailable { title } if title.contains("retry"))
+    );
 
-    for _ in 0..4 {
+    for _ in 0..3 {
         h.app.onboarding_back();
         sleep(1).await;
     }
@@ -3989,10 +4007,9 @@ async fn app_2_switching_back_to_resident_model_after_failed_download_restores_r
     sleep(1).await;
     h.app.onboarding_continue();
     sleep(1).await;
-    assert_eq!(onboarding(&h).step, OnboardingStep::SpeechModel);
-    h.app.onboarding_choose_model(V2);
+    assert_eq!(onboarding(&h).step, OnboardingStep::Permissions);
     sleep(1).await;
-    for _ in 0..3 {
+    for _ in 0..2 {
         h.app.onboarding_continue();
         sleep(1).await;
     }
@@ -4249,12 +4266,10 @@ async fn onb_6_macos_27_3_settings_guide_omits_drag_and_names_global_toggle() {
         .store(false, std::sync::atomic::Ordering::SeqCst);
     h.app.ui_ready();
     sleep(800).await;
-    // Welcome -> Language -> SpeechModel -> Permissions
+    // Welcome -> Language -> Permissions
     h.app.onboarding_continue();
     sleep(10).await;
     h.app.onboarding_select_language(en());
-    sleep(10).await;
-    h.app.onboarding_continue();
     sleep(10).await;
     h.app.onboarding_continue();
     sleep(10).await;

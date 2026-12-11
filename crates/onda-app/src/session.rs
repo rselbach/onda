@@ -837,12 +837,16 @@ impl Actor {
 
     // --- starting (DICT-1..DICT-6, HOT-28..HOT-30, DICT-23) ---
 
+    fn model_ready(&self) -> bool {
+        !self.load_in_flight() && self.model_state == ModelState::Ready
+    }
+
     fn request_start(&mut self, kind: StartKind) {
         if self.restarting {
             tracing::info!("no dictation while Onda restarts to update");
             return;
         }
-        if self.load_in_flight() || self.model_state != ModelState::Ready {
+        if !self.model_ready() {
             // guidance shares the notice's 1.5 s rate limit (DICT-2)
             if self.notify(match self.declined() {
                 true => UserMessage::ModelNotDownloaded,

@@ -17,8 +17,7 @@ Choosing, downloading, loading, and deleting speech models.
 
 ## How to get to it (user POV)
 
-Main window > Speech; onboarding's Speech Model step; the status menu while a
-model is loading or failed.
+Use Main window > Speech or the status menu during a load or after a failure.
 
 ## Driving it with verify-onda
 

@@ -118,9 +118,6 @@ pub(crate) enum UiMsg {
     OnboardingToggleAllLanguages,
     OnboardingUseClipboard,
     OnboardingSelectHotkey(HotkeyPreset),
-    OnboardingChooseModel(ModelId),
-    OnboardingDownloadModel(ModelId),
-    OnboardingToggleOtherModels,
     // the update notice (DL-14)
     NoticeChoice(NoticeChoice),
     // timers
@@ -421,13 +418,6 @@ impl Actor {
             }
             UiMsg::OnboardingUseClipboard => self.onboarding_use_clipboard(),
             UiMsg::OnboardingSelectHotkey(preset) => self.onboarding_select_hotkey(preset),
-            UiMsg::OnboardingChooseModel(model) => self.onboarding_choose_model(model),
-            UiMsg::OnboardingDownloadModel(model) => self.onboarding_download_model(model),
-            UiMsg::OnboardingToggleOtherModels => {
-                if let Some(onboarding) = &mut self.ui.onboarding {
-                    onboarding.show_other_models = !onboarding.show_other_models;
-                }
-            }
             UiMsg::NoticeChoice(choice) => {
                 self.refresh_settings();
                 self.notice_choice(choice);

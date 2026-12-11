@@ -294,7 +294,7 @@ private struct OnboardingFooter: View {
     }
 }
 
-/// The selected model's download while it runs past the model step.
+/// The selected model's download in the wizard footer.
 private struct OnboardingDownloadStrip: View {
     let download: OnboardingDownload
 

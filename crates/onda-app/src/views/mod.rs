@@ -31,9 +31,8 @@ pub use history::{
 pub use hotkey::{ActivationOption, HotkeyPage, hotkey_page};
 pub use notice::{NoticeButtonView, UpdateNotice, update_notice};
 pub use onboarding::{
-    LanguageCardView, ModelCardAction, ModelCardView, OnboardingContent, OnboardingDownload,
-    OnboardingInputs, OnboardingProgress, OnboardingView, OtherModelsView, PermissionCardView,
-    PresetCardView, onboarding_view,
+    LanguageCardView, OnboardingContent, OnboardingDownload, OnboardingInputs, OnboardingProgress,
+    OnboardingView, PermissionCardView, PresetCardView, onboarding_view,
 };
 pub use post_processing::{
     ApiKeyFieldView, CleanupModelGroup, CleanupModelOption, CleanupProviderOption,

@@ -7,9 +7,9 @@ use onda_domain::hotkey::{
 use onda_domain::models::Catalog;
 use onda_domain::onboarding::{
     CustomHotkeyLabel, HOTKEY_TITLE, HotkeyPresetChoice, LANGUAGE_SEARCH_PLACEHOLDER,
-    LANGUAGE_TITLE, MODEL_TITLE, ModelAction, ModelCard, ModelChoice, Onboarding, OnboardingEnv,
-    OnboardingStep, PERMISSION_READY_LABEL, PERMISSIONS_TITLE, PermissionCard, WELCOME_SUBTITLE,
-    WELCOME_TITLE, hotkey_step, language_step, model_step, ready_step,
+    LANGUAGE_TITLE, Onboarding, OnboardingEnv, OnboardingStep, PERMISSION_READY_LABEL,
+    PERMISSIONS_TITLE, PermissionCard, WELCOME_SUBTITLE, WELCOME_TITLE, hotkey_step, language_step,
+    ready_step,
 };
 use onda_domain::platform::Platform;
 use onda_domain::privacy_naming::PrivacyNaming;
@@ -26,13 +26,12 @@ pub struct OnboardingProgress {
     pub filled: u32,
 }
 
-/// The selected model's running download, beside every step but the model
-/// step (ONB-1).
+/// The selected model's running download in the wizard footer (ONB-1).
 #[derive(Debug, Clone, PartialEq)]
 pub struct OnboardingDownload {
     /// Fraction in `[0, 1]`.
     pub progress: f64,
-    /// "Downloading Parakeet TDT v2 — 37%".
+    /// "Downloading Parakeet TDT v2... 37%".
     pub label: String,
 }
 
@@ -74,9 +73,7 @@ impl PermissionCardView {
             detail: card.detail.map(str::to_owned),
             granted: card.granted,
             ready_label: PERMISSION_READY_LABEL.to_owned(),
-            button: card
-                .button
-                .map(|fix| PermissionFixButton::new(fix, naming)),
+            button: card.button.map(|fix| PermissionFixButton::new(fix, naming)),
         }
     }
 }
@@ -96,64 +93,6 @@ pub struct PresetCardView {
     pub selected: bool,
     /// The Fn warning while selected (HOT-35).
     pub warning: Option<String>,
-}
-
-/// A model card's action (ONB-8).
-#[derive(Debug, Clone, PartialEq)]
-pub enum ModelCardAction {
-    /// Progress bar, label, and "Cancel" (`cancel_download`).
-    Downloading {
-        /// Fraction in `[0, 1]`.
-        progress: f64,
-        /// "Downloading — N%".
-        label: String,
-        /// "Cancel".
-        cancel_title: String,
-    },
-    /// Green "Selected".
-    Selected {
-        /// "Selected".
-        title: String,
-    },
-    /// "Use This Model" (`onboarding_choose_model`).
-    UseThisModel {
-        /// "Use This Model".
-        title: String,
-    },
-    /// "Download" (`onboarding_download_model`): selects and downloads.
-    Download {
-        /// "Download".
-        title: String,
-    },
-}
-
-/// One model card or compact row (ONB-8).
-#[derive(Debug, Clone, PartialEq)]
-pub struct ModelCardView {
-    /// Catalog id.
-    pub id: String,
-    /// Name.
-    pub name: String,
-    /// Description.
-    pub description: String,
-    /// Size hint.
-    pub size_hint: String,
-    /// "Recommended" pill.
-    pub recommended: Option<String>,
-    /// Accent border.
-    pub selected: bool,
-    /// Action.
-    pub action: ModelCardAction,
-}
-
-/// The models behind "Show other models" (ONB-8).
-#[derive(Debug, Clone, PartialEq)]
-pub struct OtherModelsView {
-    /// "Show other models" / "Hide other models"
-    /// (`onboarding_toggle_other_models`).
-    pub toggle_title: String,
-    /// Compact rows; empty while collapsed.
-    pub rows: Vec<ModelCardView>,
 }
 
 /// The current step's content.
@@ -208,16 +147,10 @@ pub enum OnboardingContent {
         /// "Open Keyboard Settings" next to the Fn warning.
         open_keyboard_settings_title: String,
     },
-    /// ONB-8.
-    SpeechModel {
-        /// "Choose a speech model".
+    /// The final step while the speech engine is unavailable.
+    ModelUnavailable {
+        /// Current status or recovery instructions.
         title: String,
-        /// Full cards: the recommended model and built-in engines.
-        cards: Vec<ModelCardView>,
-        /// Everything else.
-        other_models: Option<OtherModelsView>,
-        /// "Download failed: <error>" in red.
-        error: Option<String>,
     },
     /// ONB-9.
     Ready {
@@ -254,7 +187,7 @@ pub struct OnboardingView {
     pub back_title: String,
     /// Why the primary button is disabled.
     pub hint: Option<String>,
-    /// "Get Started", "Continue", "Start Dictating", or "Done"
+    /// "Get Started", "Continue", "Finish Setup", or "Done"
     /// (`onboarding_continue`); the default action on Return.
     pub primary_title: String,
     /// The primary button is enabled.
@@ -268,6 +201,10 @@ pub struct OnboardingView {
 pub struct OnboardingInputs<'a> {
     /// The wizard.
     pub wizard: &'a Onboarding,
+    /// What prevents trying dictation on the final step.
+    pub model_unavailable: Option<&'a str>,
+    /// Download progress for the selected model.
+    pub download: Option<&'a onda_domain::non_dictation_ui::ModelDownload>,
     /// Model catalog for filtering offered onboarding languages.
     pub catalog: &'a Catalog,
     /// What it reads from the app.
@@ -279,18 +216,12 @@ pub struct OnboardingInputs<'a> {
     pub language_query: &'a str,
     /// "Show All" languages.
     pub show_all_languages: bool,
-    /// "Show other models".
-    pub show_other_models: bool,
     /// Activation mode.
     pub activation: ActivationMode,
     /// The current shortcut.
     pub shortcut: &'a Shortcut,
     /// macOS's "Press 🌐 key to".
     pub globe: GlobeKeyAction,
-    /// Models compatible with the selected language, in route order.
-    pub models: &'a [ModelChoice],
-    /// The selected model id.
-    pub selected_model: &'a str,
     /// Save transcripts.
     pub history_enabled: bool,
     /// Keep for.
@@ -309,9 +240,9 @@ pub fn onboarding_view(inputs: OnboardingInputs<'_>) -> OnboardingView {
             total: u32::try_from(p.total).unwrap_or(u32::MAX),
             filled: u32::try_from(p.filled).unwrap_or(u32::MAX),
         }),
-        download: frame.download.map(|d| OnboardingDownload {
+        download: inputs.download.map(|d| OnboardingDownload {
             progress: d.progress,
-            label: d.label,
+            label: d.status.clone(),
         }),
         back_visible: frame.back_visible,
         back_title: "Back".to_owned(),
@@ -411,24 +342,12 @@ fn content(inputs: &OnboardingInputs<'_>) -> OnboardingContent {
                 open_keyboard_settings_title: OPEN_KEYBOARD_SETTINGS_TITLE.to_owned(),
             }
         }
-        OnboardingStep::SpeechModel => {
-            let step = model_step(
-                inputs.models,
-                inputs.selected_model,
-                inputs.show_other_models,
-                inputs.wizard.download_error(),
-            );
-            OnboardingContent::SpeechModel {
-                title: MODEL_TITLE.to_owned(),
-                cards: step.cards.into_iter().map(model_card).collect(),
-                other_models: step.other_models.map(|other| OtherModelsView {
-                    toggle_title: other.toggle_title.to_owned(),
-                    rows: other.rows.into_iter().map(model_card).collect(),
-                }),
-                error: step.error,
-            }
-        }
         OnboardingStep::Ready => {
+            if let Some(title) = inputs.model_unavailable {
+                return OnboardingContent::ModelUnavailable {
+                    title: title.to_owned(),
+                };
+            }
             let step = ready_step(
                 inputs.history_enabled,
                 inputs.retention,
@@ -445,27 +364,5 @@ fn content(inputs: &OnboardingInputs<'_>) -> OnboardingContent {
                 retention_note: step.retention_note,
             }
         }
-    }
-}
-
-fn model_card(card: ModelCard) -> ModelCardView {
-    let title = card.action.title().to_owned();
-    ModelCardView {
-        id: card.id,
-        name: card.name,
-        description: card.description,
-        size_hint: card.size_hint,
-        recommended: card.recommended.then(|| "Recommended".to_owned()),
-        selected: card.selected,
-        action: match card.action {
-            ModelAction::Downloading { progress, label } => ModelCardAction::Downloading {
-                progress,
-                label,
-                cancel_title: title,
-            },
-            ModelAction::Selected => ModelCardAction::Selected { title },
-            ModelAction::UseThisModel => ModelCardAction::UseThisModel { title },
-            ModelAction::Download => ModelCardAction::Download { title },
-        },
     }
 }

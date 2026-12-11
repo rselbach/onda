@@ -94,15 +94,10 @@ pub fn model_for_language(
     {
         return MenuModelChoice::Use(current);
     }
-    let mut candidates = routes(catalog, language);
-    // stable sort: recommended first, display order otherwise
-    candidates.sort_by_key(|r| !r.is_recommended);
-    candidates
+    routes(catalog, language)
         .into_iter()
-        .find(|r| downloaded.contains(&r.model))
-        .map_or(MenuModelChoice::OpenSpeechSettings, |r| {
-            MenuModelChoice::Use(r.model)
-        })
+        .find(|id| downloaded.contains(id))
+        .map_or(MenuModelChoice::OpenSpeechSettings, MenuModelChoice::Use)
 }
 
 /// What to do when the user picks a language from the menu (LANG-10).

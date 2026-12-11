@@ -20,8 +20,7 @@ use onda_domain::model_selection::{
 };
 use onda_domain::models::{ModelError, ModelId};
 use onda_domain::non_dictation_ui::ModelDownload;
-use onda_domain::onboarding::{OnboardingDownloadUpdate, launch_plan};
-use onda_domain::routing::routes;
+use onda_domain::onboarding::launch_plan;
 use onda_domain::types::ModelState;
 
 use super::windows::PendingAlertAction;
@@ -237,9 +236,6 @@ impl Actor {
     }
 
     pub(super) fn cancel_download(&mut self, model: ModelId) {
-        if let Some(onboarding) = &mut self.ui.onboarding {
-            onboarding.wizard.cancel_download();
-        }
         let models = self.ports.models.clone();
         self.model_queue()
             .enqueue(move || models.cancel_download(model));
@@ -248,10 +244,7 @@ impl Actor {
     pub(super) fn on_download(&mut self, update: DownloadUpdate) {
         let model = update.model;
         let name = self.catalog.name(model).to_owned();
-        let compatible = routes(&self.catalog, self.settings.language)
-            .iter()
-            .any(|route| route.model == model);
-        let onboarding_update = match &update.kind {
+        match &update.kind {
             DownloadUpdateKind::Started | DownloadUpdateKind::Progress(_) => {
                 let progress = match update.kind {
                     DownloadUpdateKind::Progress(progress) if progress.is_finite() => {
@@ -268,13 +261,11 @@ impl Actor {
                     progress,
                     status: status_text(&name, DownloadStatus::Downloading(progress)),
                 });
-                Some(OnboardingDownloadUpdate::Active)
             }
             DownloadUpdateKind::Finished => {
                 self.downloads.ended(model.as_str());
                 self.refresh_downloaded();
                 self.download_finished(model);
-                Some(OnboardingDownloadUpdate::Active)
             }
             DownloadUpdateKind::Cancelled => {
                 self.downloads.ended(model.as_str());
@@ -284,10 +275,6 @@ impl Actor {
                     // a cancelled load reports not_ready (ASR-7)
                     self.model_state = ModelState::NotReady;
                 }
-                Some(OnboardingDownloadUpdate::Failed {
-                    cancelled: true,
-                    error: String::new(),
-                })
             }
             DownloadUpdateKind::Failed { error } => {
                 self.downloads.ended(model.as_str());
@@ -325,17 +312,8 @@ impl Actor {
                         None => {}
                     }
                 }
-                Some(OnboardingDownloadUpdate::Failed {
-                    cancelled: false,
-                    error: shown,
-                })
             }
         };
-        if let (Some(onboarding), Some(update), true) =
-            (&mut self.ui.onboarding, onboarding_update, compatible)
-        {
-            onboarding.wizard.download_update(update);
-        }
     }
 
     // --- delete and re-download (DL-9..DL-11) ---

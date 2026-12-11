@@ -50,9 +50,8 @@ The helper is safe by construction. These hold without any care from you:
   `Invalid CTL hw:0` when it looks for hardware.
 - **The network.** Model downloads, update checks, model listings, and
   cleanup requests all fail at the proxy, and `requests.log` names each one.
-  Onda begins a 740 MB download by itself in two states: started with
-  onboarding done and no model, and at the wizard's Speech Model step. Both
-  die at the proxy with nothing written.
+  Onda downloads a missing model at launch after setup or when leaving
+  Language during setup. The proxy blocks both requests.
 - **Browsers and file managers.** "Open" actions land in `opened.log`.
 
 `doctor` proves these from the running process, not from what `launch` meant

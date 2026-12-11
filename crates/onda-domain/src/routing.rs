@@ -2,106 +2,41 @@
 //! compatibility note.
 
 use crate::languages::{Language, LanguageSetting, display_name_for_code};
-use crate::models::{
-    COHERE_TRANSCRIBE_LANGUAGES, Catalog, ModelFamily, ModelId, PARAKEET_ULTRA_LANGUAGES,
-};
+use crate::models::{Catalog, ModelFamily, ModelId};
 use crate::tray::percent;
 
-/// One model offered for a language.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct Route {
-    /// The model.
-    pub model: ModelId,
-    /// Whether this is the language's recommended model. At most one route is.
-    pub is_recommended: bool,
-}
-
-const fn route(model: ModelId, is_recommended: bool) -> Route {
-    Route {
-        model,
-        is_recommended,
-    }
-}
-
-/// Models for `language` in display order.
-///
-/// Without a system engine, the system routes disappear and the first
-/// remaining Parakeet route becomes the recommendation (LANG-5). A language
-/// only the system engine covers then has no routes.
-pub fn routes(catalog: &Catalog, language: LanguageSetting) -> Vec<Route> {
-    let mut routes = available_routes(catalog, language);
-    routes.retain(|route| catalog.contains(route.model));
-    if !routes.iter().any(|route| route.is_recommended)
-        && let Some(first) = routes.first_mut()
-    {
-        first.is_recommended = true;
-    }
-    routes
-}
-
-fn available_routes(catalog: &Catalog, language: LanguageSetting) -> Vec<Route> {
-    let system = catalog.model(ModelId::SystemSpeech);
-    let code = match language {
-        LanguageSetting::Auto => {
-            let mut parakeet = vec![
-                route(ModelId::ParakeetUltra, system.is_none()),
-                route(ModelId::ParakeetTdtV2, false),
-                route(ModelId::ParakeetUnified, false),
-                route(ModelId::CohereTranscribe2Nano, false),
-            ];
-            if system.is_some() {
-                parakeet.insert(0, route(ModelId::SystemSpeech, true));
-            }
-            return parakeet;
-        }
-        LanguageSetting::Specific(language) => language.code(),
-    };
-    let system_supports = system.is_some_and(|s| s.has_language(code));
-    let system_route = |is_recommended| {
-        system_supports
-            .then_some(route(ModelId::SystemSpeech, is_recommended))
-            .into_iter()
-    };
-
-    let mut local: Vec<Route> = match code {
-        "en" => vec![
-            route(ModelId::ParakeetTdtV2, true),
-            route(ModelId::ParakeetUltra, false),
-            route(ModelId::ParakeetUnified, false),
-            route(ModelId::CohereTranscribe2Nano, false),
-        ],
-        "el" => vec![
-            route(ModelId::CohereTranscribe2Nano, true),
-            route(ModelId::ParakeetUltra, false),
-        ],
-        "ja" => vec![
-            route(ModelId::ParakeetJapanese, true),
-            route(ModelId::CohereTranscribe2Nano, false),
-        ],
-        _ if PARAKEET_ULTRA_LANGUAGES.contains(&code) => {
-            let mut routes = vec![route(ModelId::ParakeetUltra, true)];
-            if COHERE_TRANSCRIBE_LANGUAGES.contains(&code) {
-                routes.push(route(ModelId::CohereTranscribe2Nano, false));
-            }
-            routes
-        }
-        _ if COHERE_TRANSCRIBE_LANGUAGES.contains(&code) => {
-            vec![route(ModelId::CohereTranscribe2Nano, true)]
-        }
-        _ => return system_route(true).collect(),
-    };
-    local.extend(system_route(false));
-    local
-}
-
-/// The recommended model for `language` (LANG-5), or `None` when no model in
-/// this catalog transcribes it (only possible without a system engine, or
-/// when the system engine does not report the language).
-pub fn recommended_model(catalog: &Catalog, language: LanguageSetting) -> Option<ModelId> {
-    routes(catalog, language)
+/// Models in presentation order. The first is the recommendation.
+pub fn routes(catalog: &Catalog, language: LanguageSetting) -> Vec<ModelId> {
+    use ModelId::*;
+    let LanguageSetting::Specific(lang) = language else {
+        // Auto prefers the system locale, then the broadest local coverage.
+        // The Japanese-only model is offered only for explicit Japanese.
+        return [
+            SystemSpeech,
+            ParakeetUltra,
+            ParakeetTdtV2,
+            ParakeetUnified,
+            CohereTranscribe2Nano,
+        ]
         .into_iter()
-        .find(|r| r.is_recommended)
-        .map(|r| r.model)
+        .filter(|&id| catalog.contains(id))
+        .collect();
+    };
+
+    let mut models: Vec<_> = ModelId::ALL
+        .into_iter()
+        .filter(|&id| supports(catalog, language, id))
+        .collect();
+    // Greek prefers Nano over Ultra. Other languages follow catalog order.
+    if lang.code() == "el" {
+        models.sort_by_key(|&id| id != CohereTranscribe2Nano);
+    }
+    models
+}
+
+/// None when the available engines don't cover this language.
+pub fn recommended_model(catalog: &Catalog, language: LanguageSetting) -> Option<ModelId> {
+    routes(catalog, language).first().copied()
 }
 
 /// Whether `model` can transcribe `language` (LANG-7). `auto` is supported by
@@ -309,6 +244,7 @@ fn note_action(catalog: &Catalog, model: ModelId, availability: ModelAvailabilit
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::models::PARAKEET_ULTRA_LANGUAGES;
     use crate::models::tests::{with_system, without_system};
 
     const V2: ModelId = ModelId::ParakeetTdtV2;
@@ -333,279 +269,63 @@ mod tests {
     }
 
     #[test]
-    fn routes_table() {
-        struct Case {
-            name: &'static str,
-            system: bool,
-            language: &'static str,
-            want: Vec<(ModelId, bool)>,
-        }
-        let cases = [
-            Case {
-                name: "auto recommends system speech",
-                system: true,
-                language: "auto",
-                want: vec![
-                    (SYS, true),
-                    (ULTRA, false),
-                    (V2, false),
-                    (UNIFIED, false),
-                    (COHERE, false),
-                ],
-            },
-            Case {
-                name: "english recommends parakeet v2",
-                system: true,
-                language: "en",
-                want: vec![
-                    (V2, true),
-                    (ULTRA, false),
-                    (UNIFIED, false),
-                    (COHERE, false),
-                    (SYS, false),
-                ],
-            },
-            Case {
-                name: "german recommends ultra then cohere then system",
-                system: true,
-                language: "de",
-                want: vec![(ULTRA, true), (COHERE, false), (SYS, false)],
-            },
-            Case {
-                name: "russian cyrillic recommends ultra",
-                system: true,
-                language: "ru",
-                want: vec![(ULTRA, true), (SYS, false)],
-            },
-            Case {
-                name: "greek recommends cohere then ultra then system",
-                system: true,
-                language: "el",
-                want: vec![(COHERE, true), (ULTRA, false), (SYS, false)],
-            },
-            Case {
-                name: "belarusian has no system route",
-                system: true,
-                language: "be",
-                want: vec![(ULTRA, true)],
-            },
-            Case {
-                name: "japanese recommends parakeet japanese then cohere then system",
-                system: true,
-                language: "ja",
-                want: vec![(JA, true), (COHERE, false), (SYS, false)],
-            },
-            Case {
-                name: "chinese recommends cohere then system",
-                system: true,
-                language: "zh",
-                want: vec![(COHERE, true), (SYS, false)],
-            },
-            Case {
-                name: "arabic recommends cohere then system",
-                system: true,
-                language: "ar",
-                want: vec![(COHERE, true), (SYS, false)],
-            },
-            Case {
-                name: "korean recommends cohere then system",
-                system: true,
-                language: "ko",
-                want: vec![(COHERE, true), (SYS, false)],
-            },
-            Case {
-                name: "vietnamese recommends cohere then system",
-                system: true,
-                language: "vi",
-                want: vec![(COHERE, true), (SYS, false)],
-            },
-            Case {
-                name: "hindi only offers system speech",
-                system: true,
-                language: "hi",
-                want: vec![(SYS, true)],
-            },
-            Case {
-                name: "LANG-5 auto without system recommends ultra",
-                system: false,
-                language: "auto",
-                want: vec![
-                    (ULTRA, true),
-                    (V2, false),
-                    (UNIFIED, false),
-                    (COHERE, false),
-                ],
-            },
-            Case {
-                name: "LANG-5 english without system",
-                system: false,
-                language: "en",
-                want: vec![
-                    (V2, true),
-                    (ULTRA, false),
-                    (UNIFIED, false),
-                    (COHERE, false),
-                ],
-            },
-            Case {
-                name: "LANG-5 german without system",
-                system: false,
-                language: "de",
-                want: vec![(ULTRA, true), (COHERE, false)],
-            },
-            Case {
-                name: "LANG-5 japanese without system",
-                system: false,
-                language: "ja",
-                want: vec![(JA, true), (COHERE, false)],
-            },
-            Case {
-                name: "LANG-5 chinese without system",
-                system: false,
-                language: "zh",
-                want: vec![(COHERE, true)],
-            },
-            Case {
-                name: "LANG-5 system-only language without system has no routes",
-                system: false,
-                language: "hi",
-                want: vec![],
-            },
+    fn model_order_and_recommendation() {
+        let cases: &[(&str, &[ModelId])] = &[
+            ("auto", &[SYS, ULTRA, V2, UNIFIED, COHERE]),
+            ("en", &[V2, ULTRA, UNIFIED, COHERE, SYS]),
+            ("de", &[ULTRA, COHERE, SYS]),
+            ("pt", &[ULTRA, COHERE, SYS]),
+            ("ru", &[ULTRA, SYS]),
+            ("el", &[COHERE, ULTRA, SYS]),
+            ("be", &[ULTRA]),
+            ("ja", &[JA, COHERE, SYS]),
+            ("zh", &[COHERE, SYS]),
+            ("ar", &[COHERE, SYS]),
+            ("ko", &[COHERE, SYS]),
+            ("vi", &[COHERE, SYS]),
+            ("hi", &[SYS]),
         ];
-        for tc in cases {
-            let catalog = if tc.system {
-                with_system()
-            } else {
-                without_system()
-            };
-            let got: Vec<(ModelId, bool)> = routes(&catalog, lang(tc.language))
-                .into_iter()
-                .map(|r| (r.model, r.is_recommended))
-                .collect();
-            assert_eq!(got, tc.want, "{}", tc.name);
-        }
-    }
-
-    #[test]
-    fn system_routes_follow_shell_languages_sys_1() {
-        // the shell, not Jabber's list, decides what the system engine covers
-        let mut info = crate::models::tests::mac_system_speech();
-        info.languages = vec!["be".to_string()];
-        let catalog = Catalog::new(Some(info));
-        struct Case {
-            name: &'static str,
-            language: &'static str,
-            want: Vec<(ModelId, bool)>,
-        }
-        let cases = [
-            Case {
-                name: "reported language gains a system route",
-                language: "be",
-                want: vec![(ULTRA, true), (SYS, false)],
-            },
-            Case {
-                name: "unreported language loses it",
-                language: "de",
-                want: vec![(ULTRA, true), (COHERE, false)],
-            },
-            Case {
-                name: "unreported system-only language has no routes",
-                language: "hi",
-                want: vec![],
-            },
-        ];
-        for tc in cases {
-            let got: Vec<(ModelId, bool)> = routes(&catalog, lang(tc.language))
-                .into_iter()
-                .map(|r| (r.model, r.is_recommended))
-                .collect();
-            assert_eq!(got, tc.want, "{}", tc.name);
-        }
-    }
-
-    #[test]
-    fn at_most_one_recommended_route() {
-        for catalog in [with_system(), without_system()] {
-            for language in all_settings() {
-                let count = routes(&catalog, language)
+        for catalog in [with_system(), without_system(), Catalog::gguf()] {
+            for &(code, order) in cases {
+                let expected: Vec<_> = order
                     .iter()
-                    .filter(|r| r.is_recommended)
-                    .count();
-                assert!(count <= 1, "{language}: {count} recommended");
+                    .copied()
+                    .filter(|&id| id != SYS || catalog.has_system_speech())
+                    .collect();
+                assert_eq!(routes(&catalog, lang(code)), expected, "{code}");
+                assert_eq!(
+                    recommended_model(&catalog, lang(code)),
+                    expected.first().copied(),
+                    "{code}"
+                );
             }
         }
     }
 
     #[test]
-    fn recommended_model_lang_5() {
-        struct Case {
-            name: &'static str,
-            system: bool,
-            language: &'static str,
-            want: Option<ModelId>,
-        }
-        let cases = [
-            Case {
-                name: "chinese recommends cohere",
-                system: true,
-                language: "zh",
-                want: Some(COHERE),
-            },
-            Case {
-                name: "hindi recommends system speech",
-                system: true,
-                language: "hi",
-                want: Some(SYS),
-            },
-            Case {
-                name: "portuguese recommends ultra",
-                system: true,
-                language: "pt",
-                want: Some(ULTRA),
-            },
-            Case {
-                name: "auto with system",
-                system: true,
-                language: "auto",
-                want: Some(SYS),
-            },
-            Case {
-                name: "auto without system recommends ultra",
-                system: false,
-                language: "auto",
-                want: Some(ULTRA),
-            },
-            Case {
-                name: "unsupported language without system has no recommendation",
-                system: false,
-                language: "hi",
-                want: None,
-            },
-            Case {
-                name: "chinese without system",
-                system: false,
-                language: "zh",
-                want: Some(COHERE),
-            },
-            Case {
-                name: "japanese without system",
-                system: false,
-                language: "ja",
-                want: Some(JA),
-            },
-        ];
-        for tc in cases {
-            let catalog = if tc.system {
-                with_system()
-            } else {
-                without_system()
-            };
-            assert_eq!(
-                recommended_model(&catalog, lang(tc.language)),
-                tc.want,
-                "{}",
-                tc.name
-            );
+    fn system_routes_follow_shell_languages_sys_1() {
+        let mut info = crate::models::tests::mac_system_speech();
+        info.languages = vec!["be".to_string()];
+        let catalog = Catalog::new(Some(info));
+        assert_eq!(routes(&catalog, lang("be")), [ULTRA, SYS]);
+        assert_eq!(routes(&catalog, lang("de")), [ULTRA, COHERE]);
+        assert!(routes(&catalog, lang("hi")).is_empty());
+    }
+
+    #[test]
+    fn explicit_language_choices_match_the_catalog() {
+        for catalog in [with_system(), without_system(), Catalog::gguf()] {
+            for lang in Language::all() {
+                let models = routes(&catalog, LanguageSetting::Specific(lang));
+                for info in catalog.models() {
+                    assert_eq!(
+                        models.contains(&info.id),
+                        info.has_language(lang.code()),
+                        "{lang:?} {:?}",
+                        info.id
+                    );
+                }
+            }
         }
     }
 
@@ -688,10 +408,7 @@ mod tests {
         ];
         for tc in cases {
             for code in tc.languages {
-                let models: Vec<ModelId> = routes(&catalog, lang(code))
-                    .into_iter()
-                    .map(|r| r.model)
-                    .collect();
+                let models = routes(&catalog, lang(code));
                 assert_eq!(models.contains(&SYS), tc.want_system, "{}: {code}", tc.name);
                 assert_eq!(models == [SYS], tc.want_only_system, "{}: {code}", tc.name);
             }
@@ -867,68 +584,16 @@ mod tests {
 
     #[test]
     fn default_model_lang_6() {
-        struct Case {
-            name: &'static str,
-            system: bool,
-            default_language: &'static str,
-            want: ModelId,
-        }
-        let cases = [
-            Case {
-                name: "english",
-                system: true,
-                default_language: "en",
-                want: V2,
-            },
-            Case {
-                name: "auto with system",
-                system: true,
-                default_language: "auto",
-                want: SYS,
-            },
-            Case {
-                name: "hindi with system",
-                system: true,
-                default_language: "hi",
-                want: SYS,
-            },
-            Case {
-                name: "korean routes to cohere even with system",
-                system: true,
-                default_language: "ko",
-                want: COHERE,
-            },
-            Case {
-                name: "auto without system",
-                system: false,
-                default_language: "auto",
-                want: ULTRA,
-            },
-            Case {
-                name: "korean without system routes to cohere",
-                system: false,
-                default_language: "ko",
-                want: COHERE,
-            },
-            Case {
-                name: "hindi without system falls back to the auto recommendation",
-                system: false,
-                default_language: "hi",
-                want: ULTRA,
-            },
-        ];
-        for tc in cases {
-            let catalog = if tc.system {
-                with_system()
-            } else {
-                without_system()
-            };
-            assert_eq!(
-                default_model(&catalog, lang(tc.default_language)),
-                tc.want,
-                "{}",
-                tc.name
-            );
+        let mac = with_system();
+        assert_eq!(default_model(&mac, lang("en")), V2);
+        assert_eq!(default_model(&mac, lang("auto")), SYS);
+        assert_eq!(default_model(&mac, lang("hi")), SYS);
+        assert_eq!(default_model(&mac, lang("ko")), COHERE);
+        for catalog in [without_system(), Catalog::gguf()] {
+            assert_eq!(default_model(&catalog, lang("auto")), ULTRA);
+            assert_eq!(default_model(&catalog, lang("ko")), COHERE);
+            // No Hindi model: fall back to Auto.
+            assert_eq!(default_model(&catalog, lang("hi")), ULTRA);
         }
     }
 

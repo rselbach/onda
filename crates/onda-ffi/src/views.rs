@@ -11,13 +11,12 @@ use onda_app::views::{
     CleanupTestResult, CompatibilityView, DayHeading, GeneralPage, GettingStartedPage,
     HistoryContent, HistoryDialog, HistoryMenuItem, HistoryPage, HistoryRow, HistorySection,
     HotkeyPage, InputOption, InputPickerView, LanguageCardView, LanguageOption, LoginCaptionView,
-    MainWindowSection, ModelCardAction, ModelCardView, ModelRow, ModelRowControl, ModelsNotice,
-    NoteActionView, NoticeButtonView, OnboardingContent, OnboardingDownload, OnboardingProgress,
-    OnboardingView, OtherModelsView, OutputModeOption, OutputModePicker, PermissionCardView,
-    PermissionFixButton, PermissionRowView, PostProcessingDetails, PostProcessingPage,
-    PresetCardView, PromptEditorView, PromptSummaryView, ProvidersDialog, ReplacementRowView,
-    ReplacementsPage, RetentionOption, SettingsGuideView, SidebarGroup, SidebarPage, SpeechAlert,
-    SpeechPage, ToggleView, UpdateNotice, sidebar,
+    MainWindowSection, ModelRow, ModelRowControl, ModelsNotice, NoteActionView, NoticeButtonView,
+    OnboardingContent, OnboardingDownload, OnboardingProgress, OnboardingView, OutputModeOption,
+    OutputModePicker, PermissionCardView, PermissionFixButton, PermissionRowView,
+    PostProcessingDetails, PostProcessingPage, PresetCardView, PromptEditorView, PromptSummaryView,
+    ProvidersDialog, ReplacementRowView, ReplacementsPage, RetentionOption, SettingsGuideView,
+    SidebarGroup, SidebarPage, SpeechAlert, SpeechPage, ToggleView, UpdateNotice, sidebar,
 };
 use onda_domain::history::ContextMenuItem;
 use onda_domain::hotkey::HotkeyPreset;
@@ -187,8 +186,6 @@ pub enum OnboardingStep {
     Permissions,
     /// ONB-7.
     Hotkey,
-    /// ONB-8.
-    SpeechModel,
     /// ONB-9.
     Ready,
 }
@@ -1125,13 +1122,12 @@ pub struct OnboardingProgress {
     pub filled: u32,
 }
 
-/// The selected model's running download, beside every step but the model
-/// step (ONB-1).
+/// The selected model's running download in the wizard footer (ONB-1).
 #[uniffi::remote(Record)]
 pub struct OnboardingDownload {
     /// Fraction in `[0, 1]`.
     pub progress: f64,
-    /// "Downloading Parakeet TDT v2 — 37%".
+    /// "Downloading Parakeet TDT v2... 37%".
     pub label: String,
 }
 
@@ -1180,64 +1176,6 @@ pub struct PresetCardView {
     pub selected: bool,
     /// The Fn warning while selected (HOT-35).
     pub warning: Option<String>,
-}
-
-/// A model card's action (ONB-8).
-#[uniffi::remote(Enum)]
-pub enum ModelCardAction {
-    /// Progress bar, label, and "Cancel" (`cancel_download`).
-    Downloading {
-        /// Fraction in `[0, 1]`.
-        progress: f64,
-        /// "Downloading — N%".
-        label: String,
-        /// "Cancel".
-        cancel_title: String,
-    },
-    /// Green "Selected".
-    Selected {
-        /// "Selected".
-        title: String,
-    },
-    /// "Use This Model" (`onboarding_choose_model`).
-    UseThisModel {
-        /// "Use This Model".
-        title: String,
-    },
-    /// "Download" (`onboarding_download_model`): selects and downloads.
-    Download {
-        /// "Download".
-        title: String,
-    },
-}
-
-/// One model card or compact row (ONB-8).
-#[uniffi::remote(Record)]
-pub struct ModelCardView {
-    /// Catalog id.
-    pub id: String,
-    /// Name.
-    pub name: String,
-    /// Description.
-    pub description: String,
-    /// Size hint.
-    pub size_hint: String,
-    /// "Recommended" pill.
-    pub recommended: Option<String>,
-    /// Accent border.
-    pub selected: bool,
-    /// Action.
-    pub action: ModelCardAction,
-}
-
-/// The models behind "Show other models" (ONB-8).
-#[uniffi::remote(Record)]
-pub struct OtherModelsView {
-    /// "Show other models" / "Hide other models"
-    /// (`onboarding_toggle_other_models`).
-    pub toggle_title: String,
-    /// Compact rows; empty while collapsed.
-    pub rows: Vec<ModelCardView>,
 }
 
 /// The current step's content.
@@ -1292,16 +1230,10 @@ pub enum OnboardingContent {
         /// "Open Keyboard Settings" next to the Fn warning.
         open_keyboard_settings_title: String,
     },
-    /// ONB-8.
-    SpeechModel {
-        /// "Choose a speech model".
+    /// The final step while the speech engine is unavailable.
+    ModelUnavailable {
+        /// Current status or recovery instructions.
         title: String,
-        /// Full cards: the recommended model and built-in engines.
-        cards: Vec<ModelCardView>,
-        /// Everything else.
-        other_models: Option<OtherModelsView>,
-        /// "Download failed: <error>" in red.
-        error: Option<String>,
     },
     /// ONB-9.
     Ready {
@@ -1338,7 +1270,7 @@ pub struct OnboardingView {
     pub back_title: String,
     /// Why the primary button is disabled.
     pub hint: Option<String>,
-    /// "Get Started", "Continue", "Start Dictating", or "Done"
+    /// "Get Started", "Continue", "Finish Setup", or "Done"
     /// (`onboarding_continue`); the default action on Return.
     pub primary_title: String,
     /// The primary button is enabled.

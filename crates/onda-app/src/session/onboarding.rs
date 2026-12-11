@@ -8,12 +8,9 @@ use onda_domain::hotkey::HotkeyPreset;
 use onda_domain::languages::LanguageSetting;
 use onda_domain::models::ModelId;
 use onda_domain::onboarding::{
-    ModelChoice, ModelStatus, Onboarding, OnboardingDownloadUpdate, OnboardingEffect,
-    OnboardingEnv, OnboardingOrigin, OnboardingStep, POLL_INTERVAL, SelectedModel,
+    Onboarding, OnboardingEffect, OnboardingEnv, OnboardingOrigin, OnboardingStep, POLL_INTERVAL,
 };
-use onda_domain::privacy_naming::PrivacyNaming;
-use onda_domain::routing::{recommended_model, routes};
-use onda_domain::types::MicrophonePermission;
+use onda_domain::routing::{recommended_model, supports};
 use tokio::sync::mpsc;
 
 use super::{Actor, Msg, Task, UiMsg};
@@ -27,39 +24,7 @@ pub(super) struct OnboardingState {
     pub(super) wizard: Onboarding,
     pub(super) query: String,
     pub(super) show_all_languages: bool,
-    pub(super) show_other_models: bool,
     _poll: Task,
-}
-
-// owned values an `OnboardingEnv` borrows
-struct EnvParts {
-    microphone: MicrophonePermission,
-    accessibility: bool,
-    hotkey_display: String,
-    hotkey_needs_accessibility: bool,
-    privacy_naming: PrivacyNaming,
-    selected: Option<(String, ModelStatus, bool)>,
-    recommended: ModelStatus,
-}
-
-impl EnvParts {
-    fn env(&self) -> OnboardingEnv<'_> {
-        OnboardingEnv {
-            microphone: self.microphone,
-            accessibility_granted: self.accessibility,
-            hotkey_display: &self.hotkey_display,
-            hotkey_needs_accessibility: self.hotkey_needs_accessibility,
-            privacy_naming: self.privacy_naming,
-            selected_model: self.selected.as_ref().map(|(name, status, compatible)| {
-                SelectedModel {
-                    name,
-                    status: *status,
-                    compatible: *compatible,
-                }
-            }),
-            recommended_model: self.recommended,
-        }
-    }
 }
 
 fn ticker(every: Duration, messages: mpsc::UnboundedSender<Msg>) -> Task {
@@ -109,7 +74,6 @@ impl Actor {
             wizard,
             query: String::new(),
             show_all_languages: false,
-            show_other_models: false,
             _poll: ticker(POLL_INTERVAL, self.messages.clone()),
         });
         self.onboarding_refresh();
@@ -140,62 +104,45 @@ impl Actor {
             .unwrap_or(self.settings.language)
     }
 
-    fn model_status(&self, model: ModelId) -> ModelStatus {
-        ModelStatus {
-            downloaded: self.downloaded.contains(&model),
-            download_progress: self.downloads.get(model.as_str()).map(|d| d.progress),
-        }
-    }
-
-    fn env_parts(&self) -> EnvParts {
-        let selected = self.settings.selected_model;
-        let language = self.onboarding_language();
-        let recommended = recommended_model(&self.catalog, language);
-        let compatible = routes(&self.catalog, language)
-            .iter()
-            .any(|route| route.model == selected);
-        EnvParts {
+    fn onboarding_env<'a>(&self, display: &'a str) -> OnboardingEnv<'a> {
+        OnboardingEnv {
             microphone: self.permissions.microphone,
-            accessibility: self.permissions.accessibility,
-            hotkey_display: self.settings.hotkey.display(self.ports.platform.key_names),
+            accessibility_granted: self.permissions.accessibility,
+            hotkey_display: display,
             hotkey_needs_accessibility: self
                 .settings
                 .hotkey
                 .needs_accessibility(self.ports.platform),
             privacy_naming: self.ports.platform.privacy_naming(),
-            selected: self.catalog.model(selected).map(|info| {
-                (
-                    info.name.to_owned(),
-                    self.model_status(selected),
-                    compatible,
-                )
-            }),
-            // no model transcribes the language: nothing to download
-            recommended: recommended.map_or(
-                ModelStatus {
-                    downloaded: true,
-                    download_progress: None,
-                },
-                |model| self.model_status(model),
-            ),
         }
     }
 
     pub(super) fn onboarding_continue(&mut self) {
         self.refresh_settings();
-        let parts = self.env_parts();
+        let display = self.settings.hotkey.display(self.ports.platform.key_names);
+        let env = self.onboarding_env(&display);
         let Some(state) = &mut self.ui.onboarding else {
             return;
         };
         let leaving = state.wizard.step();
-        let effect = state.wizard.advance(&parts.env());
+        let effect = state.wizard.advance(&env);
         let left_hotkey = leaving == OnboardingStep::Hotkey && state.wizard.step() != leaving;
         if left_hotkey {
             self.end_recorder_capture();
         }
         match effect {
-            Some(OnboardingEffect::StartRecommendedDownload) => {
-                if let Some(model) = recommended_model(&self.catalog, self.onboarding_language()) {
+            Some(OnboardingEffect::PrepareModel) => {
+                let language = self.onboarding_language();
+                let mut model = self.settings.selected_model;
+                if !supports(&self.catalog, language, model) {
+                    let Some(recommended) = recommended_model(&self.catalog, language) else {
+                        return;
+                    };
+                    model = recommended;
+                    self.select_setup_model(model);
+                }
+                if !self.downloaded.contains(&model) && self.downloads.get(model.as_str()).is_none()
+                {
                     self.begin_download(model);
                 }
             }
@@ -282,19 +229,25 @@ impl Actor {
         let Some(state) = &mut self.ui.onboarding else {
             return;
         };
-        let Some(pick) = state
-            .wizard
-            .select_language(language.code(), recommended.as_str())
-        else {
-            return;
-        };
-        self.apply_setting(SettingChange::Language(language));
-        if let Some(model) = ModelId::parse(&pick.model_id) {
-            self.pending.clear();
-            self.override_model = None;
-            self.end_declined();
-            self.apply_setting(SettingChange::SelectedModel(model));
+        if state.wizard.select_language(language.code()) {
+            self.apply_setting(SettingChange::Language(language));
+            self.select_setup_model(recommended);
         }
+    }
+
+    fn select_setup_model(&mut self, model: ModelId) {
+        self.pending.clear();
+        if self
+            .loads
+            .waiting_for()
+            .is_some_and(|waiting| waiting != model)
+        {
+            self.loads.clear_wait();
+            self.loading_target = None;
+        }
+        self.override_model = None;
+        self.end_declined();
+        self.apply_setting(SettingChange::SelectedModel(model));
     }
 
     pub(super) fn onboarding_use_clipboard(&mut self) {
@@ -320,70 +273,28 @@ impl Actor {
         self.read_globe_key();
     }
 
-    // ONB-8 "Use This Model"
-    pub(super) fn onboarding_choose_model(&mut self, model: ModelId) {
-        if self.available_downloaded().contains(&model) {
-            self.pending.clear();
-            if self
-                .loads
-                .waiting_for()
-                .is_some_and(|waiting| waiting != model)
-            {
-                self.loads.clear_wait();
-                self.loading_target = None;
-            }
-            self.override_model = None;
-            self.end_declined();
-            self.apply_setting(SettingChange::SelectedModel(model));
-        }
-    }
-
-    // ONB-8 "Download": selects and starts the download
-    pub(super) fn onboarding_download_model(&mut self, model: ModelId) {
-        self.pending.clear();
-        self.override_model = None;
-        self.apply_setting(SettingChange::SelectedModel(model));
-        if let Some(state) = &mut self.ui.onboarding {
-            state
-                .wizard
-                .download_update(OnboardingDownloadUpdate::Active);
-        }
-        self.begin_download(model);
-    }
-
     pub(super) fn onboarding_view(&self) -> Option<OnboardingView> {
         let state = self.ui.onboarding.as_ref()?;
-        let parts = self.env_parts();
-        let env = parts.env();
-        let language = self.onboarding_language();
-        let models: Vec<ModelChoice> = routes(&self.catalog, language)
-            .into_iter()
-            .filter_map(|route| {
-                let info = self.catalog.model(route.model)?;
-                Some(ModelChoice {
-                    id: info.id.as_str().to_owned(),
-                    name: info.name.to_owned(),
-                    description: info.description.to_owned(),
-                    size_hint: info.size_hint.to_owned(),
-                    recommended: route.is_recommended,
-                    built_in: info.is_built_in(),
-                    status: self.model_status(route.model),
-                })
-            })
-            .collect();
+        let display = self.settings.hotkey.display(self.ports.platform.key_names);
+        let env = self.onboarding_env(&display);
         Some(onboarding_view(OnboardingInputs {
             wizard: &state.wizard,
+            model_unavailable: if self.model_ready() {
+                None
+            } else if self.load_in_flight() {
+                Some("Preparing your speech model…")
+            } else {
+                Some("Speech model unavailable. Finish setup to retry.")
+            },
             catalog: &self.catalog,
             env: &env,
             platform: self.ports.platform,
             language_query: &state.query,
             show_all_languages: state.show_all_languages,
-            show_other_models: state.show_other_models,
+            download: self.downloads.get(self.settings.selected_model.as_str()),
             activation: self.settings.activation_mode,
             shortcut: &self.settings.hotkey,
             globe: self.hotkeys.globe,
-            models: &models,
-            selected_model: self.settings.selected_model.as_str(),
             history_enabled: self.settings.history_enabled,
             retention: self.settings.history_retention,
             output_mode: self.settings.output_mode,

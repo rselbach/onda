@@ -142,7 +142,7 @@ impl DownloadTracker {
             .or_else(|| self.downloads.values().next())
     }
 
-    /// The running download of `model_id`, if any (WIN-19, ONB-8).
+    /// The running download of `model_id`, if any (WIN-19).
     pub fn get(&self, model_id: &str) -> Option<&ModelDownload> {
         self.downloads.get(model_id)
     }

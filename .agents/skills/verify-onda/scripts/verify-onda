@@ -201,7 +201,7 @@ launch() {
     shift
   done
 
-  if [[ " ${settings[*]} " == *" postProcessingEnabled=true "* ]] &&
+  if [[ " ${settings[*]-} " == *" postProcessingEnabled=true "* ]] &&
     has_stored_api_key; then
     die "a real cleanup API key is stored for com.rselbach.onda; enabling" \
       "post-processing would send requests with it"

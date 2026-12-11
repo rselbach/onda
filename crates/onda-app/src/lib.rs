@@ -831,21 +831,6 @@ impl App {
         self.ui(UiMsg::OnboardingSelectHotkey(preset));
     }
 
-    /// "Use This Model" (ONB-8).
-    pub fn onboarding_choose_model(&self, model: ModelId) {
-        self.ui(UiMsg::OnboardingChooseModel(model));
-    }
-
-    /// "Download": selects and downloads (ONB-8).
-    pub fn onboarding_download_model(&self, model: ModelId) {
-        self.ui(UiMsg::OnboardingDownloadModel(model));
-    }
-
-    /// "Show other models" / "Hide other models" (ONB-8).
-    pub fn onboarding_toggle_other_models(&self) {
-        self.ui(UiMsg::OnboardingToggleOtherModels);
-    }
-
     // --- the update notice ---
 
     /// A notice button; closing the window is [`NoticeChoice::NotNow`]

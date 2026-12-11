@@ -2,7 +2,7 @@
 //! (SET-4).
 //!
 //! [`Onboarding`] holds the wizard's own state; everything it reads from the
-//! rest of the app (permissions, hotkey, model status) arrives as an
+//! rest of the app (permissions and hotkey) arrives as an
 //! [`OnboardingEnv`] snapshot the caller refreshes every [`POLL_INTERVAL`]
 //! and on every navigation (ONB-2).
 
@@ -15,7 +15,6 @@ use crate::platform::Platform;
 use crate::privacy_naming::PrivacyNaming;
 use crate::routing::routes;
 use crate::setup::{PermissionFix, try_it_placeholder};
-use crate::tray::percent;
 use crate::types::{HistoryRetention, MicrophonePermission, OutputMode};
 
 /// Delay before automatic first-run onboarding appears (ONB-13).
@@ -31,9 +30,6 @@ pub enum OnboardingStep {
     Welcome,
     /// Language pick (ONB-4).
     Language,
-    /// Speech model pick (ONB-8). It comes before the slower steps so the
-    /// download runs while the user works through them.
-    SpeechModel,
     /// Microphone and Typing Access (ONB-6).
     Permissions,
     /// Hotkey pick (ONB-7).
@@ -44,10 +40,9 @@ pub enum OnboardingStep {
 
 impl OnboardingStep {
     /// Every step, in order.
-    pub const ALL: [Self; 6] = [
+    pub const ALL: [Self; 5] = [
         Self::Welcome,
         Self::Language,
-        Self::SpeechModel,
         Self::Permissions,
         Self::Hotkey,
         Self::Ready,
@@ -133,27 +128,7 @@ pub enum OnboardingOrigin {
     TypingAccessLost,
 }
 
-/// A model's download status.
-#[derive(Debug, Clone, Copy, PartialEq)]
-pub struct ModelStatus {
-    /// Files are installed (built-in engines always are).
-    pub downloaded: bool,
-    /// Download progress while downloading.
-    pub download_progress: Option<f64>,
-}
-
-/// The selected model as onboarding sees it.
-#[derive(Debug, Clone, Copy, PartialEq)]
-pub struct SelectedModel<'a> {
-    /// Display name.
-    pub name: &'a str,
-    /// Download status.
-    pub status: ModelStatus,
-    /// Compatible with the currently selected language in the active catalog.
-    pub compatible: bool,
-}
-
-/// What onboarding reads from the rest of the app (ONB-2).
+/// Permissions and hotkey state for the wizard.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct OnboardingEnv<'a> {
     /// Microphone permission.
@@ -166,50 +141,22 @@ pub struct OnboardingEnv<'a> {
     pub hotkey_needs_accessibility: bool,
     /// What the OS calls the Accessibility permission.
     pub privacy_naming: PrivacyNaming,
-    /// The selected model, when it is in the catalog.
-    pub selected_model: Option<SelectedModel<'a>>,
-    /// The selected language's recommended model (ONB-5).
-    pub recommended_model: ModelStatus,
 }
 
 /// What the caller must do after [`Onboarding::advance`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum OnboardingEffect {
-    /// Start the recommended model's download in the background (ONB-5).
-    StartRecommendedDownload,
+    /// Prepare the selected model in the background (ONB-5).
+    PrepareModel,
     /// Arrived at Ready: load the chosen model unless a load is in flight
     /// (ONB-9). Every arrival asks again.
     ReachedReady,
-    /// "Start Dictating": save [`OnboardingFlags::finished`], close the
+    /// "Finish Setup": save [`OnboardingFlags::finished`], close the
     /// window, and load the model unless a load is in flight (ONB-10).
     Finish,
     /// "Done" on the Permissions step alone: close the window as its close
     /// button would ([`Onboarding::close`]).
     Close,
-}
-
-/// What picking a language changes (ONB-4).
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct LanguagePick {
-    /// Save as the selected language.
-    pub language: String,
-    /// Save as the selected model: the language's recommendation.
-    pub model_id: String,
-}
-
-/// A model download update, already filtered to the selected language's
-/// compatible models.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub enum OnboardingDownloadUpdate {
-    /// Started, progressed, or finished.
-    Active,
-    /// Failed or was cancelled.
-    Failed {
-        /// The user cancelled it.
-        cancelled: bool,
-        /// Error text, or the status text when there is none.
-        error: String,
-    },
 }
 
 /// What closing the onboarding window means (ONB-10 to ONB-12).
@@ -234,7 +181,6 @@ pub struct Onboarding {
     navigating_forward: bool,
     language: Option<String>,
     skipped_accessibility: bool,
-    download_error: Option<String>,
 }
 
 impl Onboarding {
@@ -273,7 +219,6 @@ impl Onboarding {
                 })
             }),
             skipped_accessibility: false,
-            download_error: None,
         }
     }
 
@@ -303,12 +248,7 @@ impl Onboarding {
         self.skipped_accessibility
     }
 
-    /// The last download failure on the model step (ONB-8).
-    pub fn download_error(&self) -> Option<&str> {
-        self.download_error.as_deref()
-    }
-
-    /// Continue is enabled (ONB-4, ONB-6, ONB-7, ONB-8).
+    /// Continue is enabled (ONB-4, ONB-6, ONB-7).
     pub fn can_continue(&self, env: &OnboardingEnv<'_>) -> bool {
         self.continue_hint(env).is_none()
     }
@@ -337,17 +277,6 @@ impl Onboarding {
                     )
                 })
             }
-            // a running download finishes on the later steps
-            OnboardingStep::SpeechModel => match env.selected_model {
-                Some(model)
-                    if model.compatible
-                        && (model.status.downloaded
-                            || model.status.download_progress.is_some()) =>
-                {
-                    None
-                }
-                Some(_) | None => Some("Download or choose a speech model to continue".to_owned()),
-            },
         }
     }
 
@@ -367,12 +296,7 @@ impl Onboarding {
         self.position += 1;
         self.navigating_forward = true;
         match (leaving, next) {
-            (OnboardingStep::Language, _)
-                if !env.recommended_model.downloaded
-                    && env.recommended_model.download_progress.is_none() =>
-            {
-                Some(OnboardingEffect::StartRecommendedDownload)
-            }
+            (OnboardingStep::Language, _) => Some(OnboardingEffect::PrepareModel),
             (_, OnboardingStep::Ready) => Some(OnboardingEffect::ReachedReady),
             _ => None,
         }
@@ -388,21 +312,13 @@ impl Onboarding {
         true
     }
 
-    /// Picks a language (ONB-4). Re-picking the current language changes
-    /// nothing, so it cannot clobber a manually chosen model.
-    pub fn select_language(
-        &mut self,
-        code: &str,
-        recommended_model_id: &str,
-    ) -> Option<LanguagePick> {
+    /// Returns whether the language changed.
+    pub fn select_language(&mut self, code: &str) -> bool {
         if self.language.as_deref() == Some(code) {
-            return None;
+            return false;
         }
         self.language = Some(code.to_owned());
-        Some(LanguagePick {
-            language: code.to_owned(),
-            model_id: recommended_model_id.to_owned(),
-        })
+        true
     }
 
     /// "Use the clipboard instead" (ONB-6): counts as resolved. Returns the
@@ -410,25 +326,6 @@ impl Onboarding {
     pub fn use_clipboard_instead(&mut self) -> OutputMode {
         self.skipped_accessibility = true;
         OutputMode::Clipboard
-    }
-
-    /// Applies a download update (ONB-8). Cancellation clears the error.
-    pub fn download_update(&mut self, update: OnboardingDownloadUpdate) {
-        self.download_error = match update {
-            OnboardingDownloadUpdate::Active
-            | OnboardingDownloadUpdate::Failed {
-                cancelled: true, ..
-            } => None,
-            OnboardingDownloadUpdate::Failed {
-                cancelled: false,
-                error,
-            } => Some(error),
-        };
-    }
-
-    /// The user cancelled a download from the model step.
-    pub fn cancel_download(&mut self) {
-        self.download_error = None;
     }
 
     /// The window is closing, finished or not (ONB-10 to ONB-12).
@@ -470,31 +367,18 @@ impl Onboarding {
             total: self.steps.len() - 1,
             filled: self.position,
         });
-        let download = match (step, env.selected_model) {
-            // the model's own card shows its progress there
-            (OnboardingStep::SpeechModel, _) | (_, None) => None,
-            (_, Some(model)) => model
-                .status
-                .download_progress
-                .map(|progress| DownloadStrip {
-                    progress,
-                    label: format!("Downloading {} — {}%", model.name, percent(progress)),
-                }),
-        };
         OnboardingFrame {
             step,
             navigating_forward: self.navigating_forward,
             progress,
-            download,
             back_visible: self.position > 0,
             primary_title: match step {
                 OnboardingStep::Welcome => "Get Started",
-                OnboardingStep::Ready => "Start Dictating",
+                OnboardingStep::Ready => "Finish Setup",
                 OnboardingStep::Permissions if self.permissions_only() => "Done",
-                OnboardingStep::Language
-                | OnboardingStep::Permissions
-                | OnboardingStep::Hotkey
-                | OnboardingStep::SpeechModel => "Continue",
+                OnboardingStep::Language | OnboardingStep::Permissions | OnboardingStep::Hotkey => {
+                    "Continue"
+                }
             },
             primary_enabled: hint.is_none(),
             hint,
@@ -527,16 +411,6 @@ pub struct ProgressSegments {
     pub filled: usize,
 }
 
-/// The selected model's download, shown on every step but the model step
-/// while it runs (ONB-1).
-#[derive(Debug, Clone, PartialEq)]
-pub struct DownloadStrip {
-    /// Fraction in `[0, 1]`.
-    pub progress: f64,
-    /// "Downloading Parakeet TDT v2 — 37%".
-    pub label: String,
-}
-
 /// The parts of the onboarding window every step shares (ONB-1).
 #[derive(Debug, Clone, PartialEq)]
 pub struct OnboardingFrame {
@@ -546,13 +420,11 @@ pub struct OnboardingFrame {
     pub navigating_forward: bool,
     /// Hidden on the first step.
     pub progress: Option<ProgressSegments>,
-    /// The selected model's running download.
-    pub download: Option<DownloadStrip>,
     /// "Back" is shown (hidden on the first step).
     pub back_visible: bool,
     /// Why the primary button is disabled.
     pub hint: Option<String>,
-    /// "Get Started", "Continue", "Start Dictating", or "Done".
+    /// "Get Started", "Continue", "Finish Setup", or "Done".
     pub primary_title: &'static str,
     /// The primary button is enabled; it is the default action.
     pub primary_enabled: bool,
@@ -814,147 +686,6 @@ pub fn hotkey_step(
     }
 }
 
-/// Speech Model step title (ONB-8).
-pub const MODEL_TITLE: &str = "Choose a speech model";
-
-/// A model compatible with the selected language, in route order.
-#[derive(Debug, Clone, PartialEq)]
-pub struct ModelChoice {
-    /// Catalog id.
-    pub id: String,
-    /// Display name.
-    pub name: String,
-    /// One-line description.
-    pub description: String,
-    /// Size hint, e.g. "600 MB".
-    pub size_hint: String,
-    /// The language's recommended model.
-    pub recommended: bool,
-    /// A built-in engine.
-    pub built_in: bool,
-    /// Download status.
-    pub status: ModelStatus,
-}
-
-/// A model card's action (ONB-8).
-#[derive(Debug, Clone, PartialEq)]
-pub enum ModelAction {
-    /// Progress bar, "Downloading — N%", and "Cancel".
-    Downloading {
-        /// Fraction in `[0, 1]`.
-        progress: f64,
-        /// "Downloading — N%".
-        label: String,
-    },
-    /// Green "Selected".
-    Selected,
-    /// "Use This Model": downloaded, not chosen.
-    UseThisModel,
-    /// "Download": selects and starts the download.
-    Download,
-}
-
-impl ModelAction {
-    /// Button or label title.
-    pub fn title(&self) -> &'static str {
-        match self {
-            Self::Downloading { .. } => "Cancel",
-            Self::Selected => "Selected",
-            Self::UseThisModel => "Use This Model",
-            Self::Download => "Download",
-        }
-    }
-}
-
-/// One model card or compact row (ONB-8).
-#[derive(Debug, Clone, PartialEq)]
-pub struct ModelCard {
-    /// Catalog id.
-    pub id: String,
-    /// Display name.
-    pub name: String,
-    /// Description.
-    pub description: String,
-    /// Size hint.
-    pub size_hint: String,
-    /// Show the "Recommended" pill.
-    pub recommended: bool,
-    /// The selected model (accent border).
-    pub selected: bool,
-    /// Action.
-    pub action: ModelAction,
-}
-
-/// Models behind "Show other models" (ONB-8).
-#[derive(Debug, Clone, PartialEq)]
-pub struct OtherModels {
-    /// "Show other models" / "Hide other models".
-    pub toggle_title: &'static str,
-    /// Compact rows; empty while collapsed.
-    pub rows: Vec<ModelCard>,
-}
-
-/// The Speech Model step (ONB-8).
-#[derive(Debug, Clone, PartialEq)]
-pub struct ModelStepView {
-    /// Full cards: the recommended model and built-in engines.
-    pub cards: Vec<ModelCard>,
-    /// Everything else, when there is anything else.
-    pub other_models: Option<OtherModels>,
-    /// "Download failed: <error>" in red.
-    pub error: Option<String>,
-}
-
-fn model_action(status: ModelStatus, selected: bool) -> ModelAction {
-    match (status.download_progress, status.downloaded, selected) {
-        (Some(progress), _, _) => ModelAction::Downloading {
-            progress,
-            label: format!("Downloading — {}%", percent(progress)),
-        },
-        (None, true, true) => ModelAction::Selected,
-        (None, true, false) => ModelAction::UseThisModel,
-        (None, false, _) => ModelAction::Download,
-    }
-}
-
-/// Builds the Speech Model step (ONB-8).
-pub fn model_step(
-    models: &[ModelChoice],
-    selected_model_id: &str,
-    show_other_models: bool,
-    download_error: Option<&str>,
-) -> ModelStepView {
-    let card = |m: &ModelChoice| {
-        let selected = m.id == selected_model_id;
-        ModelCard {
-            id: m.id.clone(),
-            name: m.name.clone(),
-            description: m.description.clone(),
-            size_hint: m.size_hint.clone(),
-            recommended: m.recommended,
-            selected,
-            action: model_action(m.status, selected),
-        }
-    };
-    let (primary, others): (Vec<&ModelChoice>, Vec<&ModelChoice>) =
-        models.iter().partition(|m| m.recommended || m.built_in);
-    let other_models = (!others.is_empty()).then(|| OtherModels {
-        toggle_title: match show_other_models {
-            true => "Hide other models",
-            false => "Show other models",
-        },
-        rows: match show_other_models {
-            true => others.iter().map(|m| card(m)).collect(),
-            false => Vec::new(),
-        },
-    });
-    ModelStepView {
-        cards: primary.iter().map(|m| card(m)).collect(),
-        other_models,
-        error: download_error.map(|e| format!("Download failed: {e}")),
-    }
-}
-
 /// The Ready step (ONB-9).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ReadyStepView {
@@ -1012,22 +743,6 @@ pub fn retention_note(
 mod tests {
     use super::*;
 
-    const DOWNLOADED: ModelStatus = ModelStatus {
-        downloaded: true,
-        download_progress: None,
-    };
-    const MISSING: ModelStatus = ModelStatus {
-        downloaded: false,
-        download_progress: None,
-    };
-
-    fn downloading(progress: f64) -> ModelStatus {
-        ModelStatus {
-            downloaded: false,
-            download_progress: Some(progress),
-        }
-    }
-
     fn macos_catalog() -> Catalog {
         Catalog::new(Some(crate::models::SystemSpeechInfo {
             description: "Built-in macOS speech recognition".to_owned(),
@@ -1045,12 +760,6 @@ mod tests {
             hotkey_display: "⌥ Space",
             hotkey_needs_accessibility: false,
             privacy_naming: PrivacyNaming::Accessibility,
-            selected_model: Some(SelectedModel {
-                name: "Parakeet TDT v2",
-                status: DOWNLOADED,
-                compatible: true,
-            }),
-            recommended_model: DOWNLOADED,
         }
     }
 
@@ -1081,7 +790,6 @@ mod tests {
         let want = [
             OnboardingStep::Welcome,
             OnboardingStep::Language,
-            OnboardingStep::SpeechModel,
             OnboardingStep::Permissions,
             OnboardingStep::Hotkey,
             OnboardingStep::Ready,
@@ -1091,7 +799,7 @@ mod tests {
 
     #[test]
     fn onb_1_steps_follow_the_platforms_permissions() {
-        use OnboardingStep::{Hotkey, Language, Permissions, Ready, SpeechModel, Welcome};
+        use OnboardingStep::{Hotkey, Language, Permissions, Ready, Welcome};
         struct Case {
             name: &'static str,
             platform: Platform,
@@ -1111,7 +819,7 @@ mod tests {
             Case {
                 name: "Linux has no permission to grant",
                 platform: Platform::linux(),
-                want: vec![Welcome, Language, SpeechModel, Hotkey, Ready],
+                want: vec![Welcome, Language, Hotkey, Ready],
             },
             Case {
                 name: "Linux with paste portal keeps Permissions",
@@ -1124,7 +832,7 @@ mod tests {
                     microphone_permission: true,
                     ..Platform::linux()
                 },
-                want: vec![Welcome, Language, SpeechModel, Permissions, Hotkey, Ready],
+                want: vec![Welcome, Language, Permissions, Hotkey, Ready],
             },
         ];
         for tc in cases {
@@ -1159,10 +867,9 @@ mod tests {
             forward,
             [
                 (OnboardingStep::Welcome, None),
-                (OnboardingStep::Language, Some((4, 1))),
-                (OnboardingStep::SpeechModel, Some((4, 2))),
-                (OnboardingStep::Hotkey, Some((4, 3))),
-                (OnboardingStep::Ready, Some((4, 4))),
+                (OnboardingStep::Language, Some((3, 1))),
+                (OnboardingStep::Hotkey, Some((3, 2))),
+                (OnboardingStep::Ready, Some((3, 3))),
             ]
         );
         assert_eq!(finish, Some(OnboardingEffect::Finish));
@@ -1175,7 +882,6 @@ mod tests {
             back,
             [
                 OnboardingStep::Hotkey,
-                OnboardingStep::SpeechModel,
                 OnboardingStep::Language,
                 OnboardingStep::Welcome,
             ]
@@ -1237,37 +943,30 @@ mod tests {
             Case {
                 name: "language",
                 step: OnboardingStep::Language,
-                want_progress: Some((5, 1)),
-                want_back: true,
-                want_primary: "Continue",
-            },
-            Case {
-                name: "speech model",
-                step: OnboardingStep::SpeechModel,
-                want_progress: Some((5, 2)),
+                want_progress: Some((4, 1)),
                 want_back: true,
                 want_primary: "Continue",
             },
             Case {
                 name: "permissions",
                 step: OnboardingStep::Permissions,
-                want_progress: Some((5, 3)),
+                want_progress: Some((4, 2)),
                 want_back: true,
                 want_primary: "Continue",
             },
             Case {
                 name: "hotkey",
                 step: OnboardingStep::Hotkey,
-                want_progress: Some((5, 4)),
+                want_progress: Some((4, 3)),
                 want_back: true,
                 want_primary: "Continue",
             },
             Case {
                 name: "ready",
                 step: OnboardingStep::Ready,
-                want_progress: Some((5, 5)),
+                want_progress: Some((4, 4)),
                 want_back: true,
-                want_primary: "Start Dictating",
+                want_primary: "Finish Setup",
             },
         ];
         for tc in cases {
@@ -1306,12 +1005,12 @@ mod tests {
                 want_effect: None,
             },
             Case {
-                name: "model step moves to permissions",
-                start: OnboardingStep::SpeechModel,
+                name: "language step moves to permissions",
+                start: OnboardingStep::Language,
                 back: false,
                 want_step: OnboardingStep::Permissions,
                 want_forward: true,
-                want_effect: None,
+                want_effect: Some(OnboardingEffect::PrepareModel),
             },
             Case {
                 name: "ONB-9 hotkey step moves to ready",
@@ -1338,10 +1037,10 @@ mod tests {
                 want_effect: None,
             },
             Case {
-                name: "back from permissions returns to model step",
+                name: "back from permissions returns to language",
                 start: OnboardingStep::Permissions,
                 back: true,
-                want_step: OnboardingStep::SpeechModel,
+                want_step: OnboardingStep::Language,
                 want_forward: false,
                 want_effect: None,
             },
@@ -1385,111 +1084,6 @@ mod tests {
             onboarding.go_back();
         }
         assert_eq!(reached, 2);
-    }
-
-    #[test]
-    fn onb_5_leaving_language_starts_recommended_download() {
-        struct Case {
-            name: &'static str,
-            recommended: ModelStatus,
-            want: Option<OnboardingEffect>,
-        }
-        let cases = [
-            Case {
-                name: "not downloaded starts it",
-                recommended: MISSING,
-                want: Some(OnboardingEffect::StartRecommendedDownload),
-            },
-            Case {
-                name: "already downloaded",
-                recommended: DOWNLOADED,
-                want: None,
-            },
-            Case {
-                name: "already downloading",
-                recommended: downloading(0.1),
-                want: None,
-            },
-        ];
-        for tc in cases {
-            let mut onboarding = at(OnboardingStep::Language);
-            let got = onboarding.advance(&OnboardingEnv {
-                recommended_model: tc.recommended,
-                ..env()
-            });
-            assert_eq!(got, tc.want, "{}", tc.name);
-            assert_eq!(
-                onboarding.step(),
-                OnboardingStep::SpeechModel,
-                "{}",
-                tc.name
-            );
-        }
-    }
-
-    #[test]
-    fn onb_1_the_selected_models_download_shows_beside_every_other_step() {
-        struct Case {
-            name: &'static str,
-            step: OnboardingStep,
-            selected: Option<ModelStatus>,
-            want: Option<(f64, &'static str)>,
-        }
-        let cases = [
-            Case {
-                name: "downloading on permissions",
-                step: OnboardingStep::Permissions,
-                selected: Some(downloading(0.37)),
-                want: Some((0.37, "Downloading Parakeet TDT v2 — 37%")),
-            },
-            Case {
-                name: "downloading on ready",
-                step: OnboardingStep::Ready,
-                selected: Some(downloading(0.9)),
-                want: Some((0.9, "Downloading Parakeet TDT v2 — 90%")),
-            },
-            Case {
-                name: "the model step's card shows it instead",
-                step: OnboardingStep::SpeechModel,
-                selected: Some(downloading(0.37)),
-                want: None,
-            },
-            Case {
-                name: "downloaded",
-                step: OnboardingStep::Hotkey,
-                selected: Some(DOWNLOADED),
-                want: None,
-            },
-            Case {
-                name: "not downloading",
-                step: OnboardingStep::Hotkey,
-                selected: Some(MISSING),
-                want: None,
-            },
-            Case {
-                name: "no selected model",
-                step: OnboardingStep::Hotkey,
-                selected: None,
-                want: None,
-            },
-        ];
-        for tc in cases {
-            let env = OnboardingEnv {
-                selected_model: tc.selected.map(|status| SelectedModel {
-                    name: "Parakeet TDT v2",
-                    status,
-                    compatible: true,
-                }),
-                ..env()
-            };
-            let got = at(tc.step).frame(&env).download;
-            assert_eq!(
-                got.as_ref().map(|d| (d.progress, d.label.as_str())),
-                tc.want,
-                "{}",
-                tc.name
-            );
-        }
     }
 
     #[test]
@@ -1607,70 +1201,10 @@ mod tests {
                 want_hint: None,
             },
             Case {
-                name: "ONB-8 selected model downloaded",
-                step: OnboardingStep::SpeechModel,
-                env: env(),
-                skip_accessibility: false,
-                want_hint: None,
-            },
-            Case {
-                name: "ONB-8 a running download continues",
-                step: OnboardingStep::SpeechModel,
-                env: OnboardingEnv {
-                    selected_model: Some(SelectedModel {
-                        name: "Parakeet TDT v2",
-                        status: downloading(0.37),
-                        compatible: true,
-                    }),
-                    ..env()
-                },
-                skip_accessibility: false,
-                want_hint: None,
-            },
-            Case {
-                name: "ONB-8 selected model missing",
-                step: OnboardingStep::SpeechModel,
-                env: OnboardingEnv {
-                    selected_model: Some(SelectedModel {
-                        name: "Parakeet TDT v2",
-                        status: MISSING,
-                        compatible: true,
-                    }),
-                    ..env()
-                },
-                skip_accessibility: false,
-                want_hint: Some("Download or choose a speech model to continue"),
-            },
-            Case {
-                name: "ONB-8 incompatible downloaded model disables continue",
-                step: OnboardingStep::SpeechModel,
-                env: OnboardingEnv {
-                    selected_model: Some(SelectedModel {
-                        name: "Parakeet TDT v2",
-                        status: DOWNLOADED,
-                        compatible: false,
-                    }),
-                    ..env()
-                },
-                skip_accessibility: false,
-                want_hint: Some("Download or choose a speech model to continue"),
-            },
-            Case {
-                name: "ONB-8 selected model unknown",
-                step: OnboardingStep::SpeechModel,
-                env: OnboardingEnv {
-                    selected_model: None,
-                    ..env()
-                },
-                skip_accessibility: false,
-                want_hint: Some("Download or choose a speech model to continue"),
-            },
-            Case {
                 name: "welcome always continues",
                 step: OnboardingStep::Welcome,
                 env: OnboardingEnv {
                     microphone: MicrophonePermission::Denied,
-                    selected_model: None,
                     ..env()
                 },
                 skip_accessibility: false,
@@ -1681,7 +1215,6 @@ mod tests {
                 step: OnboardingStep::Ready,
                 env: OnboardingEnv {
                     microphone: MicrophonePermission::Denied,
-                    selected_model: None,
                     ..env()
                 },
                 skip_accessibility: false,
@@ -1742,7 +1275,7 @@ mod tests {
         );
         assert_eq!(onboarding.advance(&env()), None);
         assert_eq!(onboarding.step(), OnboardingStep::Language);
-        onboarding.select_language("es", "parakeet-ultra");
+        onboarding.select_language("es");
         assert!(onboarding.can_continue(&env()));
 
         let auto_opened = Onboarding::open(
@@ -1761,114 +1294,6 @@ mod tests {
             &Catalog::gguf(),
         );
         assert_eq!(unsupported_opened.language(), None);
-    }
-
-    #[test]
-    fn onb_4_language_pick() {
-        struct Case {
-            name: &'static str,
-            stored: Option<&'static str>,
-            pick: &'static str,
-            want: Option<LanguagePick>,
-        }
-        let cases = [
-            Case {
-                name: "new language saves it and the recommendation",
-                stored: Some("en"),
-                pick: "es",
-                want: Some(LanguagePick {
-                    language: "es".to_owned(),
-                    model_id: "parakeet-ultra".to_owned(),
-                }),
-            },
-            Case {
-                name: "re-picking the current language changes nothing",
-                stored: Some("es"),
-                pick: "es",
-                want: None,
-            },
-            Case {
-                name: "first pick with nothing stored",
-                stored: None,
-                pick: "es",
-                want: Some(LanguagePick {
-                    language: "es".to_owned(),
-                    model_id: "parakeet-ultra".to_owned(),
-                }),
-            },
-            Case {
-                name: "empty stored language counts as none",
-                stored: Some(""),
-                pick: "es",
-                want: Some(LanguagePick {
-                    language: "es".to_owned(),
-                    model_id: "parakeet-ultra".to_owned(),
-                }),
-            },
-        ];
-        for tc in cases {
-            let mut onboarding = Onboarding::open(
-                OnboardingOrigin::Automatic,
-                OnboardingFlags::default(),
-                tc.stored.map(str::to_owned),
-                macos(),
-                &macos_catalog(),
-            );
-            assert_eq!(
-                onboarding.select_language(tc.pick, "parakeet-ultra"),
-                tc.want,
-                "{}",
-                tc.name
-            );
-            assert_eq!(onboarding.language(), Some(tc.pick), "{}", tc.name);
-        }
-    }
-
-    #[test]
-    fn onb_8_download_error() {
-        struct Case {
-            name: &'static str,
-            updates: Vec<OnboardingDownloadUpdate>,
-            want: Option<&'static str>,
-        }
-        let failed = || OnboardingDownloadUpdate::Failed {
-            cancelled: false,
-            error: "Network went full Señor Chang".to_owned(),
-        };
-        let cases = [
-            Case {
-                name: "failure shows",
-                updates: vec![failed()],
-                want: Some("Network went full Señor Chang"),
-            },
-            Case {
-                name: "cancellation clears it",
-                updates: vec![
-                    failed(),
-                    OnboardingDownloadUpdate::Failed {
-                        cancelled: true,
-                        error: "Download cancelled".to_owned(),
-                    },
-                ],
-                want: None,
-            },
-            Case {
-                name: "a new download clears it",
-                updates: vec![failed(), OnboardingDownloadUpdate::Active],
-                want: None,
-            },
-        ];
-        for tc in cases {
-            let mut onboarding = at(OnboardingStep::SpeechModel);
-            for update in tc.updates {
-                onboarding.download_update(update);
-            }
-            assert_eq!(onboarding.download_error(), tc.want, "{}", tc.name);
-        }
-        let mut onboarding = at(OnboardingStep::SpeechModel);
-        onboarding.download_update(failed());
-        onboarding.cancel_download();
-        assert_eq!(onboarding.download_error(), None, "cancel button clears it");
     }
 
     #[test]
@@ -2519,153 +1944,6 @@ mod tests {
             );
             assert_eq!(got.custom_label, tc.want_custom, "{}", tc.name);
         }
-    }
-
-    fn model(id: &str, recommended: bool, built_in: bool, status: ModelStatus) -> ModelChoice {
-        ModelChoice {
-            id: id.to_owned(),
-            name: id.to_owned(),
-            description: format!("{id} description"),
-            size_hint: "600 MB".to_owned(),
-            recommended,
-            built_in,
-            status,
-        }
-    }
-
-    #[test]
-    fn onb_8_model_actions() {
-        struct Case {
-            name: &'static str,
-            status: ModelStatus,
-            selected: bool,
-            want: ModelAction,
-            want_title: &'static str,
-        }
-        let cases = [
-            Case {
-                name: "downloading",
-                status: downloading(0.42),
-                selected: true,
-                want: ModelAction::Downloading {
-                    progress: 0.42,
-                    label: "Downloading — 42%".to_owned(),
-                },
-                want_title: "Cancel",
-            },
-            Case {
-                name: "downloaded and chosen",
-                status: DOWNLOADED,
-                selected: true,
-                want: ModelAction::Selected,
-                want_title: "Selected",
-            },
-            Case {
-                name: "downloaded, not chosen",
-                status: DOWNLOADED,
-                selected: false,
-                want: ModelAction::UseThisModel,
-                want_title: "Use This Model",
-            },
-            Case {
-                name: "not downloaded",
-                status: MISSING,
-                selected: true,
-                want: ModelAction::Download,
-                want_title: "Download",
-            },
-        ];
-        for tc in cases {
-            let selected = if tc.selected {
-                "parakeet-tdt-v2"
-            } else {
-                "system"
-            };
-            let got = model_step(
-                &[model("parakeet-tdt-v2", true, false, tc.status)],
-                selected,
-                false,
-                None,
-            );
-            assert_eq!(got.cards[0].action, tc.want, "{}", tc.name);
-            assert_eq!(got.cards[0].action.title(), tc.want_title, "{}", tc.name);
-            assert_eq!(got.cards[0].selected, tc.selected, "{}", tc.name);
-        }
-    }
-
-    #[test]
-    fn onb_8_model_layout() {
-        struct Case {
-            name: &'static str,
-            show_others: bool,
-            error: Option<&'static str>,
-            want_cards: Vec<&'static str>,
-            want_toggle: Option<&'static str>,
-            want_rows: Vec<&'static str>,
-            want_error: Option<&'static str>,
-        }
-        let models = [
-            model("parakeet-tdt-v2", true, false, MISSING),
-            model("parakeet-ultra", false, false, MISSING),
-            model("parakeet-unified", false, false, DOWNLOADED),
-            model("system", false, true, DOWNLOADED),
-        ];
-        let cases = [
-            Case {
-                name: "others collapsed",
-                show_others: false,
-                error: None,
-                want_cards: vec!["parakeet-tdt-v2", "system"],
-                want_toggle: Some("Show other models"),
-                want_rows: vec![],
-                want_error: None,
-            },
-            Case {
-                name: "others expanded",
-                show_others: true,
-                error: None,
-                want_cards: vec!["parakeet-tdt-v2", "system"],
-                want_toggle: Some("Hide other models"),
-                want_rows: vec!["parakeet-ultra", "parakeet-unified"],
-                want_error: None,
-            },
-            Case {
-                name: "failed download",
-                show_others: false,
-                error: Some("Pierce unplugged the router"),
-                want_cards: vec!["parakeet-tdt-v2", "system"],
-                want_toggle: Some("Show other models"),
-                want_rows: vec![],
-                want_error: Some("Download failed: Pierce unplugged the router"),
-            },
-        ];
-        for tc in cases {
-            let got = model_step(&models, "system", tc.show_others, tc.error);
-            assert_eq!(
-                got.cards.iter().map(|c| c.id.as_str()).collect::<Vec<_>>(),
-                tc.want_cards,
-                "{}",
-                tc.name
-            );
-            assert_eq!(
-                got.other_models.as_ref().map(|o| o.toggle_title),
-                tc.want_toggle,
-                "{}",
-                tc.name
-            );
-            let rows: Vec<&str> = got
-                .other_models
-                .iter()
-                .flat_map(|o| o.rows.iter().map(|r| r.id.as_str()))
-                .collect();
-            assert_eq!(rows, tc.want_rows, "{}", tc.name);
-            assert_eq!(got.error.as_deref(), tc.want_error, "{}", tc.name);
-        }
-        let only_recommended = model_step(&models[..1], "system", false, None);
-        assert_eq!(
-            only_recommended.other_models, None,
-            "no toggle without other models"
-        );
     }
 
     #[test]

@@ -12,13 +12,11 @@ use std::{
 use adw::prelude::*;
 use gtk::{accessible, glib};
 use onda_app::views::{
-    LanguageCardView, ModelCardAction, ModelCardView, OnboardingContent, OnboardingView,
-    OtherModelsView, PermissionCardView, PresetCardView,
+    LanguageCardView, OnboardingContent, OnboardingView, PermissionCardView, PresetCardView,
 };
 use onda_domain::{
     hotkey::{HotkeyPreset, HotkeyView},
     languages::LanguageSetting,
-    models::ModelId,
     onboarding::OnboardingStep,
     setup::PermissionFix,
 };
@@ -196,7 +194,6 @@ fn tag(step: OnboardingStep) -> &'static str {
         OnboardingStep::Language => "language",
         OnboardingStep::Permissions => "permissions",
         OnboardingStep::Hotkey => "hotkey",
-        OnboardingStep::SpeechModel => "speech-model",
         OnboardingStep::Ready => "ready",
     }
 }
@@ -300,6 +297,7 @@ impl Step {
         self.hint.set_label(&view.hint.unwrap_or_default());
         self.primary.set_label(&view.primary_title);
         self.primary.set_sensitive(view.primary_enabled);
+        self.page.set_title(title(&view.content));
         self.body.update(view.content);
     }
 }
@@ -310,7 +308,7 @@ fn title(content: &OnboardingContent) -> &str {
         | OnboardingContent::Language { title, .. }
         | OnboardingContent::Permissions { title, .. }
         | OnboardingContent::Hotkey { title, .. }
-        | OnboardingContent::SpeechModel { title, .. }
+        | OnboardingContent::ModelUnavailable { title }
         | OnboardingContent::Ready { title, .. } => title,
     }
 }
@@ -321,7 +319,6 @@ enum Body {
     Language(Languages),
     Permissions(Permissions),
     Hotkey(Shortcuts),
-    SpeechModel(Models),
     Ready(Ready),
 }
 
@@ -344,10 +341,6 @@ impl Body {
             OnboardingStep::Hotkey => {
                 let (body, widget) = Shortcuts::new(owner);
                 (Self::Hotkey(body), widget)
-            }
-            OnboardingStep::SpeechModel => {
-                let (body, widget) = Models::new(owner);
-                (Self::SpeechModel(body), widget)
             }
             OnboardingStep::Ready => {
                 let (body, widget) = Ready::new();
@@ -401,15 +394,13 @@ impl Body {
                 body.custom
                     .update(custom_selected, custom_keycaps, custom_label);
             }
-            (
-                Self::SpeechModel(body),
-                OnboardingContent::SpeechModel {
-                    title,
-                    cards,
-                    other_models,
-                    error,
-                },
-            ) => body.update(&title, &cards, other_models, error),
+            (Self::Ready(body), OnboardingContent::ModelUnavailable { title }) => {
+                body.heading.set_label(&title);
+                body.done.set_visible(false);
+                body.prompt.set_visible(false);
+                body.try_it.widget.set_visible(false);
+                body.note.set_visible(false);
+            }
             (
                 Self::Ready(body),
                 OnboardingContent::Ready {
@@ -422,6 +413,12 @@ impl Body {
                 },
             ) => {
                 body.heading.set_label(&title);
+                body.done.set_visible(true);
+                body.prompt.set_visible(true);
+                if !body.try_it.widget.is_visible() {
+                    body.try_it.widget.set_visible(true);
+                    body.try_it.text.grab_focus();
+                }
                 body.prefix.set_label(&prompt_prefix);
                 fill_keycaps(&body.keycaps, &keycaps);
                 body.suffix.set_label(&prompt_suffix);
@@ -820,163 +817,9 @@ impl Shortcuts {
     }
 }
 
-struct Models {
-    owner: Weak<Window>,
-    heading: gtk::Label,
-    cards: Rows<ModelCardView, Option<gtk::ProgressBar>>,
-    toggle: gtk::Button,
-    others: Rows<ModelCardView, Option<gtk::ProgressBar>>,
-    error: gtk::Label,
-}
-
-impl Models {
-    fn new(owner: &Rc<Window>) -> (Self, gtk::Widget) {
-        let heading = heading();
-        let toggle = gtk::Button::builder()
-            .halign(gtk::Align::Center)
-            .css_classes(["flat"])
-            .build();
-        let weak = Rc::downgrade(owner);
-        toggle.connect_clicked(move |_| {
-            if let Some(owner) = weak.upgrade() {
-                owner.core.app.onboarding_toggle_other_models();
-            }
-        });
-        let error = gtk::Label::builder()
-            .wrap(true)
-            .css_classes(["error"])
-            .build();
-        let body = Self {
-            owner: Rc::downgrade(owner),
-            heading,
-            cards: Rows::new(),
-            toggle,
-            others: Rows::new(),
-            error,
-        };
-        let content = column();
-        content.append(&body.heading);
-        content.append(&body.cards.list);
-        content.append(&body.error);
-        content.append(&body.toggle);
-        content.append(&body.others.list);
-        (body, scrolled(&content).upcast())
-    }
-
-    fn update(
-        &self,
-        title: &str,
-        cards: &[ModelCardView],
-        other_models: Option<OtherModelsView>,
-        error: Option<String>,
-    ) {
-        self.heading.set_label(title);
-        self.sync(&self.cards, cards);
-        self.error.set_visible(error.is_some());
-        self.error.set_label(&error.unwrap_or_default());
-        self.toggle.set_visible(other_models.is_some());
-        let (toggle_title, others) = other_models
-            .map(|other| (other.toggle_title, other.rows))
-            .unwrap_or_default();
-        self.toggle.set_label(&toggle_title);
-        self.sync(&self.others, &others);
-    }
-
-    fn sync(&self, rows: &Rows<ModelCardView, Option<gtk::ProgressBar>>, cards: &[ModelCardView]) {
-        rows.sync(
-            cards,
-            // a download reports progress many times a second, and the
-            // Cancel button must outlive each report
-            |card| {
-                let mut shape = card.clone();
-                if let ModelCardAction::Downloading {
-                    progress, label, ..
-                } = &mut shape.action
-                {
-                    *progress = 0.0;
-                    label.clear();
-                }
-                shape
-            },
-            |card| self.row(card),
-            |bar, card| {
-                if let (
-                    Some(bar),
-                    ModelCardAction::Downloading {
-                        progress, label, ..
-                    },
-                ) = (bar, &card.action)
-                {
-                    bar.set_fraction(*progress);
-                    bar.set_text(Some(label));
-                }
-            },
-        );
-    }
-
-    fn row(&self, card: &ModelCardView) -> (adw::ActionRow, Option<gtk::ProgressBar>) {
-        let row = adw::ActionRow::builder()
-            .title(&card.name)
-            .subtitle(format!("{} · {}", card.size_hint, card.description))
-            .use_markup(false)
-            .build();
-        if let Some(recommended) = &card.recommended {
-            let badge = gtk::Label::new(Some(recommended));
-            badge.add_css_class("caption");
-            badge.add_css_class("accent");
-            row.add_suffix(&badge);
-        }
-        let command = |title: &str, command: fn(&Window, ModelId)| {
-            let button = gtk::Button::builder()
-                .label(title)
-                .valign(gtk::Align::Center)
-                .build();
-            let weak = self.owner.clone();
-            let id = ModelId::parse(&card.id);
-            button.connect_clicked(move |_| {
-                if let (Some(owner), Some(id)) = (weak.upgrade(), id) {
-                    command(&owner, id);
-                }
-            });
-            row.add_suffix(&button);
-            button
-        };
-        let bar = match &card.action {
-            ModelCardAction::Downloading { cancel_title, .. } => {
-                let bar = gtk::ProgressBar::builder()
-                    .show_text(true)
-                    .valign(gtk::Align::Center)
-                    .width_request(150)
-                    .build();
-                row.add_suffix(&bar);
-                command(cancel_title, |owner, id| owner.core.app.cancel_download(id));
-                Some(bar)
-            }
-            ModelCardAction::Selected { title } => {
-                let selected = gtk::Label::new(Some(title));
-                selected.add_css_class("success");
-                row.add_suffix(&selected);
-                None
-            }
-            ModelCardAction::UseThisModel { title } => {
-                command(title, |owner, id| {
-                    owner.core.app.onboarding_choose_model(id)
-                });
-                None
-            }
-            ModelCardAction::Download { title } => {
-                command(title, |owner, id| {
-                    owner.core.app.onboarding_download_model(id)
-                })
-                .add_css_class("suggested-action");
-                None
-            }
-        };
-        (row, bar)
-    }
-}
-
 struct Ready {
+    done: gtk::Image,
+    prompt: gtk::Box,
     heading: gtk::Label,
     prefix: gtk::Label,
     keycaps: gtk::Box,
@@ -1014,6 +857,8 @@ impl Ready {
         content.append(&try_it.widget);
         content.append(&note);
         let body = Self {
+            done,
+            prompt,
             heading,
             prefix,
             keycaps,
@@ -1093,8 +938,8 @@ mod tests {
     use onda_app::{
         Event,
         views::{
-            ModelCardAction, ModelCardView, OnboardingContent, OnboardingProgress, OnboardingView,
-            OtherModelsView, PermissionCardView, PermissionFixButton,
+            OnboardingContent, OnboardingProgress, OnboardingView, PermissionCardView,
+            PermissionFixButton,
         },
     };
     use onda_domain::{
@@ -1216,8 +1061,6 @@ mod tests {
         pick(&english);
         wait_for(|| picked(&english));
         button(&page, "Continue").emit_clicked();
-        let page = arrive(window, "speech-model");
-        button(&page, "Continue").emit_clicked();
         arrive(window, "hotkey")
     }
 
@@ -1253,7 +1096,7 @@ mod tests {
         assert!(shown(&page, "What language do you speak?"));
         assert_eq!(
             (progress(&page).value(), progress(&page).max_value()),
-            (1.0, 4.0)
+            (1.0, 3.0)
         );
         let popular = titles(&page);
         let search = widgets::<gtk::SearchEntry>(&page).remove(0);
@@ -1292,28 +1135,9 @@ mod tests {
         capture_window(&window, "onboarding-language");
         button(&page, "Continue").emit_clicked();
 
-        let page = arrive(&window, "speech-model");
-        assert!(shown(&page, "Choose a speech model"));
-        assert_eq!(progress(&page).value(), 2.0);
-        assert_eq!(rows(&page).len(), 1);
-        assert!(shown(&page, "Recommended") && shown(&page, "Selected"));
-        let proceed = button(&page, "Continue");
-        assert!(proceed.is_sensitive());
-        button(&page, "Show other models").emit_clicked();
-        wait_for(|| rows(&page).len() > 1);
-        let downloads = widgets::<gtk::Button>(&page)
-            .iter()
-            .filter(|button| button.label().as_deref() == Some("Download"))
-            .count();
-        assert_eq!(downloads, rows(&page).len() - 1);
-        capture_window(&window, "onboarding-model");
-        button(&page, "Hide other models").emit_clicked();
-        wait_for(|| rows(&page).len() == 1);
-        proceed.emit_clicked();
-
         let page = arrive(&window, "hotkey");
         assert!(shown(&page, "Choose a hotkey"));
-        assert_eq!(progress(&page).value(), 3.0);
+        assert_eq!(progress(&page).value(), 2.0);
         let presets = rows(&page);
         let shortcuts: Vec<String> = presets.iter().map(|row| keycaps(row).join("+")).collect();
         assert_eq!(
@@ -1369,7 +1193,7 @@ mod tests {
         wait_for(|| recording(&record));
         // what the header's Back button, Escape, and Alt+Left do
         assert!(navigation(&window).pop());
-        let page = arrive(&window, "speech-model");
+        let page = arrive(&window, "language");
         wait_for(|| !recording(&record));
         button(&page, "Continue").emit_clicked();
         // the core went back with the window, or it would now show the
@@ -1399,152 +1223,43 @@ mod tests {
 
         let page = arrive(&window, "ready");
         wait_for(|| !recording(&record));
-        assert!(shown(&page, "You're all set"));
-        assert_eq!(progress(&page).value(), 4.0);
-        assert!(shown(&page, "Press") && shown(&page, "and start talking."));
-        assert_eq!(keycaps(&page), ["Ctrl", "Alt", "G"]);
-        assert!(shown(
-            &page,
-            "Transcripts are saved on this computer for 1 month."
-        ));
-        let try_it = widgets::<gtk::TextView>(&page).remove(0);
-        wait_for(|| gtk::prelude::RootExt::focus(&window).as_ref() == Some(try_it.upcast_ref()));
-        assert!(shown(&page, "Click here and try it."));
-        capture_window(&window, "onboarding-ready");
-        try_it.buffer().set_text("Troy and Abed in the morning.");
-        assert!(!shown(&page, "Click here and try it."));
-        button(&page, "Start Dictating").emit_clicked();
+        assert_eq!(progress(&page).value(), 3.0);
+        if loads {
+            // A real model can take longer than the normal GUI timeout to load.
+            let deadline = Instant::now() + Duration::from_secs(180);
+            while !shown(&page, "You're all set") {
+                assert!(Instant::now() < deadline, "{}", owner.status());
+                wait_for(|| true);
+                std::thread::sleep(Duration::from_millis(50));
+            }
+            assert!(shown(&page, "Press") && shown(&page, "and start talking."));
+            assert_eq!(keycaps(&page), ["Ctrl", "Alt", "G"]);
+            assert!(shown(
+                &page,
+                "Transcripts are saved on this computer for 1 month."
+            ));
+            let try_it = widgets::<gtk::TextView>(&page).remove(0);
+            wait_for(|| {
+                gtk::prelude::RootExt::focus(&window).as_ref() == Some(try_it.upcast_ref())
+            });
+            assert!(shown(&page, "Click here and try it."));
+            capture_window(&window, "onboarding-ready");
+            try_it.buffer().set_text("Troy and Abed in the morning.");
+            assert!(!shown(&page, "Click here and try it."));
+        } else {
+            // The length-only fixture fails validation. Never invite dictation.
+            wait_for(|| shown(&page, "Speech model unavailable. Finish setup to retry."));
+            assert!(!shown(&page, "You're all set"));
+        }
+        button(&page, "Finish Setup").emit_clicked();
 
         wait_for(|| owner.onboarding.window().is_none());
         assert!(!window.is_visible());
         wait_for(|| owner.core.settings.onboarding_completed());
         assert!(owner.core.settings.did_show_first_run_setup());
         if loads {
-            // checking and loading the model outlasts `wait_for`
-            let deadline = Instant::now() + Duration::from_secs(180);
-            while owner.status() != READY {
-                assert!(Instant::now() < deadline, "{}", owner.status());
-                wait_for(|| true);
-                std::thread::sleep(Duration::from_millis(50));
-            }
+            wait_for(|| owner.status() == READY);
         }
-        quit(&owner);
-    }
-
-    fn model_step(action: ModelCardAction, error: Option<&str>) -> OnboardingView {
-        let card = |id: &str, name: &str, recommended: bool, action| ModelCardView {
-            id: id.into(),
-            name: name.into(),
-            description: "Fast and accurate English.".into(),
-            size_hint: "730 MB".into(),
-            recommended: recommended.then(|| "Recommended".into()),
-            selected: recommended,
-            action,
-        };
-        OnboardingView {
-            step: OnboardingStep::SpeechModel,
-            forward: true,
-            progress: Some(OnboardingProgress {
-                total: 4,
-                filled: 2,
-            }),
-            download: None,
-            back_visible: true,
-            back_title: "Back".into(),
-            hint: Some("Download or choose a speech model to continue".into()),
-            primary_title: "Continue".into(),
-            primary_enabled: false,
-            content: OnboardingContent::SpeechModel {
-                title: "Choose a speech model".into(),
-                cards: vec![card(
-                    "parakeet-tdt-v2",
-                    "Greendale Human Being",
-                    true,
-                    action,
-                )],
-                other_models: Some(OtherModelsView {
-                    toggle_title: "Hide other models".into(),
-                    rows: vec![card(
-                        "parakeet-ultra",
-                        "City College Rival",
-                        false,
-                        ModelCardAction::UseThisModel {
-                            title: "Use This Model".into(),
-                        },
-                    )],
-                }),
-                error: error.map(Into::into),
-            },
-        }
-    }
-
-    // the views a download produces, sent in the core's place: the test
-    // session has no network, and a click on Download would ask for it
-    #[test]
-    #[ignore = "requires an isolated GTK display, D-Bus session, and ONDA_DATA_DIR"]
-    fn real_gui_model_step_shows_each_state_of_a_download() {
-        let owner = launch(Start::FirstRun);
-        let window = wizard(&owner);
-        arrive(&window, "welcome");
-        let show = |view| owner.event(Message::Core(Event::OnboardingChanged(Box::new(view))));
-        let download = || ModelCardAction::Download {
-            title: "Download".into(),
-        };
-        let downloading = |progress: f64| ModelCardAction::Downloading {
-            progress,
-            label: format!("Downloading — {}%", (progress * 100.0).round()),
-            cancel_title: "Cancel".into(),
-        };
-
-        show(model_step(download(), None));
-        let page = arrive(&window, "speech-model");
-        assert!(button(&page, "Download").has_css_class("suggested-action"));
-        assert!(shown(&page, "Recommended"));
-        assert!(button(&page, "Use This Model").is_visible());
-        assert!(shown(
-            &page,
-            "Download or choose a speech model to continue"
-        ));
-        assert!(!button(&page, "Continue").is_sensitive());
-        capture_window(&window, "onboarding-model-download");
-
-        // the footer holds a hidden bar of its own for the later steps
-        let card_bars = || {
-            rows(&page)
-                .iter()
-                .flat_map(widgets::<gtk::ProgressBar>)
-                .collect::<Vec<_>>()
-        };
-        show(model_step(downloading(0.42), None));
-        let bar = || card_bars().remove(0);
-        assert_eq!(bar().fraction(), 0.42);
-        assert_eq!(bar().text().as_deref(), Some("Downloading — 42%"));
-        let cancel = button(&page, "Cancel");
-        show(model_step(downloading(0.43), None));
-        assert_eq!(bar().fraction(), 0.43);
-        assert_eq!(
-            button(&page, "Cancel"),
-            cancel,
-            "progress must not replace the button under the pointer"
-        );
-        capture_window(&window, "onboarding-model-downloading");
-
-        show(model_step(
-            download(),
-            Some("Download failed: Greendale is offline"),
-        ));
-        let error = widgets::<gtk::Label>(&page)
-            .into_iter()
-            .find(|label| label.text() == "Download failed: Greendale is offline")
-            .unwrap();
-        assert!(error.is_visible() && error.has_css_class("error"));
-        assert!(card_bars().is_empty());
-        capture_window(&window, "onboarding-model-error");
-
-        show(model_step(download(), None));
-        assert!(!error.is_visible());
-        window.close();
-        wait_for(|| owner.onboarding.window().is_none());
         quit(&owner);
     }
 

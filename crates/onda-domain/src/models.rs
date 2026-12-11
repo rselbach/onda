@@ -210,7 +210,7 @@ const STATIC_MODELS: [ModelInfo<'static>; 5] = [
         id: ModelId::ParakeetTdtV2,
         family: ModelFamily::ParakeetTdt,
         name: "Parakeet TDT v2",
-        description: "NVIDIA Parakeet TDT v2 — fast, accurate English transcription",
+        description: "English only",
         size_hint: "~464MB",
         live_preview: true,
         license_name: CC_BY_4,
@@ -223,7 +223,7 @@ const STATIC_MODELS: [ModelInfo<'static>; 5] = [
         id: ModelId::ParakeetUltra,
         family: ModelFamily::ParakeetTdt,
         name: "Parakeet Ultra",
-        description: "Moondream's retrained Parakeet v3 — 25 European languages, fewer errors at the same speed",
+        description: "25 European languages",
         size_hint: "~632MB",
         live_preview: true,
         license_name: CC_BY_4,
@@ -236,7 +236,7 @@ const STATIC_MODELS: [ModelInfo<'static>; 5] = [
         id: ModelId::ParakeetJapanese,
         family: ModelFamily::ParakeetTdt,
         name: "Parakeet Japanese",
-        description: "NVIDIA Parakeet 0.6B tuned for Japanese",
+        description: "Japanese only",
         size_hint: "~619MB",
         live_preview: true,
         license_name: CC_BY_4,
@@ -249,7 +249,7 @@ const STATIC_MODELS: [ModelInfo<'static>; 5] = [
         id: ModelId::ParakeetUnified,
         family: ModelFamily::ParakeetUnified,
         name: "Parakeet Unified",
-        description: "NVIDIA Parakeet Unified — English, transcribed live as you speak",
+        description: "English with streaming preview",
         size_hint: "~609MB",
         live_preview: true,
         license_name: "NVIDIA Open Model License",
@@ -262,7 +262,7 @@ const STATIC_MODELS: [ModelInfo<'static>; 5] = [
         id: ModelId::CohereTranscribe2Nano,
         family: ModelFamily::CohereTranscribe,
         name: "Cohere Transcribe 2 Nano",
-        description: "Cohere Transcribe 2 Nano — 14 languages including Arabic, Chinese, Korean, and Vietnamese",
+        description: "14 languages, no live preview",
         size_hint: "~530MB",
         live_preview: false,
         license_name: APACHE_2,
@@ -337,7 +337,7 @@ impl Catalog {
                     ),
                 };
                 if id == ModelId::ParakeetUnified {
-                    info.description = "NVIDIA Parakeet Unified — English transcription";
+                    info.description = "English only";
                 }
             }
             return Some(info);
@@ -510,12 +510,11 @@ pub(crate) mod tests {
             &catalog,
             crate::languages::LanguageSetting::parse("ja").unwrap(),
         );
-        let models: Vec<ModelId> = routes.iter().map(|route| route.model).collect();
+
         assert_eq!(
-            models,
+            routes,
             [ModelId::ParakeetJapanese, ModelId::CohereTranscribe2Nano]
         );
-        assert!(routes[0].is_recommended);
     }
 
     // MOD-1 on Linux: each GGUF conversion's producer is credited
@@ -605,7 +604,7 @@ pub(crate) mod tests {
                 id: ModelId::ParakeetTdtV2,
                 want: (
                     "Parakeet TDT v2",
-                    "NVIDIA Parakeet TDT v2 — fast, accurate English transcription",
+                    "English only",
                     "~464MB",
                     ModelSource::Downloaded,
                 ),

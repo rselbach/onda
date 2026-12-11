@@ -88,7 +88,7 @@ pub struct Settings {
 #[derive(Debug, Clone, PartialEq)]
 pub enum SettingChange {
     /// `selectedModel`, written as is, even when not downloaded (onboarding
-    /// picks a model before downloading it, ONB-4, ONB-8).
+    /// picks a model before downloading it, ONB-4).
     SelectedModel(ModelId),
     /// `selectedLanguage`.
     Language(LanguageSetting),

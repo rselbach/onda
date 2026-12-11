@@ -10,7 +10,7 @@ use onda_settings::Settings;
 /// `onboarding` subcommands.
 #[derive(clap::Subcommand)]
 pub enum Command {
-    /// Mark onboarding finished, as "Start Dictating" does (ONB-10).
+    /// Mark onboarding finished, as "Finish Setup" does (ONB-10).
     Complete,
     /// Clear both onboarding flags, so first-run onboarding is pending again.
     Reset,
