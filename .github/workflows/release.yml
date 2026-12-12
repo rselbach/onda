@@ -23,8 +23,6 @@ name: Release
 #                                 shell/macos/Info.plist and
 #                                 onda_update::PUBLIC_KEY; signs update.json
 #                                 and the legacy appcast's DMG
-#
-# Repository secret:
 #   DEEPSEEK_API_TOKEN            release notes (rselbach/actions/pi-release-notes)
 #
 # GitHub Pages must use "GitHub Actions" as its source.
@@ -94,6 +92,7 @@ jobs:
     timeout-minutes: 10
     permissions:
       contents: read
+    environment: release
     steps:
       - name: Checkout
         uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
