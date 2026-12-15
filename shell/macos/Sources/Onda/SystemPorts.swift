@@ -1,6 +1,7 @@
 import AppKit
 @preconcurrency import ApplicationServices
 import AVFoundation
+import Darwin
 import OndaCore
 import ServiceManagement
 @preconcurrency import UserNotifications
@@ -29,26 +30,53 @@ final class Permissions: PermissionsPort, Sendable {
         return answer.get()
     }
 
-    /// On macOS 27.3+, per-app System & App Protection Override makes
-    /// `AXIsProcessTrusted()` return true while `CGPreflightPostEventAccess()`
-    /// stays false and both typing and global hotkeys fail. Requiring both
-    /// matches macOS 26 (where Accessibility grants both) and ensures 27.3+
-    /// reports granted only once full access is enabled.
+    /// macOS 27.3+ exports `kAXTrustedCheckOptionTargetBundleIdentifier` and
+    /// `kAXTrustedCheckTargetAllApplications` in ApplicationServices so we can
+    /// check global trust live (unlike `CGPreflightPostEventAccess()`, which
+    /// caches `false` for the lifetime of the process) without misreporting
+    /// per-app access as granted. Loaded via `dlsym` so older Xcode SDKs build
+    /// cleanly while macOS 27.3+ uses Apple's exported constants.
+    static let allApplicationsOption: (key: String, value: String)? = {
+        guard let handle = dlopen(
+                  "/System/Library/Frameworks/ApplicationServices.framework/ApplicationServices",
+                  RTLD_LAZY
+              ),
+              let keyPtr = dlsym(handle, "kAXTrustedCheckOptionTargetBundleIdentifier"),
+              let valuePtr = dlsym(handle, "kAXTrustedCheckTargetAllApplications")
+        else { return nil }
+        let key = keyPtr.assumingMemoryBound(to: CFString.self).pointee as String
+        let value = valuePtr.assumingMemoryBound(to: CFString.self).pointee as String
+        return (key: key, value: value)
+    }()
+
+    /// Live check for global Accessibility / System & App Protection Override
+    /// trust. Updates immediately mid-process once granted in System Settings.
+    static func isAccessibilityTrustedForAllApps() -> Bool {
+        if let option = allApplicationsOption {
+            let options = [option.key: option.value] as CFDictionary
+            return AXIsProcessTrustedWithOptions(options)
+        }
+        return AXIsProcessTrusted()
+    }
+
     func accessibilityTrusted() -> Bool {
-        AXIsProcessTrusted() && CGPreflightPostEventAccess()
+        Self.isAccessibilityTrustedForAllApps()
     }
 
     func accessibilityLogSummary() -> String {
+        let trusted = accessibilityTrusted()
         let ax = AXIsProcessTrusted()
-        let postEvent = CGPreflightPostEventAccess()
-        return "accessibility \(ax && postEvent) (ax \(ax), postEvent \(postEvent))"
+        return "accessibility \(trusted) (ax \(ax), allAppsCheck \(Self.allApplicationsOption != nil))"
     }
 
     /// PERM-3: the specific privacy pane, else the general one.
     func openSettings(pane: PrivacyPane) {
         if pane == .accessibility, !accessibilityTrusted() {
-            let options = [kAXTrustedCheckOptionPrompt.takeUnretainedValue() as String: true] as CFDictionary
-            _ = AXIsProcessTrustedWithOptions(options)
+            var options: [String: Any] = [kAXTrustedCheckOptionPrompt.takeUnretainedValue() as String: true]
+            if let option = Self.allApplicationsOption {
+                options[option.key] = option.value
+            }
+            _ = AXIsProcessTrustedWithOptions(options as CFDictionary)
         }
         let anchor = switch pane {
         case .microphone: "Privacy_Microphone"

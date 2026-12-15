@@ -172,8 +172,11 @@ final class MainWindowController: NSObject, NSWindowDelegate {
                 stepGuide,
                 returningTo: window,
                 isGranted: { permissions.accessibilityTrusted() },
-                onFinish: { [weak self] _ in
+                onFinish: { [weak self] granted in
                     self?.guideTask = nil
+                    if granted {
+                        self?.core.appBecameActive()
+                    }
                 }
             )
         }

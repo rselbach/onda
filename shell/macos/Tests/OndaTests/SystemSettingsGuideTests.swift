@@ -166,6 +166,36 @@ struct SettingsWindowTrackerTests {
         #expect(progress.observe(detected: 3) == 3)
         #expect(progress.activeStep == 3)
     }
+
+    @Test
+    func `holds step 5 briefly after Touch ID closes before resetting to step 1`() {
+        var progress = StepGuideProgress()
+        #expect(progress.observe(detected: 4) == 4)
+        for _ in 1 ..< StepGuideProgress.postAuthResetGracePolls {
+            #expect(progress.observe(detected: 0) == nil)
+            #expect(progress.activeStep == 4)
+        }
+        // If Touch ID was cancelled and no grant arrived, it eventually resets to step 1
+        #expect(progress.observe(detected: 0) == 0)
+        #expect(progress.activeStep == 0)
+    }
+
+    @Test
+    func `cancelling Touch ID back to the warning sheet returns to step 4 immediately`() {
+        var progress = StepGuideProgress()
+        #expect(progress.observe(detected: 4) == 4)
+        #expect(progress.observe(detected: 3) == 3)
+        #expect(progress.activeStep == 3)
+    }
+
+    @Test
+    func `macOS 27.3+ resolves Apple's all-applications accessibility option dynamically`() {
+        let version = ProcessInfo.processInfo.operatingSystemVersion
+        let is273OrLater = version.majorVersion > 27 || (version.majorVersion == 27 && version.minorVersion >= 3)
+        if is273OrLater {
+            #expect(Permissions.allApplicationsOption != nil)
+        }
+    }
 }
 
 @MainActor

@@ -154,9 +154,12 @@ final class OnboardingWindowController: NSObject, NSWindowDelegate {
                     stepGuide,
                     returningTo: window,
                     isGranted: { permissions.accessibilityTrusted() },
-                    onFinish: { [weak self] _ in
+                    onFinish: { [weak self] granted in
                         self?.guideTask = nil
                         self?.model.guiding = nil
+                        if granted {
+                            self?.core.appBecameActive()
+                        }
                     }
                 )
             }

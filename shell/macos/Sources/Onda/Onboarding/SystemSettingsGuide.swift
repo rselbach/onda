@@ -508,18 +508,31 @@ enum SettingsWindowTracker {
 
 /// Combines automatic window detection with manual clicks in the guide panel:
 /// a manual selection sticks until macOS actually transitions to a different
-/// detected state.
+/// detected state. Holds Step 5 briefly when the Touch ID sheet closes so TCC
+/// can finish committing before `isGranted()` dismisses the panel.
 struct StepGuideProgress {
+    static let postAuthResetGracePolls = 4
+
     private(set) var activeStep = 0
     private var lastDetected: Int?
+    private var postAuthBasePolls = 0
 
     mutating func selectManually(_ step: Int) {
         activeStep = step
+        postAuthBasePolls = 0
     }
 
     /// Updates `activeStep` only when `detected` differs from the previous
     /// observation; returns the new active step if it changed.
     mutating func observe(detected: Int) -> Int? {
+        if lastDetected == 4, detected == 0 {
+            postAuthBasePolls += 1
+            if postAuthBasePolls < Self.postAuthResetGracePolls {
+                return nil
+            }
+        } else {
+            postAuthBasePolls = 0
+        }
         guard detected != lastDetected else { return nil }
         lastDetected = detected
         guard detected != activeStep else { return nil }

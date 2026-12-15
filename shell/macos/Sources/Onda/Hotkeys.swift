@@ -133,7 +133,7 @@ final class GlobalHotkeys {
     /// A default tap can swallow input, so the callback returns every
     /// event unchanged (HOT-15).
     private func openTap() -> OSStatus {
-        guard AXIsProcessTrusted() else {
+        guard Permissions.isAccessibilityTrustedForAllApps() else {
             Log.hotkey.error("Lone-modifier shortcuts need Accessibility, which is not granted")
             return Self.tapFailure
         }
