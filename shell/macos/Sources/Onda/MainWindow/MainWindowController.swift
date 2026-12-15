@@ -51,15 +51,26 @@ final class MainWindowController: NSObject, NSWindowDelegate {
     private static let frameName = "com.rselbach.onda.main"
 
     private let core: OndaCore
+    private let permissions: Permissions
     private let model = MainWindowModel()
     private let sidebar = mainWindowSidebar()
+    private let settingsGuide = SystemSettingsGuide()
     private var window: NSWindow?
+    private var guideTask: Task<Void, Never>?
     /// Between `mainWindowAppeared` and `mainWindowClosed`; a minimized
     /// window stays open.
     private var isOpen = false
 
-    init(core: OndaCore) {
+    init(core: OndaCore, permissions: Permissions) {
         self.core = core
+        self.permissions = permissions
+    }
+
+    /// Restores the main window if it was temporarily hidden behind the
+    /// floating macOS 27.3 step guide.
+    @discardableResult
+    func restoreIfGuiding() -> Bool {
+        settingsGuide.restoreFromStepGuide()
     }
 
     /// Renders the events this window owns; ignores the rest.
@@ -95,6 +106,7 @@ final class MainWindowController: NSObject, NSWindowDelegate {
     /// Shows the window on `page`, selecting it even when already open
     /// (UI-3, UI-4).
     private func show(_ page: MainWindowSection) {
+        endGuide()
         let window = window ?? makeWindow()
         select(page)
         if !isOpen {
@@ -118,7 +130,8 @@ final class MainWindowController: NSObject, NSWindowDelegate {
             core: core,
             sidebar: sidebar,
             actions: MainWindowActions(
-                select: { [weak self] page in self?.select(page) }
+                select: { [weak self] page in self?.select(page) },
+                startStepGuide: { [weak self] guide in self?.startStepGuide(guide) }
             )
         )
         let hosting = NSHostingController(rootView: view)
@@ -142,11 +155,34 @@ final class MainWindowController: NSObject, NSWindowDelegate {
     }
 
     func windowWillClose(_: Notification) {
+        endGuide()
         isOpen = false
         model.clearAllPages()
         // every visible page disappears with the window; the core ends a
         // running shortcut capture (HOT-8)
         core.mainWindowClosed()
+    }
+
+    private func startStepGuide(_ stepGuide: SettingsStepGuideView) {
+        endGuide()
+        guard let window else { return }
+        let permissions = permissions
+        guideTask = Task { [weak self] in
+            await self?.settingsGuide.beginStepGuide(
+                stepGuide,
+                returningTo: window,
+                isGranted: { permissions.accessibilityTrusted() },
+                onFinish: { [weak self] _ in
+                    self?.guideTask = nil
+                }
+            )
+        }
+    }
+
+    private func endGuide() {
+        guideTask?.cancel()
+        guideTask = nil
+        settingsGuide.end()
     }
 
     // MARK: - Pages
@@ -165,4 +201,5 @@ final class MainWindowController: NSObject, NSWindowDelegate {
 /// What the window's views ask the controller to do.
 struct MainWindowActions {
     let select: @MainActor (MainWindowSection) -> Void
+    let startStepGuide: @MainActor (SettingsStepGuideView) -> Void
 }

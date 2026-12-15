@@ -4,7 +4,7 @@
 
 use crate::hotkey::KeyNames;
 use crate::platform::Platform;
-use crate::privacy_naming::PrivacyNaming;
+use crate::privacy_naming::{PrivacyNaming, SettingsStepGuide};
 use crate::types::{MicrophonePermission, OutputMode};
 
 /// A permission dictation needs that the OS does not grant (UI-8).
@@ -77,6 +77,18 @@ pub enum SetupAction {
     RequestTypingAccess,
     /// Download [`base_model_to_download`].
     DownloadBaseModel,
+}
+
+impl SetupAction {
+    /// The permission fix this checklist action delegates to, if any.
+    pub fn permission_fix(self) -> Option<PermissionFix> {
+        match self {
+            Self::RequestMicrophone => Some(PermissionFix::RequestMicrophone),
+            Self::OpenAccessibilitySettings => Some(PermissionFix::OpenAccessibilitySettings),
+            Self::RequestTypingAccess => Some(PermissionFix::RequestTypingAccess),
+            Self::DownloadBaseModel => None,
+        }
+    }
 }
 
 /// A checklist row's button.
@@ -339,10 +351,12 @@ impl PermissionFix {
             Self::OpenMicrophoneSettings => Some(SettingsGuide {
                 hint: "Turn on Onda in the list in System Settings.",
                 accepts_dropped_app: false,
+                step_guide: None,
             }),
             Self::OpenAccessibilitySettings => Some(SettingsGuide {
                 hint: naming.settings_guide_hint(),
                 accepts_dropped_app: naming.accepts_dropped_app(),
+                step_guide: naming.settings_step_guide(),
             }),
         }
     }
@@ -357,6 +371,8 @@ pub struct SettingsGuide {
     /// The pane's list takes Onda dropped onto it: offer Onda's icon to
     /// drag there.
     pub accepts_dropped_app: bool,
+    /// Compact floating step-by-step guide beside System Settings (macOS 27.3+).
+    pub step_guide: Option<SettingsStepGuide>,
 }
 
 /// One General page permission row (WIN-8).
@@ -1243,6 +1259,13 @@ mod tests {
             assert_eq!(
                 got.map(|guide| guide.accepts_dropped_app),
                 tc.want,
+                "{}",
+                tc.name
+            );
+            assert_eq!(
+                got.and_then(|guide| guide.step_guide).is_some(),
+                tc.fix == PermissionFix::OpenAccessibilitySettings
+                    && tc.naming == PrivacyNaming::SystemAndAppProtectionOverride,
                 "{}",
                 tc.name
             );

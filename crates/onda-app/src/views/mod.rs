@@ -209,6 +209,53 @@ pub struct SettingsGuideView {
     pub hint: String,
     /// Offer Onda's icon to drag into the pane's list.
     pub accepts_dropped_app: bool,
+    /// Compact floating step-by-step guide beside System Settings (macOS 27.3+).
+    pub step_guide: Option<SettingsStepGuideView>,
+}
+
+/// One step in the floating System Settings guide (macOS 27.3+).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SettingsGuideStepView {
+    /// Instruction copy; `**…**` highlights macOS UI labels.
+    pub text: String,
+    /// Optional clarifying sub-line shown while this step is active.
+    pub note: Option<String>,
+}
+
+/// The floating step-by-step guide beside System Settings (macOS 27.3+).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SettingsStepGuideView {
+    /// Short panel title ("Typing Access").
+    pub title: String,
+    /// System Settings pane subtitle ("System & App Protection Override").
+    pub subtitle: String,
+    /// Ordered steps to follow.
+    pub steps: Vec<SettingsGuideStepView>,
+    /// One-line privacy reassurance shown in the panel footer.
+    pub privacy_note: String,
+}
+
+impl SettingsGuideView {
+    /// Converts a domain settings guide to its owned view model.
+    pub fn from_guide(guide: onda_domain::setup::SettingsGuide) -> Self {
+        Self {
+            hint: guide.hint.to_owned(),
+            accepts_dropped_app: guide.accepts_dropped_app,
+            step_guide: guide.step_guide.map(|step_guide| SettingsStepGuideView {
+                title: step_guide.title.to_owned(),
+                subtitle: step_guide.subtitle.to_owned(),
+                steps: step_guide
+                    .steps
+                    .iter()
+                    .map(|step| SettingsGuideStepView {
+                        text: step.text.to_owned(),
+                        note: step.note.map(str::to_owned),
+                    })
+                    .collect(),
+                privacy_note: step_guide.privacy_note.to_owned(),
+            }),
+        }
+    }
 }
 
 impl PermissionFixButton {
@@ -217,10 +264,9 @@ impl PermissionFixButton {
         Self {
             title: fix.title().to_owned(),
             fix,
-            guide: fix.settings_guide(naming).map(|guide| SettingsGuideView {
-                hint: guide.hint.to_owned(),
-                accepts_dropped_app: guide.accepts_dropped_app,
-            }),
+            guide: fix
+                .settings_guide(naming)
+                .map(SettingsGuideView::from_guide),
         }
     }
 }

@@ -69,7 +69,7 @@ struct MainWindowFnWarning: View {
 /// button (WIN-8).
 struct MainWindowPermissionRow: View {
     let row: PermissionRowView
-    let fix: (PermissionFix) -> Void
+    let fix: (PermissionFixButton) -> Void
 
     var body: some View {
         HStack {
@@ -83,7 +83,7 @@ struct MainWindowPermissionRow: View {
                     .foregroundStyle(.green)
             } else if let button = row.fix {
                 Button(button.title) {
-                    fix(button.fix)
+                    fix(button)
                 }
             }
         }

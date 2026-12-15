@@ -23,7 +23,7 @@ use onda_domain::models::ModelId;
 use onda_domain::onboarding::{OnboardingFlags, OnboardingStep};
 use onda_domain::platform::Platform;
 use onda_domain::privacy_naming::PrivacyNaming;
-use onda_domain::setup::PermissionFix;
+use onda_domain::setup::{PermissionFix, SetupStepId};
 use onda_domain::tray::TrayIcon;
 use onda_domain::types::{HistoryRetention, MicrophonePermission};
 use onda_domain::updates::{UpdateAction, UpdateStatus};
@@ -4287,4 +4287,47 @@ async fn onb_6_macos_27_3_settings_guide_omits_drag_and_names_global_toggle() {
     let guide = button.guide.expect("settings guide");
     assert!(!guide.accepts_dropped_app);
     assert!(guide.hint.contains("Control Your Entire Mac and All Apps"));
+    let step_guide = guide.step_guide.expect("macOS 27.3+ step guide");
+    assert_eq!(step_guide.title, "Typing Access");
+    assert_eq!(step_guide.subtitle, "System & App Protection Override");
+    assert_eq!(step_guide.steps.len(), 5);
+    assert!(
+        step_guide.steps[2]
+            .text
+            .contains("Override System Protections")
+    );
+
+    // Getting Started and General carry the same step guide on macOS 27.3+
+    h.app.open_app();
+    sleep(10).await;
+    h.app.main_window_appeared();
+    h.app.page_appeared(MainWindowSection::GettingStarted);
+    sleep(10).await;
+    let gs = h
+        .last(|e| match e {
+            Event::GettingStartedChanged(page) => Some(*page),
+            _ => None,
+        })
+        .expect("Getting Started page");
+    let gs_step_guide = gs
+        .steps
+        .iter()
+        .find(|s| s.step == SetupStepId::Accessibility)
+        .and_then(|s| s.button.as_ref())
+        .and_then(|b| b.guide.as_ref())
+        .and_then(|g| g.step_guide.as_ref())
+        .expect("Getting Started step guide");
+    assert_eq!(gs_step_guide, &step_guide);
+
+    h.app.page_appeared(MainWindowSection::General);
+    sleep(10).await;
+    let general_page = general(&h);
+    let general_step_guide = general_page
+        .accessibility
+        .as_ref()
+        .and_then(|row| row.fix.as_ref())
+        .and_then(|b| b.guide.as_ref())
+        .and_then(|g| g.step_guide.as_ref())
+        .expect("General step guide");
+    assert_eq!(general_step_guide, &step_guide);
 }

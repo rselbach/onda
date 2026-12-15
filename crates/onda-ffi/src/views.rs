@@ -15,8 +15,9 @@ use onda_app::views::{
     OnboardingContent, OnboardingDownload, OnboardingProgress, OnboardingView, OutputModeOption,
     OutputModePicker, PermissionCardView, PermissionFixButton, PermissionRowView,
     PostProcessingDetails, PostProcessingPage, PresetCardView, PromptEditorView, PromptSummaryView,
-    ProvidersDialog, ReplacementRowView, ReplacementsPage, RetentionOption, SettingsGuideView,
-    SidebarGroup, SidebarPage, SpeechAlert, SpeechPage, ToggleView, UpdateNotice, sidebar,
+    ProvidersDialog, ReplacementRowView, ReplacementsPage, RetentionOption, SettingsGuideStepView,
+    SettingsGuideView, SettingsStepGuideView, SidebarGroup, SidebarPage, SpeechAlert, SpeechPage,
+    ToggleView, UpdateNotice, sidebar,
 };
 use onda_domain::history::ContextMenuItem;
 use onda_domain::hotkey::HotkeyPreset;
@@ -318,6 +319,30 @@ pub struct SettingsGuideView {
     pub hint: String,
     /// Offer Onda's icon to drag into the pane's list.
     pub accepts_dropped_app: bool,
+    /// Compact floating step-by-step guide beside System Settings (macOS 27.3+).
+    pub step_guide: Option<SettingsStepGuideView>,
+}
+
+/// One step in the floating System Settings guide (macOS 27.3+).
+#[uniffi::remote(Record)]
+pub struct SettingsGuideStepView {
+    /// Instruction copy; `**…**` highlights macOS UI labels.
+    pub text: String,
+    /// Optional clarifying sub-line shown while this step is active.
+    pub note: Option<String>,
+}
+
+/// The floating step-by-step guide beside System Settings (macOS 27.3+).
+#[uniffi::remote(Record)]
+pub struct SettingsStepGuideView {
+    /// Short panel title ("Typing Access").
+    pub title: String,
+    /// System Settings pane subtitle ("System & App Protection Override").
+    pub subtitle: String,
+    /// Ordered steps to follow.
+    pub steps: Vec<SettingsGuideStepView>,
+    /// One-line privacy reassurance shown in the panel footer.
+    pub privacy_note: String,
 }
 
 /// One General page permission row (WIN-8).
@@ -360,6 +385,8 @@ pub struct ChecklistButton {
     pub title: String,
     /// What it does.
     pub action: SetupAction,
+    /// How to walk the user through System Settings once it opens.
+    pub guide: Option<SettingsGuideView>,
 }
 
 /// The Getting Started page view model.

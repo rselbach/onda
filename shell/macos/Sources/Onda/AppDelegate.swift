@@ -81,8 +81,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         overlay = RecordingOverlay { core.cancelDictation() }
         downloadOverlay = DownloadOverlay { core.dismissDownloadOverlay() }
         recorderMonitor = RecorderKeyMonitor(core: core)
-        mainWindow = MainWindowController(core: core)
-        onboarding = OnboardingWindowController(core: core)
+        mainWindow = MainWindowController(core: core, permissions: permissions)
+        onboarding = OnboardingWindowController(core: core, permissions: permissions)
         updateNotice = UpdateNoticeWindowController(core: core)
 
         hotkeys.start()
@@ -101,6 +101,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         DispatchQueue.main.async {
             core.uiReady()
         }
+    }
+
+    func applicationShouldHandleReopen(_: NSApplication, hasVisibleWindows _: Bool) -> Bool {
+        if onboarding?.restoreIfGuiding() == true || mainWindow?.restoreIfGuiding() == true {
+            return false
+        }
+        return true
     }
 
     func applicationWillTerminate(_: Notification) {

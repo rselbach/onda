@@ -6,6 +6,7 @@ import SwiftUI
 struct GeneralPageView: View {
     let page: GeneralPage
     let core: OndaCore
+    let startStepGuide: @MainActor (SettingsStepGuideView) -> Void
 
     var body: some View {
         Form {
@@ -104,8 +105,11 @@ struct GeneralPageView: View {
         .formStyle(.grouped)
     }
 
-    private func fix(_ fix: PermissionFix) {
-        core.fixPermission(fix: fix)
+    private func fix(_ button: PermissionFixButton) {
+        core.fixPermission(fix: button.fix)
+        if let stepGuide = button.guide?.stepGuide {
+            startStepGuide(stepGuide)
+        }
     }
 
     private var inputSelection: Binding<String> {

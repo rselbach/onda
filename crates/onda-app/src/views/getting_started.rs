@@ -1,10 +1,13 @@
 //! The Getting Started page (WIN-4..WIN-7).
 
 use onda_domain::hotkey::KeyNames;
+use onda_domain::privacy_naming::PrivacyNaming;
 use onda_domain::setup::{
     SetupAction, SetupChecklist, SetupStepId, SetupStepStatus, try_it_placeholder,
 };
 use onda_domain::types::OutputMode;
+
+use super::SettingsGuideView;
 
 /// "Run Setup Again" (WIN-4).
 const RUN_SETUP_AGAIN: &str = "Run Setup Again";
@@ -32,6 +35,8 @@ pub struct ChecklistButton {
     pub title: String,
     /// What it does.
     pub action: SetupAction,
+    /// How to walk the user through System Settings once it opens.
+    pub guide: Option<SettingsGuideView>,
 }
 
 /// The Getting Started page view model.
@@ -60,6 +65,7 @@ pub fn getting_started_page(
     keycaps: Vec<String>,
     output_mode: OutputMode,
     names: &KeyNames,
+    naming: PrivacyNaming,
 ) -> GettingStartedPage {
     GettingStartedPage {
         ready_line: checklist.ready_line().map(str::to_owned),
@@ -74,6 +80,11 @@ pub fn getting_started_page(
                 button: step.button.map(|button| ChecklistButton {
                     title: button.title.to_owned(),
                     action: button.action,
+                    guide: button
+                        .action
+                        .permission_fix()
+                        .and_then(|fix| fix.settings_guide(naming))
+                        .map(SettingsGuideView::from_guide),
                 }),
             })
             .collect(),

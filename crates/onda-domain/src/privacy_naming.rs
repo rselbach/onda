@@ -3,6 +3,52 @@
 //! "Device Control and Data Access", and macOS 27.3 renamed it to
 //! "System & App Protection Override"; copy uses the name the running OS shows.
 
+/// One step in the floating System Settings guide for macOS 27.3+.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub struct SettingsGuideStep {
+    /// Step instruction; `**…**` marks the exact macOS button or menu labels.
+    pub text: &'static str,
+    /// Optional clarifying sub-line shown while this step is active.
+    pub note: Option<&'static str>,
+}
+
+/// The compact floating step-by-step guide parked beside System Settings on
+/// macOS 27.3+ (ONB-6).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub struct SettingsStepGuide {
+    /// Short panel title ("Typing Access").
+    pub title: &'static str,
+    /// System Settings pane subtitle ("System & App Protection Override").
+    pub subtitle: &'static str,
+    /// Ordered steps for the user to follow.
+    pub steps: &'static [SettingsGuideStep],
+    /// Calm one-line privacy reassurance shown in the panel footer.
+    pub privacy_note: &'static str,
+}
+
+const MACOS_27_3_STEPS: &[SettingsGuideStep] = &[
+    SettingsGuideStep {
+        text: "Click **+** below the app list",
+        note: None,
+    },
+    SettingsGuideStep {
+        text: "Choose **Onda** under **Recently Requested**",
+        note: None,
+    },
+    SettingsGuideStep {
+        text: "Click **Override System Protections**",
+        note: Some("Skip “Choose Apps” — full access is needed to type into any app."),
+    },
+    SettingsGuideStep {
+        text: "Read and click **OK** for each warning, then click **Allow System & App Protection Override**",
+        note: None,
+    },
+    SettingsGuideStep {
+        text: "Use **Touch ID**, or click **Use Password…**, enter your password, and click **Modify Settings**",
+        note: None,
+    },
+];
+
 /// The name the running OS gives the typing permission. The shell reports
 /// it at start.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -41,6 +87,20 @@ impl PrivacyNaming {
                 "Click +, choose Onda, and turn on “Control Your Entire Mac and All Apps”."
             }
             Self::PasteAccess => "",
+        }
+    }
+
+    /// Compact floating step-by-step guide beside System Settings. Only
+    /// macOS 27.3+ needs a multi-sheet walkthrough.
+    pub fn settings_step_guide(self) -> Option<SettingsStepGuide> {
+        match self {
+            Self::SystemAndAppProtectionOverride => Some(SettingsStepGuide {
+                title: "Typing Access",
+                subtitle: self.name(),
+                steps: MACOS_27_3_STEPS,
+                privacy_note: "Onda never reads your data. macOS requires this permission to type into apps and watch hotkeys.",
+            }),
+            Self::Accessibility | Self::DeviceControlAndDataAccess | Self::PasteAccess => None,
         }
     }
 
@@ -298,6 +358,30 @@ mod tests {
             PrivacyNaming::SystemAndAppProtectionOverride
                 .settings_guide_hint()
                 .contains("Control Your Entire Mac and All Apps")
+        );
+        assert!(PrivacyNaming::Accessibility.settings_step_guide().is_none());
+        assert!(
+            PrivacyNaming::DeviceControlAndDataAccess
+                .settings_step_guide()
+                .is_none()
+        );
+        assert!(PrivacyNaming::PasteAccess.settings_step_guide().is_none());
+        let step_guide = PrivacyNaming::SystemAndAppProtectionOverride
+            .settings_step_guide()
+            .expect("macOS 27.3+ step guide");
+        assert_eq!(step_guide.title, "Typing Access");
+        assert_eq!(step_guide.subtitle, "System & App Protection Override");
+        assert_eq!(step_guide.steps.len(), 5);
+        assert!(
+            step_guide.steps[2]
+                .text
+                .contains("Override System Protections")
+        );
+        assert!(step_guide.steps[2].note.is_some());
+        assert!(
+            step_guide.steps[3]
+                .text
+                .contains("Allow System & App Protection Override")
         );
     }
 }

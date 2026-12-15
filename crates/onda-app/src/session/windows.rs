@@ -787,6 +787,7 @@ impl Actor {
                     self.settings.hotkey.keycaps(names),
                     self.settings.output_mode,
                     names,
+                    self.ports.platform.privacy_naming(),
                 );
                 if self.ui.published.getting_started.as_ref() != Some(&view) {
                     self.events

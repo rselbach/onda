@@ -51,11 +51,20 @@ struct MainWindowView: View {
         switch model.selection {
         case .gettingStarted:
             if let page = model.gettingStarted {
-                GettingStartedPageView(page: page, core: core, tryItText: tryItText)
+                GettingStartedPageView(
+                    page: page,
+                    core: core,
+                    tryItText: tryItText,
+                    startStepGuide: actions.startStepGuide
+                )
             }
         case .general:
             if let page = model.general {
-                GeneralPageView(page: page, core: core)
+                GeneralPageView(
+                    page: page,
+                    core: core,
+                    startStepGuide: actions.startStepGuide
+                )
             }
         case .hotkey:
             if let page = model.hotkeyPage, let hotkey = model.hotkey {

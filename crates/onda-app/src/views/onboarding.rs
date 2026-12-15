@@ -96,6 +96,8 @@ pub struct PresetCardView {
 }
 
 /// The current step's content.
+// exposed verbatim via `#[uniffi::remote(Enum)]`, which cannot box fields
+#[allow(clippy::large_enum_variant)]
 #[derive(Debug, Clone, PartialEq)]
 pub enum OnboardingContent {
     /// ONB-3.

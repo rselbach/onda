@@ -23,6 +23,7 @@ final class OnboardingWindowController: NSObject, NSWindowDelegate {
     private static let stepAnimation = Animation.spring(duration: 0.35)
 
     private let core: OndaCore
+    private let permissions: Permissions
     private let model = OnboardingModel()
     private let settingsGuide = SystemSettingsGuide()
     private var window: NSWindow?
@@ -31,9 +32,17 @@ final class OnboardingWindowController: NSObject, NSWindowDelegate {
     /// a step change waiting for its slide direction to render first
     private var deferred: OnboardingView?
 
-    init(core: OndaCore) {
+    init(core: OndaCore, permissions: Permissions) {
         self.core = core
+        self.permissions = permissions
         super.init()
+    }
+
+    /// Restores the onboarding window if it was temporarily hidden behind
+    /// the floating macOS 27.3 step guide (e.g. when clicking Onda in the Dock).
+    @discardableResult
+    func restoreIfGuiding() -> Bool {
+        settingsGuide.restoreFromStepGuide()
     }
 
     /// Renders the events this window owns; ignores the rest.
@@ -64,9 +73,13 @@ final class OnboardingWindowController: NSObject, NSWindowDelegate {
     }
 
     private func show() {
+        let wasStepGuiding = settingsGuide.isShowingStepGuide
+        if wasStepGuiding {
+            endGuide()
+        }
         let window = window ?? makeWindow()
         self.window = window
-        if !window.isVisible {
+        if !window.isVisible, !wasStepGuiding {
             window.center()
         }
         // the 750 ms first-run open and "Run Setup Again" arrive through the core,
@@ -76,6 +89,7 @@ final class OnboardingWindowController: NSObject, NSWindowDelegate {
     }
 
     private func close() {
+        endGuide()
         guard let window, window.isVisible else { return }
         closingFromCore = true
         window.close()
@@ -90,7 +104,11 @@ final class OnboardingWindowController: NSObject, NSWindowDelegate {
         // link, either of which ends the walk
         if let guiding = model.guiding,
            !view.offers(guiding) || (guiding == .openAccessibilitySettings && hadClipboardLink && !view.hasClipboardLink) {
-            endGuide()
+            if settingsGuide.isShowingStepGuide {
+                _ = settingsGuide.restoreFromStepGuide()
+            } else {
+                endGuide()
+            }
         }
         if deferred != nil {
             deferred = view
@@ -129,6 +147,21 @@ final class OnboardingWindowController: NSObject, NSWindowDelegate {
         core.fixPermission(fix: button.fix)
         guard let guide = button.guide, let window else { return }
         model.guiding = button.fix
+        if let stepGuide = guide.stepGuide {
+            let permissions = permissions
+            guideTask = Task { [weak self] in
+                await self?.settingsGuide.beginStepGuide(
+                    stepGuide,
+                    returningTo: window,
+                    isGranted: { permissions.accessibilityTrusted() },
+                    onFinish: { [weak self] _ in
+                        self?.guideTask = nil
+                        self?.model.guiding = nil
+                    }
+                )
+            }
+            return
+        }
         guideTask = Task {
             await settingsGuide.begin(beside: window, dropsApp: guide.acceptsDroppedApp)
         }

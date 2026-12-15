@@ -7,6 +7,7 @@ struct GettingStartedPageView: View {
     let page: GettingStartedPage
     let core: OndaCore
     @Binding var tryItText: String
+    let startStepGuide: @MainActor (SettingsStepGuideView) -> Void
 
     var body: some View {
         Form {
@@ -18,8 +19,11 @@ struct GettingStartedPageView: View {
                             .font(.subheadline)
                     }
                     ForEach(page.steps, id: \.step) { row in
-                        GettingStartedStepRow(row: row) { action in
-                            core.setupAction(action: action)
+                        GettingStartedStepRow(row: row) { button in
+                            core.setupAction(action: button.action)
+                            if let stepGuide = button.guide?.stepGuide {
+                                startStepGuide(stepGuide)
+                            }
                         }
                     }
                 }
@@ -63,7 +67,7 @@ struct GettingStartedPageView: View {
 /// the action button when it needs one (WIN-5).
 private struct GettingStartedStepRow: View {
     let row: ChecklistRow
-    let perform: (SetupAction) -> Void
+    let perform: (ChecklistButton) -> Void
 
     var body: some View {
         HStack(alignment: .top, spacing: 8) {
@@ -79,7 +83,7 @@ private struct GettingStartedStepRow: View {
                 }
                 if let button = row.button {
                     Button(button.title) {
-                        perform(button.action)
+                        perform(button)
                     }
                     .buttonStyle(.borderless)
                     .font(.caption)
