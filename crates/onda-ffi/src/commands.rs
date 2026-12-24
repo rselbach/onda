@@ -51,6 +51,15 @@ fn cleanup_provider(id: &str) -> Option<CleanupProvider> {
 
 #[uniffi::export]
 impl OndaCore {
+    /// Dispatch one action from the in-process Blood desktop.
+    pub fn desktop_command(&self, action: String, id: String, value: String) {
+        self.with_app(|app| {
+            if app.desktop_command(&action, &id, &value).is_none() {
+                tracing::warn!(action, "invalid desktop action");
+            }
+        });
+    }
+
     // --- windows (UI-2) ---
 
     /// A main window page appeared; it gets a fresh view model (WIN-7,

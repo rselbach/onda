@@ -109,7 +109,7 @@ def third_party_notices(stage, target):
     notices_path.chmod(0o644)
 
 
-def dependencies(binary, library):
+def dependencies(binary, library, desktop, renderer):
     # Record the build host's library versions. A build on a newer distribution
     # must not advertise the lower requirements of the official Ubuntu builds.
     versions = {
@@ -117,7 +117,7 @@ def dependencies(binary, library):
         for name in ("gtk4", "libadwaita-1", "glib-2.0", "alsa")
     }
     symbols = "\n".join(
-        output("readelf", "--version-info", str(p)) for p in (binary, library)
+        output("readelf", "--version-info", str(p)) for p in (binary, library, desktop, renderer)
     )
     glibc = max(
         re.findall(r"\bGLIBC_(\d+(?:\.\d+)+)", symbols),
@@ -131,7 +131,7 @@ def dependencies(binary, library):
     )
     cxx = output(*compiler, "-dumpfullversion", "-dumpversion") if is_gcc else None
     needed_sonames = []
-    for path in (binary, library):
+    for path in (binary, library, desktop, renderer):
         needed_sonames.extend(
             re.findall(
                 r"\(NEEDED\).*?\[(.*?)\]", output("readelf", "-d", str(path))
@@ -163,6 +163,8 @@ def dependencies(binary, library):
         f"libglib2.0-0t64 (>= {versions['glib-2.0']})",
         f"libasound2t64 (>= {versions['alsa']})",
         "libsecret-tools",
+        "libxcb-randr0",
+        "libvulkan1",
     ]
     rpm = common + [
         f"glibc >= {glibc}",
@@ -171,6 +173,7 @@ def dependencies(binary, library):
         f"glib2 >= {versions['glib-2.0']}",
         f"alsa-lib >= {versions['alsa']}",
         "libsecret",
+        "vulkan-loader",
     ]
     archlinux = common + [
         f"glibc>={glibc}",
@@ -183,11 +186,13 @@ def dependencies(binary, library):
         "libx11",
         "libxtst",
         "libxkbcommon",
+        "libxcb",
+        "vulkan-icd-loader",
         "wayland",
     ]
     # nFPM does not automatically generate ELF dependency requirements.
     for soname in needed_sonames:
-        if soname != "libgtk4-layer-shell.so.0":
+        if soname not in {"libgtk4-layer-shell.so.0", "libwgpu_native.so"}:
             rpm.append(f"{soname}()(64bit)")
     for symbol in sorted(set(re.findall(r"\b(?:GLIBCXX|CXXABI)_[\d.]+", symbols))):
         rpm.append(f"libstdc++.so.6({symbol})(64bit)")
@@ -201,7 +206,13 @@ def package(version, arch, stage, destination, target):
     libdir = Path(output("pkg-config", "--variable=libdir", "gtk4-layer-shell-0"))
     prefix = Path(output("pkg-config", "--variable=prefix", "gtk4-layer-shell-0"))
     copy(libdir / "libgtk4-layer-shell.so.0", library, 0o755)
-    run("strip", "--strip-unneeded", str(binary), str(library))
+    desktop = library.with_name("libOndaDesktop.so")
+    renderer = library.with_name("libwgpu_native.so")
+    for path in (desktop, renderer):
+        copy(ROOT / "build/linux-target/release" / path.name, path, 0o755)
+    copy(ROOT / "desktop/LICENSE-Blood.txt", stage / "share/doc/onda/licenses/Blood.txt")
+    copy(ROOT / "shell/linux/licenses/wgpu-native.txt", stage / "share/doc/onda/licenses/wgpu-native.txt")
+    run("strip", "--strip-unneeded", str(binary), str(library), str(desktop))
     if output(str(binary), "--version") != f"Onda {version}":
         raise ValueError("Packaged binary has the wrong version")
     copy(
@@ -227,7 +238,7 @@ def package(version, arch, stage, destination, target):
     )
     copy(ROOT / "shell/linux/packaging/README.txt", stage / "share/doc/onda/README.txt")
     third_party_notices(stage, target)
-    deb, rpm, archlinux, versions, glibc = dependencies(binary, library)
+    deb, rpm, archlinux, versions, glibc = dependencies(binary, library, desktop, renderer)
     requirements = {
         "version": version,
         "architecture": arch,
@@ -391,7 +402,7 @@ def main():
     ):
         if env.get(key):
             parser.error(f"unset {key} when building release packages")
-    run("cargo", "build", "--locked", "--release", "-p", "onda-linux", env=env)
+    run(str(ROOT / "scripts/build-linux.sh"), "release", env=env)
     destination = ROOT / "build/linux"
     destination.mkdir(parents=True, exist_ok=True)
     with tempfile.TemporaryDirectory(prefix="package-", dir=destination) as temporary:

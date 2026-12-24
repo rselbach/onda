@@ -36,16 +36,7 @@ pub const MIN_BAR_HEIGHT: f64 = 3.0;
 /// Jabber measures channel 0 of the device-format buffer before resampling;
 /// [`SILENT_MIC_THRESHOLD`] is tuned to that.
 pub fn rms_level(samples: &[f32]) -> f32 {
-    if samples.is_empty() || samples.iter().any(|s| !s.is_finite()) {
-        return 0.0;
-    }
-    let sum: f64 = samples.iter().map(|&s| f64::from(s) * f64::from(s)).sum();
-    let rms = (sum / samples.len() as f64).sqrt();
-    if rms.is_finite() {
-        (rms as f32).min(1.0)
-    } else {
-        0.0
-    }
+    crate::blood::level(samples)
 }
 
 /// Rate-limits level reports to [`LEVEL_REPORT_INTERVAL`] (AUD-8).

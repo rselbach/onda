@@ -1,0 +1,149 @@
+namespace onda
+
+priv fn ink() -> ui.Color { ui.Color.srgb(42, 35, 51, 1.0) }
+priv fn plum() -> ui.Color { ui.Color.srgb(40, 30, 54, 1.0) }
+priv fn cream() -> ui.Color { ui.Color.srgb(249, 247, 243, 1.0) }
+priv fn white() -> ui.Color { ui.Color.srgb(255, 255, 255, 1.0) }
+priv fn grey() -> ui.Color { ui.Color.srgb(104, 97, 111, 1.0) }
+priv fn muted() -> ui.Color { ui.Color.srgb(204, 194, 219, 1.0) }
+priv fn accent() -> ui.Color { ui.Color.srgb(184, 59, 49, 1.0) }
+priv fn coral() -> ui.Color { ui.Color.srgb(255, 137, 109, 1.0) }
+priv fn mint() -> ui.Color { ui.Color.srgb(31, 114, 92, 1.0) }
+priv fn line() -> ui.Color { ui.Color.srgb(228, 223, 219, 1.0) }
+priv fn tint() -> ui.Color { ui.Color.srgb(240, 236, 244, 1.0) }
+
+priv fn surface(c: ui.Color, radius: f32 = 0.0) -> ui.Style {
+    ui.Style { bg: .Some(c), radius }
+}
+
+priv fn font(size: f32, c: ui.Color, face: u8 = 0) -> ui.Style {
+    ui.Style { font: ui.Font.sized(size, face), color: .Some(c) }
+}
+
+priv fn label(mut v: ui.View<Msg>, text: str, size: f32 = 14.0, c: ui.Color = ink(), face: u8 = 0) {
+    v.label_styled(text, v.style(font(size, c, face)))
+}
+
+priv fn copy(mut v: ui.View<Msg>, key: str, text: str, c: ui.Color = grey(), size: f32 = 14.0) {
+    if !text.is_empty() { v.text_box(key, text, .Fill, .Hug, v.style(font(size, c))) }
+}
+
+priv fn note(mut v: ui.View<Msg>, key: str, text: Option<str>, c: ui.Color = grey()) {
+    if text is .Some(t) { copy(mut v, key, t, c, 13.0) }
+}
+
+priv fn card(mut v: ui.View<Msg>) -> ui.Box {
+    ui.Box { gap: 12.0, pad: ui.Insets.all(18.0), style: v.style(ui.Style {
+        border_w: 1.0, border: .Some(line()), ..surface(white(), 15.0)
+    }) }
+}
+
+priv fn row() -> ui.Box { ui.Box { gap: 10.0, align: .Center } }
+
+priv fn space(mut v: ui.View<Msg>) { v.spacer("space", .Fill, .Fixed { pt: 1.0 }) }
+priv fn divider(mut v: ui.View<Msg>) {
+    v.rect("line", ui.Box { h: .Fixed { pt: 1.0 }, style: v.style(surface(line())) })
+}
+
+@derive(Copy, Eq)
+priv enum Tone { Normal, Primary, Danger, Selected, Quiet, Dark }
+
+priv fn button(mut v: ui.View<Msg>, key: str, title: str, move msg: Msg, tone: Tone = .Normal, enabled: bool = true) {
+    let bg = match tone {
+        .Primary => accent()
+        .Selected => plum()
+        .Danger => ui.Color.srgb(255, 237, 233, 1.0)
+        .Quiet => ui.Color.clear()
+        .Dark => ui.Color.srgb(73, 58, 90, 1.0)
+        .Normal => tint()
+    }
+    let fg = match tone {
+        .Primary => white()
+        .Selected => white()
+        .Dark => cream()
+        .Danger => accent()
+        _ => ink()
+    }
+    let base = ui.Style {
+        pad: ui.Insets.xy(14.0, 8.0), radius: 9.0
+        font: ui.Font.aligned(13.0, ui.FACE_SEMIBOLD, .Center)
+        bg: .Some(bg), color: .Some(fg)
+        hover_bg: .Some(if tone == .Quiet { tint() } else { ui.Color.mix_srgb(bg, fg, 0.09) })
+        pressed_bg: .Some(ui.Color.mix_srgb(bg, fg, 0.18))
+    }
+    if enabled {
+        v.button_styled(key, title, v.style(base), move msg)
+    } else {
+        v.text(key, title, v.style(ui.Style { opacity: 0.5, ..base }))
+    }
+}
+
+priv fn toggle(mut v: ui.View<Msg>, action: str, t: Toggle) {
+    if t.enabled {
+        ui.kit.switch_compact(mut v, action, t.label, t.on, send(action, if t.on { "false" } else { "true" }), .Light)
+    } else {
+        label(mut v, t.label, 13.0, grey())
+    }
+}
+
+priv fn field(mut v: ui.View<Msg>, action: str, title: str, value: str, row_id: Option<str> = .None) {
+    let st = v.style(ui.Style {
+        bg: .Some(white()), pad: ui.Insets.xy(12.0, 9.0), radius: 9.0
+        border_w: 1.0, border: .Some(ui.Color.srgb(210, 202, 215, 1.0))
+        caret_ink: .Some(accent()), ..font(14.0, ink())
+    })
+    v.field(action, title, value, ui.FieldSpec { h: .Fixed { pt: 38.0 }, style: st }) { move text =>
+        Msg.Edit(action.clone(), (row_id ?? "").clone(), move text)
+    }
+}
+
+priv fn keycaps(mut v: ui.View<Msg>, keys: Vec<str>) {
+    let st = v.style(ui.Style {
+        pad: ui.Insets.xy(10.0, 6.0), radius: 7.0, bg: .Some(white())
+        border: .Some(line()), border_w: 1.0, ..font(15.0, plum(), ui.FACE_MEDIUM)
+    })
+    v.row("keys", ui.Box { w: .Hug, gap: 4.0, align: .Center }) { mut v =>
+        for i in 0..keys.len() {
+            v.col_ix(i, ui.Box { w: .Hug, style: st }) { mut v =>
+                label(mut v, keys[i], 15.0, plum(), ui.FACE_MEDIUM)
+            }
+        }
+    }
+}
+
+priv fn stroke(mut c: ui.canvas.Ctx, x: f32, y: f32, high: f32, width: f32, color: ui.Color) {
+    c.line(ui.canvas.Pt.new(x, y - high), ui.canvas.Pt.new(x, y + high),
+        ui.canvas.StrokeStyle { ink: color, width })
+}
+
+priv fn mark(mut v: ui.View<Msg>) {
+    v.canvas("mark", ui.Size { w: 35.0, h: 32.0 }) { mut c, _time =>
+        for i in 0..7 {
+            let t = i.to_f32()
+            stroke(mut c, t * 5.0 + 2.0, 16.0, 2.0 + 12.0 * std.f32.abs(std.f32.sin(t * 1.03)), 3.1, coral())
+        }
+    }
+}
+
+// The brand illustration is static. Only the live meter consumes RMS data.
+priv fn wave(mut v: ui.View<Msg>, width: f32, height: f32) {
+    v.canvas("wave", ui.Size { w: width, h: height }) { mut c, _time =>
+        let n = (width / 5.0).to_u64()
+        for i in 0..n {
+            let t = i.to_f32() / n.to_f32()
+            let envelope = std.f32.sin(3.14159 * t)
+            let beat = 0.48 + 0.26 * std.f32.sin(22.0 * t) + 0.19 * std.f32.cos(50.0 * t)
+            let y = height * (0.5 + 0.12 * std.f32.sin(12.56 * t))
+            let a = envelope * (height * 0.43) * beat
+            let color = ui.Color.mix_srgb(coral(), ui.Color.srgb(255, 208, 134, 1.0), t)
+            stroke(mut c, 2.0 + 5.0 * i.to_f32(), y, 1.0 + a, 2.6, color)
+        }
+    }
+}
+
+priv fn progress(mut v: ui.View<Msg>, ratio: f64, width: f32) {
+    let w = width * std.num.clamp(ratio.to_f32(), 0.0, 1.0)
+    v.row("track", ui.Box { w: .Fixed { pt: width }, h: .Fixed { pt: 5.0 }, style: v.style(surface(line(), 3.0)) }) { mut v =>
+        v.rect("bar", ui.Box { w: .Fixed { pt: w }, h: .Fill, style: v.style(surface(coral(), 3.0)) })
+    }
+}

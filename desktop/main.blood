@@ -1,0 +1,354 @@
+namespace onda
+
+extern service Host {
+    fn exchange(address: u64, input: [u8], mut output: [u8]) -> u64 = "onda_exchange"
+}
+
+@derive(Copy, Eq)
+priv enum Window { Main, Setup, Notice, Meter }
+
+priv enum Msg {
+    Go(str)
+    TryIt(ui.Id)
+    Close(Window)
+    Send (str, str, str)
+    Edit (str, str, str)
+    Picker(str)
+    More(str)
+}
+
+priv fn send(action: str, id: str = "", value: str = "") -> Msg {
+    .Send(action.clone(), id.clone(), value.clone())
+}
+
+priv struct State {
+    page: str = ""
+    home: Option<Home> = .None
+    general: Option<General> = .None
+    shortcut: Option<Shortcut> = .None
+    hotkey: Option<Hotkey> = .None
+    speech: Option<Speech> = .None
+    cleanup: Option<Cleanup> = .None
+    rules: Option<Replacements> = .None
+    history: Option<History> = .None
+    about: Option<About> = .None
+    setup: bool = false
+    wizard: Option<Wizard> = .None
+    notice: Option<Notice> = .None
+    overlay: Option<Overlay> = .None
+    native_meter: bool = false
+    download: str = ""
+    percent: Option<f64> = .None
+    origin: Option<ui.app.Point> = .None
+    status: str = "Starting up"
+    activity: str = ""
+    shortcut_status: str = ""
+    terminal_paste: Option<bool> = .None
+    picker: str = ""
+    query: str = ""
+    trial: str = ""
+    rehearsal: str = ""
+    expanded: str = ""
+    pending: Vec<Vec<str>> = []
+    quit: bool = false
+    error: str = ""
+}
+
+priv fn State.command(mut s: State, action: str, id: str = "", value: str = "") {
+    s.pending.push([action.clone(), id.clone(), value.clone()])
+}
+
+priv fn State.select(mut s: State, page: str) {
+    if page == s.page { return }
+    if s.page.is_empty() {
+        s.command("open")
+    } else {
+        s.command("leave", s.page)
+    }
+    s.home = .None
+    s.general = .None
+    s.hotkey = .None
+    s.speech = .None
+    s.cleanup = .None
+    s.rules = .None
+    s.history = .None
+    s.about = .None
+    s.picker = ""
+    s.query = ""
+    s.expanded = ""
+    s.error = ""
+    s.page = page.clone()
+    if page.is_empty() {
+        s.command("close")
+        s.trial = ""
+    } else {
+        s.command("enter", page)
+    }
+}
+
+priv fn State.receive(mut s: State, bytes: [u8]) fails { std.json.Bad } {
+    let e = std.json.Cursor.new(bytes)
+    let kind = e.field("kind")?.as_str()?
+    match kind {
+        "OpenMainWindow" => {
+            s.select(e.field("data")?.as_str()?)
+            s.command("raise", "Onda")
+        }
+        "OpenOnboarding" => {
+            s.setup = true
+            s.command("raise", "Set Up Onda")
+        }
+        "CloseOnboarding" => {
+            s.setup = false
+            s.wizard = .None
+            s.rehearsal = ""
+        }
+        "ShowUpdateNotice" => s.notice = .Some(e.field("data")?.decode<Notice>()?)
+        "CloseUpdateNotice" => s.notice = .None
+        "OnboardingChanged" => if s.setup { s.wizard = .Some(e.field("data")?.decode<Wizard>()?) }
+        "HotkeyChanged" => s.shortcut = .Some(e.field("data")?.decode<Shortcut>()?)
+        "GettingStartedChanged" => if s.page == "GettingStarted" { s.home = .Some(e.field("data")?.decode<Home>()?) }
+        "GeneralChanged" => if s.page == "General" { s.general = .Some(e.field("data")?.decode<General>()?) }
+        "HotkeyPageChanged" => if s.page == "Hotkey" { s.hotkey = .Some(e.field("data")?.decode<Hotkey>()?) }
+        "SpeechChanged" => if s.page == "Speech" { s.speech = .Some(e.field("data")?.decode<Speech>()?) }
+        "ReplacementsChanged" => if s.page == "Replacements" { s.rules = .Some(e.field("data")?.decode<Replacements>()?) }
+        "HistoryPageChanged" => if s.page == "History" { s.history = .Some(e.field("data")?.decode<History>()?) }
+        "PostProcessingChanged" => if s.page == "PostProcessing" { s.cleanup = .Some(e.field("data")?.decode<Cleanup>()?) }
+        "AboutChanged" => if s.page == "About" { s.about = .Some(e.field("data")?.decode<About>()?) }
+        "ShortcutStatus" => s.shortcut_status = e.field("data")?.as_str()?
+        "TerminalPaste" => s.terminal_paste = .Some(e.field("data")?.as_bool()?)
+        "TrayChanged" => {
+            let tray = e.field("data")?
+            s.activity = try { tray.field("icon")?.as_str()? } catch { std.json.Bad { .. } => "Preparing" }
+            let status = tray.field("accessibility_label")?.as_str()?.replace("Onda, ", "")
+            if !status.is_empty() {
+                let first = std.text.next_grapheme(status, 0)
+                s.status = "${std.text.upper(status[0..first])}${status[first..]}"
+            }
+        }
+        "OverlayChanged" | "NativeMeter" => {
+            s.native_meter = kind == "NativeMeter"
+            let o = e.field("data")?.decode<Overlay>()?
+            if o.visible { s.overlay = .Some(move o) } else { s.overlay = .None }
+        }
+        "DownloadOverlayChanged" => {
+            let d = e.field("data")?
+            s.download = d.str_or("status", "")?
+            let fraction = try { d.field("progress")?.field("Determinate")?.as_f64()? } catch { std.json.Bad { .. } => -1.0 }
+            s.percent = if fraction < 0.0 { .None } else { .Some(fraction) }
+        }
+        "Screen" => s.origin = .Some(ui.app.Point.new(e.field("x")?.as_f64()?.to_f32(), e.field("y")?.as_f64()?.to_f32()))
+        "Quit" => s.quit = true
+        _ => {}
+    }
+}
+
+priv fn State.act(mut s: State, move msg: Msg) {
+    match move msg {
+        .Go(page) => s.select(page)
+        .TryIt(_) => s.command("toggle")
+        .Close(w) => match w {
+            .Main => s.select("")
+            .Setup => {
+                s.setup = false
+                s.wizard = .None
+                s.rehearsal = ""
+                s.command("abandon")
+            }
+            .Notice => s.command("notice", "NotNow")
+            .Meter => {}
+        }
+        .Picker(id) => {
+            s.picker = if id == s.picker { "" } else { id.clone() }
+            s.query = ""
+        }
+        .More(id) => s.expanded = if id == s.expanded { "" } else { id.clone() }
+        .Send(action, id, value) => {
+            s.picker = ""
+            s.query = ""
+            if action == "quit" { s.quit = true } else { s.command(action, id, value) }
+        }
+        .Edit(action, id, value) => match action {
+            "trial" => s.trial = move value
+            "rehearsal" => s.rehearsal = move value
+            "filter" => s.query = move value
+            _ => s.command(action, id, value)
+        }
+    }
+}
+
+priv fn standard(w: f32, h: f32, min_w: f32, min_h: f32, visible: bool) -> ui.app.WindowSpec {
+    ui.app.WindowSpec {
+        theme: .Light
+        kind: .Standard {
+            initial_size: ui.app.Size.new(w, h), min: .Some(ui.app.Size.new(min_w, min_h))
+            close: .Ask, visible
+        }
+    }
+}
+
+priv fn windows(s: State, mut sh: ui.app.Shell<Window, Msg>) {
+    sh.window_with(.Main, "Onda", standard(1000.0, 720.0, 830.0, 570.0, !s.page.is_empty()))
+    sh.on_close(.Close(.Main))
+    if s.setup {
+        sh.window_with(.Setup, "Set Up Onda", standard(760.0, 610.0, 700.0, 540.0, true))
+        sh.on_close(.Close(.Setup))
+    }
+    if s.notice is .Some(_) {
+        sh.window_with(.Notice, "Onda Update", standard(570.0, 340.0, 510.0, 320.0, true))
+        sh.on_close(.Close(.Notice))
+    }
+    if (!s.native_meter && s.overlay is .Some(_)) || !s.download.is_empty() {
+        sh.window_with(.Meter, "Onda Dictation", ui.app.WindowSpec {
+            kind: .FloatingPanel { size: ui.app.Size.new(420.0, 106.0), origin: s.origin }
+        })
+    }
+}
+
+priv fn update(mut s: State, move msg: Msg, mut cmds: ui.Cmds<Msg>) {
+    if msg is .TryIt(id) { cmds.focus(id) }
+    s.act(move msg)
+}
+
+priv fn exchange(address: u64, request: str) needs { Host } {
+    let empty = Vec.new<u8>()
+    let _ = Host.exchange(address, request, mut empty.slice_mut(0, 0))
+}
+
+@export("onda_run")
+pub fn run(address: u64) -> i32 {
+    if address == 0 { return 2 }
+    provide { ui.WindowHost, Host, std.sys.Host } {
+        let s = State {}
+        let runner = ui.app.Runner.open<Window, Msg>()
+        defer runner.close()
+        runner.set_quit_policy(.Explicit)
+        runner.set_idle_wait_ms(0)
+        if !runner.next(mut s, windows, draw, update) || runner.open_error_count() != 0 { return 2 }
+        exchange(address, r#"["start","",""]"#)
+        let buffer = Vec.filled<u8>(16384, 0)
+        while !s.quit {
+            let changed = false
+            for _ in 0..128 {
+                let n = Host.exchange(address, "", mut buffer.slice_mut(0, buffer.len()))
+                if n == 0 { break }
+                if n > buffer.len() {
+                    buffer.resize_u8(n, 0)
+                    continue
+                }
+                s.receive(buffer.items.slice(0, n)) catch {
+                    std.json.Bad { .. } => {
+                        s.error = "Could not read a desktop update."
+                        std.sys.Stdio.eprintln(s.error)
+                    }
+                }
+                changed = true
+            }
+            if changed { runner.invalidate_all() }
+            for request in s.pending { exchange(address, std.json.encode(request)) }
+            s.pending.clear()
+            if s.quit { break }
+            runner.set_idle_wait_ms(if changed { 0 } else { 50 })
+            if !runner.next(mut s, windows, draw, update) { break }
+            if runner.open_error_count() != 0 { return 2 }
+        }
+        return 0
+    }
+}
+
+test "navigation balances subscriptions and ignores late page updates" {
+    let s = State {}
+    s.receive(r#"{"kind":"OpenMainWindow","data":"Replacements"}"#)?
+    assert s.pending.len() == 3
+    assert s.pending[0][0] == "open"
+    assert s.pending[1][0] == "enter"
+    assert s.pending[1][1] == "Replacements"
+    s.receive(r#"{"kind":"ReplacementsChanged","data":{"rows":[{"id":"1","triggers":"greendale","replacement":"Greendale Community College"}],"footer":""}}"#)?
+    assert s.rules is .Some(_)
+    s.pending.clear()
+    s.act(.Go("History"))
+    s.act(.Go("History"))
+    assert s.pending.len() == 2
+    assert s.pending[0][0] == "leave"
+    assert s.pending[1][1] == "History"
+    s.receive(r#"{"kind":"ReplacementsChanged","data":{"rows":[],"footer":""}}"#)?
+    assert s.rules is .None
+    s.act(.Close(.Main))
+    assert s.pending[3][0] == "close"
+    assert s.page.is_empty()
+}
+
+test "try-it text stays local and clears when its window closes" {
+    let s = State {}
+    s.select("GettingStarted")
+    s.receive(r#"{"kind":"OpenOnboarding"}"#)?
+    s.pending.clear()
+    s.act(.Edit("trial", "", "Troy"))
+    s.act(.Edit("rehearsal", "", "Abed"))
+    assert s.pending.len() == 0
+    s.receive(r#"{"kind":"CloseOnboarding"}"#)?
+    assert s.rehearsal.is_empty()
+    assert s.trial == "Troy"
+    s.act(.Close(.Main))
+    assert s.trial.is_empty()
+}
+
+test "replacement edits identify their row and survive JSON escaping" {
+    let s = State {}
+    s.act(.Edit("replacement", "row-2", "Troy \"and\" Abed\n"))
+    assert s.pending.len() == 1
+    let wire = std.json.encode(s.pending[0])
+    let command = std.json.decode<Vec<str>>(wire)?
+    assert command[0] == "replacement"
+    assert command[1] == "row-2"
+    assert command[2] == "Troy \"and\" Abed\n"
+}
+
+test "download progress clears and microphone samples are right aligned" {
+    let s = State {}
+    s.receive(r#"{"kind":"DownloadOverlayChanged","data":{"kind":"Shown","status":"Downloading","progress":{"Determinate":0.25}}}"#)?
+    assert (s.percent ?? 0.0) == 0.25
+    s.receive(r#"{"kind":"DownloadOverlayChanged","data":{"kind":"Hidden"}}"#)?
+    assert s.download.is_empty()
+    assert s.percent is .None
+    let levels: Vec<f64> = [0.05, 0.9]
+    assert amplitude(levels, 47) == 1.5
+    assert amplitude(levels, 48) == 7.75
+    assert amplitude(levels, 49) == 14.0
+}
+
+test "Blood draws a main window and starts and closes the floating meter" {
+    provide { ui.WindowHost, std.sys.Host } {
+        let r = ui.app.Runner.open_headless<Window, Msg>(.Scale1x)
+        defer r.close()
+        r.set_idle_wait_ms(0)
+        r.set_quit_policy(.Explicit)
+        let s = State {}
+        s.select("GettingStarted")
+        s.receive(r#"{"kind":"GettingStartedChanged","data":{"steps":[],"ready_line":"Ready","keycaps":["⌥","Space"],"try_it_placeholder":"Try dictating here."}}"#)?
+        assert r.next(mut s, windows, draw, update)
+        assert r.window_handle(.Main) != 0
+        s.receive(r#"{"kind":"OverlayChanged","data":{"visible":true,"content":{"kind":"Preview","text":"Troy and Abed","levels":[0.05]}}}"#)?
+        r.invalidate_all()
+        assert r.next(mut s, windows, draw, update)
+        assert r.window_handle(.Meter) != 0
+        s.receive(r#"{"kind":"OverlayChanged","data":{"visible":false,"content":{"kind":"Hidden"}}}"#)?
+        r.invalidate_all()
+        assert r.next(mut s, windows, draw, update)
+        assert r.window_handle(.Meter) == 0
+        // The Linux host already owns the floating surface.
+        s.receive(r#"{"kind":"NativeMeter","data":{"visible":true,"content":{"kind":"Preview","text":"Troy and Abed","levels":[0.05]}}}"#)?
+        r.invalidate_all()
+        assert r.next(mut s, windows, draw, update)
+        assert s.overlay is .Some(_)
+        assert r.window_handle(.Meter) == 0
+        assert r.open_error_count() == 0
+    }
+}
+
+test "model progress uses the structured tray icon without losing status" {
+    let s = State {}
+    s.receive(r#"{"kind":"TrayChanged","data":{"icon":{"ProgressRing":{"progress":0.5}},"accessibility_label":"Onda, preparing speech model, 50 percent"}}"#)?
+    assert s.status == "Preparing speech model, 50 percent"
+    assert s.activity == "Preparing"
+}

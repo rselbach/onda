@@ -1,0 +1,106 @@
+namespace dictation
+
+// The host owns each router. No global state, clock, or timer lives here.
+@repr(C)
+@derive(Copy)
+pub struct Press {
+    down_at: u64
+    mode: u8
+    started: bool
+}
+
+priv const HOLD: u8 = 1
+priv const AUTOMATIC: u8 = 3
+priv const START: u8 = 1
+priv const PROVISIONAL: u8 = 2
+priv const STOP: u8 = 3
+priv const CANCEL: u8 = 4
+priv const ABORT_PENDING: u8 = 5
+
+@export("onda_press")
+pub fn press(mut p: Press, event: u8, mode: u8, phase: u8,
+             pending: bool, now: u64, threshold: u64) -> u8 {
+    let recording = phase != 0
+    let provisional = phase == 1
+    let stop: u8 = if recording { STOP } else if pending { ABORT_PENDING } else { 0 }
+    match event {
+        1 => {
+            if p.mode != 0 { return 0 }
+            p.mode = mode
+            p.down_at = now
+            p.started = false
+            if mode == HOLD {
+                if recording { return 0 }
+                p.started = true
+                return PROVISIONAL
+            }
+            if stop != 0 { return stop }
+            p.started = mode == AUTOMATIC
+            START
+        }
+        2 => {
+            // Changing modes during a press only affects the next press.
+            let saved = if p.mode == 0 { mode } else { p.mode }
+            let held = p.started && now >= p.down_at && now - p.down_at >= threshold
+            p.mode = 0
+            p.started = false
+            p.down_at = 0
+            if saved == HOLD { return if provisional { CANCEL } else { stop } }
+            if saved == AUTOMATIC && held { stop } else { 0 }
+        }
+        3 => {
+            if !p.started { return 0 }
+            p.started = false
+            if recording { CANCEL } else { stop }
+        }
+        _ => 0
+    }
+}
+
+@repr(C)
+@derive(Copy)
+pub struct Gesture {
+    token: u64
+    phase: u8
+    chorded: bool
+}
+
+priv const PENDING: u8 = 1
+priv const ACTIVE: u8 = 2
+priv const SCHEDULE: u8 = 1
+priv const CLEAR_TIMER: u8 = 2
+priv const DOWN: u8 = 3
+priv const UP: u8 = 4
+priv const DISCARD: u8 = 5
+
+@export("onda_gesture")
+pub fn gesture(mut g: Gesture, event: u8, token: u64) -> u8 {
+    match event {
+        1 => {
+            if g.phase != 0 { return 0 }
+            g.phase = PENDING
+            g.token += 1
+            SCHEDULE
+        }
+        2 | 5 => {
+            let active = g.phase == ACTIVE
+            let cancel = g.phase == PENDING && (event == 5 || !g.chorded)
+            g.phase = 0
+            g.chorded = false
+            if active { UP } else if cancel { CLEAR_TIMER } else { 0 }
+        }
+        3 => {
+            if g.phase == 0 { return 0 }
+            let already = g.chorded
+            g.chorded = true
+            if g.phase == PENDING { CLEAR_TIMER } else if already { 0 } else { DISCARD }
+        }
+        4 => {
+            // A timer from the previous press must never start a new session.
+            if g.phase != PENDING || token != g.token || g.chorded { return 0 }
+            g.phase = ACTIVE
+            DOWN
+        }
+        _ => 0
+    }
+}

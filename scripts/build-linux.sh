@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Build the GTK4/libadwaita Linux shell.
+# Build the Blood desktop and Linux service host.
 set -euo pipefail
 
 # The speech library compiles with -mcpu=native unless told otherwise. GCC
@@ -29,6 +29,7 @@ main() {
     echo "$0: the compiler rejects -mcpu=native, so the speech library" \
       "builds with TRANSCRIBE_CMAKE_ARGS=\"${TRANSCRIBE_CMAKE_ARGS}\"" >&2
   fi
+  (cd "${root}/desktop" && blood pkg fetch)
   cargo build --locked --manifest-path "${root}/Cargo.toml" \
     -p onda-linux "${flags[@]}"
 }

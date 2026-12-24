@@ -309,7 +309,9 @@ doctor() {
   printf 'data_dir=%s\n' "$(read_state "${root}" data-dir)"
   printf 'tray=%s\n' "$(tray_label "${pid}")"
   if [[ -x "${BUILT_APP}/Contents/MacOS/Onda" &&
-        "$(sha256_of "${BUILT_APP}/Contents/MacOS/Onda")" != "${current}" ]]; then
+        ( "$(sha256_of "${BUILT_APP}/Contents/MacOS/Onda")" != "${current}" ||
+          "$(sha256_of "${BUILT_APP}/Contents/Frameworks/libOndaDesktop.dylib")" != \
+          "$(sha256_of "${root}/Onda.app/Contents/Frameworks/libOndaDesktop.dylib")" ) ]]; then
     printf 'note: build/Onda.app changed since launch; this run is stale\n'
   fi
 }

@@ -301,7 +301,7 @@ check_try_it() {
   # in the window's own coordinates
   local field=(628 367) start_stop=(822 508)
   write_settings false
-  launcher=(env --unset=GTK_A11Y)
+  launcher=(env GTK_A11Y=atspi)
   start_onda
   launcher=()
   wait_until 'the Onda window' onda_window_visible

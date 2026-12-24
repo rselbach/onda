@@ -5,6 +5,7 @@ mod general;
 mod getting_started;
 mod history;
 mod hotkey;
+mod native;
 mod navigation;
 mod notice;
 mod onboarding;
@@ -38,6 +39,9 @@ use getting_started::IDLE_HINT;
 
 pub struct Window {
     pub core: Core,
+    application: adw::Application,
+    desktop: Option<super::desktop::Desktop>,
+    capture: RefCell<Option<(gtk::Window, recorder::Controls)>>,
     window: adw::ApplicationWindow,
     stack: gtk::Stack,
     getting_started: getting_started::Page,
@@ -65,7 +69,8 @@ impl Window {
         let (events, incoming) = async_channel::unbounded();
         let tray = super::tray::start(events.clone());
         let overlay_events = events.clone();
-        let core = Core::new(events)?;
+        let core = Core::new(events.clone())?;
+        let desktop = super::desktop::Desktop::start(events);
         let window = adw::ApplicationWindow::builder()
             .application(application)
             .title("Onda")
@@ -148,6 +153,9 @@ impl Window {
         );
         let this = Rc::new(Self {
             core,
+            application: application.clone(),
+            desktop,
+            capture: RefCell::default(),
             window,
             stack,
             getting_started,
@@ -221,6 +229,10 @@ impl Window {
     }
 
     pub fn present(&self) {
+        if self.desktop.is_some() {
+            self.core.app.open_app();
+            return;
+        }
         self.core.app.main_window_appeared();
         if !self.window.is_visible() {
             self.core.app.page_appeared(self.section.get());
@@ -233,6 +245,10 @@ impl Window {
     }
 
     fn set_shortcut_status(&self, status: &str) {
+        if let Some(desktop) = &self.desktop {
+            desktop.setting("ShortcutStatus", status);
+            return;
+        }
         self.getting_started.set_shortcut(status);
         self.hotkey.set_status(status);
     }
@@ -320,6 +336,13 @@ impl Window {
 
     fn event(self: &Rc<Self>, message: Message) {
         match message {
+            Message::Desktop(args) => self.desktop_command(args),
+            Message::DesktopClosed => {
+                if self.desktop.is_some() {
+                    self.application.quit();
+                }
+            }
+            Message::Core(ref event) if self.route(event) => {}
             Message::Tray(command) => self.tray(command),
             Message::Overlay(Press::Cancel) => self.core.app.cancel_dictation(),
             Message::Overlay(Press::Hide) => self.core.app.dismiss_download_overlay(),
@@ -434,8 +457,22 @@ impl Window {
                         .build();
                     dialog.add_response("close", button);
                     dialog.set_default_response(Some("close"));
-                    self.present();
-                    dialog.present(Some(&self.window));
+                    if self.desktop.is_some() {
+                        let window = gtk::Window::builder()
+                            .application(&self.application)
+                            .title("Onda")
+                            .build();
+                        dialog.connect_closed(glib::clone!(
+                            #[weak]
+                            window,
+                            move |_| window.destroy()
+                        ));
+                        window.present();
+                        dialog.present(Some(&window));
+                    } else {
+                        self.present();
+                        dialog.present(Some(&self.window));
+                    }
                 }
                 Event::ShowUpdateNotice(notice) => {
                     // it arrives 750 ms after launch, when Onda is usually

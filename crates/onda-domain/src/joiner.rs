@@ -1,13 +1,6 @@
 //! Fits a dictation to the text just before the caret (OUT-8..OUT-11), so
 //! bursts of dictation read "Done. Next thing" rather than "Done.Next thing".
 
-/// Words a speech model capitalizes at the start of every utterance that
-/// usually continue a sentence instead (OUT-10).
-const CONTINUATION_WORDS: [&str; 18] = [
-    "a", "an", "and", "as", "because", "but", "for", "if", "nor", "or", "so", "the", "then",
-    "though", "to", "when", "while", "yet",
-];
-
 /// What the focused field holds, which decides how a dictation is fitted to
 /// the text before the caret.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -34,110 +27,12 @@ pub enum FieldKind {
 ///
 /// OUT-9 and OUT-10 apply to [`FieldKind::Prose`] only.
 pub fn join(text: &str, preceding: &str, field: FieldKind) -> String {
-    let Some(last) = preceding.chars().next_back() else {
-        return text.to_owned();
-    };
-    if text.is_empty() {
-        return text.to_owned();
-    }
-
-    let mut joined = match field {
-        FieldKind::Prose => set_initial_case(text, is_sentence_start(preceding)),
-        FieldKind::Terminal => text.to_owned(),
-    };
-    let needs_space = !last.is_whitespace()
-        && !"([{“‘".contains(last)
-        && !is_written_without_spaces(last)
-        && joined.chars().next().is_some_and(|first| {
-            !first.is_whitespace()
-                && !",.?!;:)]}”’".contains(first)
-                && !is_written_without_spaces(first)
-        });
-    if needs_space {
-        joined.insert(0, ' ');
-    }
-    joined
+    crate::blood::join(text, preceding, field == FieldKind::Terminal)
 }
 
-// Chinese, Japanese, Thai, Lao, Khmer, and Burmese text, with its own
-// punctuation, puts no space between words or sentences. Korean does, so
-// Hangul is not here.
-/// Whether `c` belongs to a script written without spaces between words.
+/// Whether this character belongs to a script written without spaces.
 pub fn is_written_without_spaces(c: char) -> bool {
-    matches!(
-        u32::from(c),
-        0x0E00..=0x0EFF      // Thai, Lao
-        | 0x1000..=0x109F    // Myanmar
-        | 0x1780..=0x17FF    // Khmer
-        | 0x2E80..=0x312F    // CJK radicals and punctuation, kana, bopomofo
-        | 0x3190..=0x9FFF    // kana extensions, CJK ideographs
-        | 0xF900..=0xFAFF    // CJK compatibility ideographs
-        | 0xFF00..=0xFF9F    // fullwidth forms, halfwidth katakana
-        | 0x20000..=0x3FFFF // CJK extensions
-    )
-}
-
-fn is_sentence_start(preceding: &str) -> bool {
-    let mut rest = preceding
-        .chars()
-        .rev()
-        // any space within the line: a browser ends an editable line with
-        // a no-break space
-        .skip_while(|c| c.is_whitespace() && !is_newline(*c))
-        .peekable();
-    let Some(&last) = rest.peek() else {
-        return true;
-    };
-    if is_newline(last) {
-        return true;
-    }
-    rest.find(|c| !"'\")]}”’".contains(*c))
-        .is_some_and(|c| ".?!".contains(c))
-}
-
-// mirrors Swift's Character.isNewline
-fn is_newline(c: char) -> bool {
-    matches!(
-        c,
-        '\n' | '\r' | '\u{0B}' | '\u{0C}' | '\u{85}' | '\u{2028}' | '\u{2029}'
-    )
-}
-
-fn set_initial_case(text: &str, uppercase: bool) -> String {
-    let Some((index, first)) = text.char_indices().find(|(_, c)| {
-        !c.is_whitespace() && !matches!(c, '"' | '\'' | '“' | '‘' | '(' | '[' | '{')
-    }) else {
-        return text.to_owned();
-    };
-    if !first.is_alphabetic() {
-        return text.to_owned();
-    }
-    let rest = &text[index + first.len_utf8()..];
-    let replacement: String = match (uppercase, first) {
-        (true, c) if c.is_lowercase() => c.to_uppercase().collect(),
-        (false, c) if c.is_uppercase() && starts_with_continuation_word(&text[index..]) => {
-            c.to_lowercase().collect()
-        }
-        _ => return text.to_owned(),
-    };
-    format!("{}{replacement}{rest}", &text[..index])
-}
-
-fn starts_with_continuation_word(text: &str) -> bool {
-    let end = text
-        .char_indices()
-        .find(|(_, c)| !c.is_alphabetic() && *c != '\'')
-        .map_or(text.len(), |(i, _)| i);
-    let slice = &text[..end];
-    let mut chars = slice.chars();
-    let Some(first) = chars.next() else {
-        return false;
-    };
-    if !first.is_uppercase() || chars.any(|c| c.is_alphabetic() && !c.is_lowercase()) {
-        return false;
-    }
-    let word = slice.to_lowercase();
-    CONTINUATION_WORDS.contains(&word.as_str())
+    crate::blood::unspaced(c)
 }
 
 #[cfg(test)]

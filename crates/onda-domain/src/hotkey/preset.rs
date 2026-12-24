@@ -9,7 +9,7 @@ use super::shortcut::{ModifierKey, Shortcut};
 
 /// A preset shortcut. Anything else is "Another shortcut", recorded with the
 /// recorder.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize)]
 pub enum HotkeyPreset {
     /// `⌥ Space`.
     OptionSpace,

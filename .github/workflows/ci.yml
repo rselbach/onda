@@ -69,7 +69,7 @@ jobs:
                 run_linux=true
                 run_linux_packages=true
                 ;;
-              Cargo.toml | Cargo.lock | assets/* | .github/workflows/ci.yml | scripts/restore-git-mtimes.py)
+              Cargo.toml | Cargo.lock | desktop/* | .github/actions/setup-blood/* | assets/* | .github/workflows/ci.yml | scripts/restore-git-mtimes.py)
                 run_macos=true
                 run_linux=true
                 run_linux_packages=true
@@ -98,7 +98,7 @@ jobs:
 
       - name: Shell lint
         run: |
-          shellcheck scripts/build-ffi.sh scripts/build-linux.sh \
+          shellcheck shell/linux/blood-cc.sh scripts/setup-linux-renderer.sh scripts/build-ffi.sh scripts/build-linux.sh \
             scripts/build-linux-layer-shell.sh scripts/bundle-app.sh \
             scripts/deploy-site.sh scripts/install-linux.sh \
             scripts/release.sh scripts/test-linux-dictation.sh \
@@ -132,12 +132,17 @@ jobs:
 
       - name: Install Linux dependencies
         run: |
-          dnf install -y rust cargo clippy gcc-c++ cmake clang-devel \
+          dnf install -y rust cargo clippy gcc-c++ cmake clang clang-devel git tar gzip unzip libxcb-devel dbus-devel mesa-vulkan-drivers \
             pkgconf-pkg-config gtk4-devel libadwaita-devel gtk4-layer-shell-devel \
             alsa-lib-devel openssl-devel libX11-devel libXtst-devel \
             libxkbcommon-devel wayland-devel xorg-x11-server-Xvfb \
             dbus-daemon dbus-tools gnome-keyring libsecret xclip xdotool \
             python3
+
+      - uses: ./.github/actions/setup-blood
+      - name: Install the Linux renderer
+        run: |
+          scripts/setup-linux-renderer.sh
 
       - name: Cache Rust
         uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
@@ -170,8 +175,15 @@ jobs:
           fetch-depth: 0
           persist-credentials: false
 
+      - uses: ./.github/actions/setup-blood
+
       - name: Restore git mtimes
         run: python3 scripts/restore-git-mtimes.py
+
+      - name: Blood desktop and engine tests
+        run: |
+          (cd desktop && blood check && blood test)
+          (cd crates/onda-domain/blood && blood check && blood test)
 
       - name: Swift format
         run: swiftformat --lint .

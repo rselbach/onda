@@ -3,6 +3,9 @@
 //! Everything here is a function of its inputs (ARCH-2): no I/O, no clocks,
 //! no threads. Time arrives as a [`types::MonoTime`] parameter.
 
+#[allow(unsafe_code)]
+mod blood;
+
 pub mod cleanup;
 pub mod clock;
 pub mod download_progress;

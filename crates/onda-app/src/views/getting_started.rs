@@ -13,7 +13,7 @@ use super::SettingsGuideView;
 const RUN_SETUP_AGAIN: &str = "Run Setup Again";
 
 /// One checklist row (WIN-5).
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize)]
 pub struct ChecklistRow {
     /// Which requirement.
     pub step: SetupStepId,
@@ -29,7 +29,7 @@ pub struct ChecklistRow {
 }
 
 /// A checklist row's button; pass `action` to `setup_action`.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize)]
 pub struct ChecklistButton {
     /// Title.
     pub title: String,
@@ -40,7 +40,7 @@ pub struct ChecklistButton {
 }
 
 /// The Getting Started page view model.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize)]
 pub struct GettingStartedPage {
     /// Green "Onda is ready" line on top, when every row is complete.
     pub ready_line: Option<String>,

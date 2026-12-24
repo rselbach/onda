@@ -1,0 +1,113 @@
+namespace dictation
+
+// Return the required capacity plus one so a valid deletion is distinct
+// from a failed export. The caller retries with a larger buffer if needed.
+priv fn write(text: str, mut out: [u8]) -> u64 {
+    if text.len() <= out.len() {
+        for i in 0..text.len() { out[i] = text.byte(i) }
+    }
+    text.len() + 1
+}
+
+@export("onda_preview")
+pub fn preview(bytes: [u8], limit: u64, mut out: [u8]) -> u64 {
+    let text = std.text.from_utf8_slice(bytes) ?? return 0
+    let line = std.text.join(text.split_whitespace(), " ")
+    if limit == 0 { return write("", mut out) }
+    let at: u64 = 0
+    for _ in 1..limit {
+        if at == line.len() { break }
+        at = std.text.next_grapheme(line, at)
+    }
+    if at < line.len() && std.text.next_grapheme(line, at) < line.len() {
+        return write("${line[0..at]}…", mut out)
+    }
+    write(line, mut out)
+}
+
+@export("onda_unspaced")
+pub fn is_unspaced(c: u32) -> bool { unspaced(c) }
+
+priv fn unspaced(c: u32) -> bool {
+    // Thai, Lao, Myanmar, Khmer, kana, ideographs and fullwidth forms.
+    (c >= 0x0e00 && c <= 0x0eff) || (c >= 0x1000 && c <= 0x109f) ||
+    (c >= 0x1780 && c <= 0x17ff) || (c >= 0x2e80 && c <= 0x312f) ||
+    (c >= 0x3190 && c <= 0x9fff) || (c >= 0xf900 && c <= 0xfaff) ||
+    (c >= 0xff00 && c <= 0xff9f) || (c >= 0x20000 && c <= 0x3ffff)
+}
+
+priv fn among(c: std.text.Char, choices: str) -> bool {
+    for x in choices.chars() { if c == x { return true } }
+    false
+}
+
+priv fn sentence_start(before: str) -> bool {
+    let at = before.len()
+    let closing = false
+    while at > 0 {
+        at = std.text.char_start_before(before, at)
+        let c = std.text.decode_char(before, at).c
+        if !closing && std.text.is_whitespace(c) {
+            if (c >= 10 && c <= 13) || c == 0x85 || c == 0x2028 || c == 0x2029 { return true }
+            continue
+        }
+        if !among(c, "'\")]}”’") { return among(c, ".!?") }
+        closing = true
+    }
+    !closing
+}
+
+priv fn continuation(text: str) -> bool {
+    let end = text.len()
+    for (i, c) in text.char_indices() {
+        if !std.text.is_alphabetic(c) && c != 39 {
+            end = i
+            break
+        }
+    }
+    match text[0..end] {
+        "A" | "An" | "And" | "As" | "Because" | "But" | "For" | "If" | "Nor" |
+        "Or" | "So" | "The" | "Then" | "Though" | "To" | "When" | "While" | "Yet" => true
+        _ => false
+    }
+}
+
+priv fn initial(text: str, upper: bool) -> str {
+    for (i, c) in text.char_indices() {
+        if std.text.is_whitespace(c) || among(c, "\"'“‘([{") { continue }
+        if !std.text.is_alphabetic(c) { break }
+        let end = i + std.text.decode_char(text, i).len
+        if upper {
+            return "${text[0..i]}${std.text.upper(text[i..end])}${text[end..text.len()]}"
+        }
+        if continuation(text[i..text.len()]) {
+            return "${text[0..i]}${std.text.lower(text[i..end])}${text[end..text.len()]}"
+        }
+        break
+    }
+    text.clone()
+}
+
+priv fn joined(text: str, before: str, terminal: bool) -> str {
+    if text.is_empty() || before.is_empty() { return text.clone() }
+    let result = if terminal { text.clone() } else { initial(text, sentence_start(before)) }
+    let last = std.text.decode_char(before, std.text.char_start_before(before, before.len())).c
+    let first = std.text.decode_char(result, 0).c
+    if std.text.is_whitespace(last) || std.text.is_whitespace(first) ||
+        unspaced(last) || unspaced(first) || among(last, "([{“‘") || among(first, ",.?!;:)]}”’") {
+        return result
+    }
+    " ${result}"
+}
+
+@export("onda_join")
+pub fn join(bytes: [u8], preceding: [u8], terminal: bool, mut out: [u8]) -> u64 {
+    let text = std.text.from_utf8_slice(bytes) ?? return 0
+    let before = std.text.from_utf8_slice(preceding) ?? return 0
+    write(joined(text, before, terminal), mut out)
+}
+
+test "initial casing advances by UTF-8 bytes for accented and CJK text" {
+    assert joined("étude", "Troy.", false) == " Étude"
+    assert joined("東京", "旅行", false) == "東京"
+}

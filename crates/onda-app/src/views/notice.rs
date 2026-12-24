@@ -4,7 +4,7 @@ use onda_domain::migration::{Migration, NoticeChoice, NoticeShortcut, notice_cop
 use onda_domain::models::Catalog;
 
 /// One notice button, left to right.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize)]
 pub struct NoticeButtonView {
     /// Title.
     pub title: String,
@@ -15,7 +15,7 @@ pub struct NoticeButtonView {
 }
 
 /// The update notice view model. Closing the window counts as "Not Now".
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize)]
 pub struct UpdateNotice {
     /// "Onda was updated".
     pub title: String,

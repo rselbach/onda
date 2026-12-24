@@ -63,7 +63,8 @@ fn privacy_note(provider: CleanupProvider, platform: Platform) -> String {
 }
 
 /// Why the provider's list is not showing, in the sheet.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize)]
+#[serde(tag = "kind")]
 pub enum ModelsNotice {
     /// The provider lists only with a key and none is stored. A request,
     /// not a failure: show it plainly.
@@ -93,7 +94,7 @@ pub fn models_notice(provider: CleanupProvider, error: &CleanupError) -> ModelsN
 }
 
 /// The API key field (CLN-25). `Debug` never prints the key (CLN-8).
-#[derive(Clone, PartialEq, Eq)]
+#[derive(Clone, PartialEq, Eq, serde::Serialize)]
 pub struct ApiKeyFieldView {
     /// "API key", beside the field.
     pub label: String,
@@ -102,6 +103,7 @@ pub struct ApiKeyFieldView {
     /// The field text as the core knows it. Replace the field's contents
     /// only when `revision` changes (the stored key finished loading), so
     /// typing is never overwritten.
+    #[serde(skip_serializing)]
     pub text: String,
     /// Bumped when the core replaces `text`.
     pub revision: u64,
@@ -149,7 +151,7 @@ impl fmt::Debug for ApiKeyFieldView {
 }
 
 /// One provider entry in the sheet's sidebar.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize)]
 pub struct CleanupProviderOption {
     /// Value for `select_dialog_provider`; also names its bundled logo,
     /// `<id>.svg` or `<id>-light.svg` and `<id>-dark.svg`.
@@ -163,7 +165,7 @@ pub struct CleanupProviderOption {
 }
 
 /// One model row in the sheet.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize)]
 pub struct CleanupModelOption {
     /// Value for `select_cleanup_model`.
     pub slug: String,
@@ -176,7 +178,7 @@ pub struct CleanupModelOption {
 }
 
 /// A titled run of model rows.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize)]
 pub struct CleanupModelGroup {
     /// "Recommended", "Custom", or "All models".
     pub title: String,
@@ -186,7 +188,7 @@ pub struct CleanupModelGroup {
 
 /// The model sheet: pick a provider, set its key, and click the model to
 /// use.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize)]
 pub struct ProvidersDialog {
     /// "Choose Model".
     pub title: String,
@@ -238,7 +240,7 @@ pub struct ProvidersDialog {
 }
 
 /// A finished test (CLN-27), selectable.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize)]
 pub struct CleanupTestResult {
     /// "Said: <sample>".
     pub said: String,
@@ -248,7 +250,7 @@ pub struct CleanupTestResult {
 
 /// The prompt sheet: the whole prompt as an editable draft. Nothing is
 /// saved until "Save"; "Cancel" discards the draft.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize)]
 pub struct PromptEditorView {
     /// "Post-processing prompt".
     pub title: String,
@@ -286,7 +288,7 @@ pub struct PromptEditorView {
 }
 
 /// The "Prompt" section: the one prompt every provider and model gets.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize)]
 pub struct PromptSummaryView {
     /// "Prompt".
     pub title: String,
@@ -307,7 +309,7 @@ pub struct PromptSummaryView {
 }
 
 /// What shows while post-processing is on (CLN-26).
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize)]
 pub struct PostProcessingDetails {
     /// "Model"; clicking the row sends `open_providers_dialog`.
     pub model_label: String,
@@ -332,7 +334,7 @@ pub struct PostProcessingDetails {
 }
 
 /// The Post-Processing page view model.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize)]
 pub struct PostProcessingPage {
     /// "Post-process transcripts".
     pub enabled: ToggleView,
@@ -1288,7 +1290,7 @@ mod tests {
     }
 
     #[test]
-    fn cln_8_debug_never_prints_the_key() {
+    fn cln_8_debug_and_desktop_snapshots_never_include_the_key() {
         let field = ApiKeyFieldView {
             text: "sk-or-troy-barnes".to_owned(),
             revision: 1,
@@ -1296,5 +1298,8 @@ mod tests {
         };
         let printed = format!("{field:?}");
         assert!(!printed.contains("troy"), "{printed}");
+        let snapshot = serde_json::to_value(&field).unwrap();
+        assert!(snapshot.get("text").is_none());
+        assert!(!snapshot.to_string().contains("troy"));
     }
 }

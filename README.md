@@ -1,9 +1,18 @@
 # Onda
 
-Multiplatform speech-to-text app.
+Onda dictates into the active app on macOS and Linux.
 
-The [Linux GTK4/libadwaita shell](shell/linux/README.md) has separate build and
-desktop setup instructions. The requirements below apply to macOS.
+The [Blood desktop](desktop/main.blood) owns the window loop, navigation,
+onboarding, settings and history. Both hosts use the same
+[Blood dictation code](crates/onda-domain/blood) for shortcut gestures, voice
+detection, preview stabilization, replacements and transcript formatting.
+Rust coordinates recording, recognition, downloads and storage. AppKit and
+GTK handle platform services such as the tray, permissions and secure input.
+
+Install [Blood 0.0.22](https://github.com/anomalyco/blood/releases/tag/v0.0.22)
+and put `blood` on PATH for all builds, including Cargo and the CLI.
+For Linux, follow the [Linux build instructions](shell/linux/README.md#build).
+The steps below are for macOS.
 
 ## Requirements
 
@@ -46,6 +55,8 @@ cargo run -p onda-cli -- --data-dir /tmp/onda models list
 These are the checks CI runs on every pull request and on `main`:
 
 ```sh
+(cd desktop && blood pkg fetch && blood check && blood test)
+(cd crates/onda-domain/blood && blood check && blood test)
 cargo fmt --all --check
 cargo clippy --workspace --all-targets -- -D warnings
 cargo test --workspace

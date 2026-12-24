@@ -75,7 +75,7 @@ pub enum UpdateStatus {
 }
 
 /// What the update control does when chosen.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub enum UpdateAction {
     /// Check for updates now.
     Check,
@@ -86,7 +86,7 @@ pub enum UpdateAction {
 }
 
 /// The update item in the status menu and the button on General.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize)]
 pub struct UpdateControl {
     /// Title.
     pub title: String,
@@ -141,7 +141,7 @@ pub fn update_control(status: &UpdateStatus, dictating: bool) -> UpdateControl {
 }
 
 /// The line under the update control on General.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize)]
 pub struct UpdateCaption {
     /// Text.
     pub text: String,

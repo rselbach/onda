@@ -1,0 +1,59 @@
+namespace dictation
+
+// The recognizer receives mono PCM at 16 kHz. Only samples captured
+// before release count towards the gate, even if the decoder gets a tail.
+@repr(C)
+@derive(Copy)
+pub struct Measurements {
+    active_samples: u64
+    peak: f32
+}
+
+@export("onda_gate")
+pub fn gate(samples: [f32], mut measured: Measurements) -> u8 {
+    measured.active_samples = 0
+    measured.peak = 0.0
+    if samples.len() == 0 { return 1 }
+    if samples.len() < 4000 { return 2 }
+    let start: u64 = 0
+    while start < samples.len() {
+        let end = std.num.min(start + 320, samples.len())
+        let energy: f32 = 0.0
+        for i in start..end {
+            let x = samples[i]
+            if std.f32.abs(x) > measured.peak { measured.peak = std.f32.abs(x) }
+            energy += x * x
+        }
+        let count = end - start
+        if std.f32.sqrt(energy / count.to_f32()) >= 0.006 {
+            measured.active_samples += count
+        }
+        start = end
+    }
+    if measured.peak < 0.015 || measured.active_samples < 1280 { return 3 }
+    4
+}
+
+@export("onda_level")
+pub fn level(samples: [f32]) -> f32 {
+    tail_level(samples, 0)
+}
+
+priv fn tail_level(samples: [f32], start: u64) -> f32 {
+    if samples.len() <= start { return 0.0 }
+    let energy: f64 = 0.0
+    for i in start..samples.len() {
+        let x = samples[i].to_f64()
+        if !std.f64.is_finite(x) { return 0.0 }
+        energy += x * x
+    }
+    std.num.min(1.0, std.f64.sqrt(energy / (samples.len() - start).to_f64())).to_f32()
+}
+
+@export("onda_reuse")
+pub fn reuse(samples: [f32], decoded: u64, age_ns: u64) -> bool {
+    let total = samples.len()
+    let covered = std.num.min(total, decoded)
+    total >= 32000 && age_ns <= 3000000000 && covered * 100 >= total * 88 &&
+        total - covered <= 28800 && tail_level(samples, covered) <= 0.002
+}

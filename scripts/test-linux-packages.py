@@ -32,7 +32,13 @@ def verify(prefix, version, kind="tar.gz"):
     )
     assert str(prefix) in layer, layer
     assert "$ORIGIN/../lib/onda" in run("readelf", "-d", str(binary)).decode()
+    desktop = prefix / "lib/onda/libOndaDesktop.so"
+    linked = run("ldd", str(desktop), env=env).decode()
+    assert "not found" not in linked, linked
+    assert str(prefix / "lib/onda/libwgpu_native.so") in linked, linked
     for path in (
+        "share/doc/onda/licenses/Blood.txt",
+        "share/doc/onda/licenses/wgpu-native.txt",
         "share/applications/com.rselbach.onda.desktop",
         "share/icons/hicolor/256x256/apps/com.rselbach.onda.png",
         "share/doc/onda/copyright",

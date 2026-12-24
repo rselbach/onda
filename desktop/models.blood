@@ -1,0 +1,166 @@
+// Only the fields the desktop uses. The service sends complete snapshots,
+// so leaving a page also releases its transcripts and draft state.
+namespace onda
+
+@derive(std.Json)
+priv struct Button { title: str, enabled: bool }
+@derive(std.Json)
+priv struct Toggle { label: str, on: bool, enabled: bool }
+@derive(std.Json)
+priv struct Alert { title: str, message: str }
+@derive(std.Json)
+priv struct Fix { title: str, fix: str }
+@derive(std.Json)
+priv struct StepAction { title: str, action: str }
+@derive(std.Json)
+priv struct Step { title: str, status: str, message: Option<str>, button: Option<StepAction> }
+@derive(std.Json)
+priv struct Home { ready_line: Option<str>, steps: Vec<Step>, keycaps: Vec<str>, try_it_placeholder: str }
+@derive(std.Json)
+priv struct Permission { title: str, granted: bool, detail: Option<str>, fix: Option<Fix>, button: Option<Fix> }
+@derive(std.Json)
+priv struct Device { uid: str, name: str }
+@derive(std.Json)
+priv struct Input { options: Vec<Device>, selected_uid: str, warning: Option<str>, caption: Option<str> }
+@derive(std.Json)
+priv struct Choice { mode: str, title: str }
+@derive(std.Json)
+priv struct Output { options: Vec<Choice>, selected: str, caption: Option<str> }
+@derive(std.Json)
+priv struct Caption { text: str, button: Option<str> }
+@derive(std.Json)
+priv struct Update { title: str, enabled: bool, action: str }
+@derive(std.Json)
+priv struct General {
+    microphone: Permission, accessibility: Option<Permission>
+    input: Input, output: Output, pause_media: Toggle, pause_media_caption: str, sounds: Toggle
+    launch_at_login: Toggle, launch_at_login_caption: Option<Caption>
+    automatic_updates: Toggle, update: Update, update_caption: Option<Caption>, version_footer: str
+}
+@derive(std.Json)
+priv struct Shortcut {
+    display: str, keycaps: Vec<str>, recording: bool, help_text: str
+    record_button_title: str, message: Option<str>, fn_warning: Option<str>
+}
+@derive(std.Json)
+priv struct Hotkey {
+    reset: Button, footer: str, activation: str, activation_options: Vec<Choice>, activation_description: str
+}
+@derive(std.Json)
+priv struct Language { code: str, name: str }
+@derive(std.Json)
+priv struct Suggestion { model_id: str, kind: str, title: str, enabled: bool }
+@derive(std.Json)
+priv struct Compatibility { text: str, warning: bool, action: Option<Suggestion> }
+@derive(std.Json)
+priv struct ModelControl { kind: str, percent: Option<str>, title: Option<str>, progress: Option<f64> }
+@derive(std.Json)
+priv struct Model {
+    id: str, name: str, selected: bool, size_hint: str, recommended: Option<str>
+    description: str, unsupported: Option<str>, control: ModelControl, delete_tooltip: Option<str>
+}
+@derive(std.Json)
+priv struct ModelAlert { id: u64, title: str, message: str, confirm: Option<str>, dismiss: str }
+@derive(std.Json)
+priv struct Speech {
+    languages: Vec<Language>, selected_language: str, compatibility: Option<Compatibility>
+    models: Vec<Model>, alert: Option<ModelAlert>
+}
+@derive(std.Json)
+priv struct Rule { id: str, triggers: str, replacement: str }
+@derive(std.Json)
+priv struct Replacements { rows: Vec<Rule>, empty_caption: Option<str>, footer: str }
+@derive(std.Json)
+priv struct Retention { retention: str, title: str }
+@derive(std.Json)
+priv struct HistoryAction { item: str, title: str }
+@derive(std.Json)
+priv struct Entry {
+    id: str, time: str, details: str, transcript: Option<str>, original: Option<str>, menu: Vec<HistoryAction>
+}
+@derive(std.Json)
+priv struct Day { text: Option<str>, year: Option<i32>, month: Option<u8>, day: Option<u8> }
+@derive(std.Json)
+priv struct Section { heading: Day, rows: Vec<Entry> }
+@derive(std.Json)
+priv struct Entries {
+    kind: str, title: Option<str>, message: Option<str>, action: Option<str>, sections: Option<Vec<Section>>
+}
+@derive(std.Json)
+priv struct Confirmation { title: str, message: str, confirm_title: str, cancel_title: str }
+@derive(std.Json)
+priv struct History {
+    save_transcripts: Toggle, retention_options: Vec<Retention>, retention: str, retention_enabled: bool
+    keep_audio: Toggle, caption: str, query: str, clear_button: Button, content: Entries
+    dialog: Option<Confirmation>, error: Option<Alert>, copied_entry: Option<str>
+}
+@derive(std.Json)
+priv struct License { name: str, attribution: str, license_name: str, license_url: str }
+@derive(std.Json)
+priv struct Library { name: str, license: str, url: str }
+@derive(std.Json)
+priv struct About { version: str, tagline: str, models: Vec<License>, libraries: Vec<Library> }
+@derive(std.Json)
+priv struct Provider { id: str, name: str, in_use: bool }
+@derive(std.Json)
+priv struct KeyInfo { loading: bool, error: Option<str>, note: str, get_key_url: str }
+@derive(std.Json)
+priv struct RemoteModel { slug: str, name: str }
+@derive(std.Json)
+priv struct ModelGroup { title: str, models: Vec<RemoteModel> }
+@derive(std.Json)
+priv struct Providers {
+    providers: Vec<Provider>, selected_provider: str, privacy_note: str, key: Option<KeyInfo>
+    status_message: Option<str>, model_groups: Vec<ModelGroup>, selected_model: Option<str>
+    search_placeholder: str, refresh_models: Option<Button>, models_loading: bool
+    models_notice: Option<Caption>, in_use_model: str, in_use_provider: str
+}
+@derive(std.Json)
+priv struct Editor {
+    intro: str, text: str, revision: u64, status: str, character_count: str
+    help_title: str, help: str, restore: Button, save: Button
+}
+@derive(std.Json)
+priv struct Prompt { name: str, preview: str, status: Option<str>, editor: Option<Editor> }
+@derive(std.Json)
+priv struct Sample { said: str, result: str }
+@derive(std.Json)
+priv struct Options {
+    provider_name: str, model_name: str, dialog: Option<Providers>, caption: str
+    prompt: Prompt, test_button: Button, test_result: Option<Sample>, test_error: Option<Alert>
+}
+@derive(std.Json)
+priv struct Cleanup { enabled: Toggle, details: Option<Options> }
+@derive(std.Json)
+priv struct Preset { preset: str, keycaps: Vec<str>, detail: str, enabled: bool, selected: bool, warning: Option<str> }
+@derive(std.Json)
+priv struct LanguageCard { code: str, name: str, flag: str, selected: bool }
+@derive(std.Json)
+priv struct WizardContent {
+    kind: str, title: str, subtitle: Option<str>, query: Option<str>, toggle_title: Option<str>
+    cards: Option<Vec<LanguageCard>>, microphone: Option<Permission>, typing_access: Option<Permission>
+    clipboard_link: Option<str>, presets: Option<Vec<Preset>>, keycaps: Option<Vec<str>>
+    try_it_placeholder: Option<str>, retention_note: Option<str>
+}
+@derive(std.Json)
+priv struct Download { progress: f64, label: str }
+@derive(std.Json)
+priv struct Wizard {
+    step: str, download: Option<Download>, back_visible: bool, hint: Option<str>
+    primary_title: str, primary_enabled: bool, content: WizardContent
+}
+@derive(std.Json)
+priv struct NoticeAction { title: str, choice: str }
+@derive(std.Json)
+priv struct Notice { title: str, body: str, buttons: Vec<NoticeAction> }
+@derive(std.Json)
+priv struct Recording {
+    kind: str, title: Option<str>, message: Option<str>, text: Option<str>
+    label: Option<str>, preview: Option<str>, levels: Option<Vec<f64>>
+}
+@derive(std.Json)
+priv struct Timer { text: str, warning: bool }
+@derive(std.Json)
+priv struct Controls { clock: Option<Timer> }
+@derive(std.Json)
+priv struct Overlay { visible: bool, content: Recording, trailing: Option<Controls> }

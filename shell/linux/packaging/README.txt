@@ -8,8 +8,9 @@ For this archive, run ./install.sh to install into ~/.local. Ensure ~/.local/bin
 is in your desktop session's PATH, then launch Onda from the application menu.
 An optional prefix is supported: ./install.sh /path/to/prefix. You can also run
 ./bin/onda directly; install the desktop entry before using desktop portals.
-Keep bin/ and lib/ together: Onda loads its private GTK4 Layer Shell library
-relative to the executable. Do not copy just the binary.
+Keep bin/ and lib/ together. Onda loads its private Blood desktop, wgpu-native
+and GTK4 Layer Shell libraries relative to the executable. Install a Vulkan
+driver for the Blood UI. For screen readers, run GTK_A11Y=atspi onda.
 
 Official builds target Ubuntu 24.04 or newer, or a comparably recent Linux
 desktop with GTK 4.14+, libadwaita 1.5+, GLib 2.80+, and glibc 2.39+.
@@ -19,14 +20,14 @@ Packages made locally on newer distributions require those newer libraries.
 
 Archive runtime dependencies on Ubuntu:
   sudo apt install libgtk-4-1 libadwaita-1-0 libasound2t64 libstdc++6 \
-    libsecret-tools wl-clipboard wtype xclip xdg-desktop-portal
+    libsecret-tools libxcb-randr0 libvulkan1 wl-clipboard wtype xclip xdg-desktop-portal
 
 Archive runtime dependencies on Fedora:
-  sudo dnf install gtk4 libadwaita alsa-lib libstdc++ libsecret \
+  sudo dnf install gtk4 libadwaita alsa-lib libstdc++ libsecret vulkan-loader \
     wl-clipboard wtype xclip xdg-desktop-portal
 
 Archive runtime dependencies on Arch Linux:
-  sudo pacman -S --needed gtk4 libadwaita alsa-lib gcc-libs libsecret \
+  sudo pacman -S --needed gtk4 libadwaita alsa-lib gcc-libs libsecret libxcb vulkan-icd-loader \
     wl-clipboard wtype xclip xdg-desktop-portal
 
 Muting other audio while you dictate also needs pactl, from pulseaudio-utils

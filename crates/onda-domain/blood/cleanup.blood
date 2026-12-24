@@ -1,0 +1,103 @@
+namespace dictation
+
+// Reject a provider's reply if it looks like an answer, an unintended
+// summary, or new formatting. The host retains the original in every case.
+@repr(C)
+@derive(Copy)
+pub struct Review {
+    original: u64
+    edited: u64
+    correction: bool
+    markdown: bool
+}
+
+priv fn count_words(text: str) -> u64 {
+    let count: u64 = 0
+    for token in text.split_whitespace() {
+        let loose: u64 = 0
+        let spaced = false
+        for c in token.chars() {
+            if !std.text.is_alphanumeric(c) { continue }
+            if unspaced(c) { loose += 1 } else { spaced = true }
+        }
+        count += loose
+        if spaced || loose == 0 { count += 1 }
+    }
+    count
+}
+
+priv fn corrects(lower: str) -> bool {
+    for phrase in ["scratch that", "delete that", "never mind", "cancel", "actually",
+                   "no wait", "wait wait", "oops", "sorry"] {
+        let at: u64 = 0
+        while at < lower.len() {
+            let start = std.text.find_sub_in(lower, at, lower.len(), phrase) ?? break
+            at = start + phrase.len()
+            if start > 0 && std.text.is_alphabetic(std.text.decode_char(lower, std.text.char_start_before(lower, start)).c) { continue }
+            if at == lower.len() || !std.text.is_alphabetic(std.text.decode_char(lower, at).c) { return true }
+        }
+    }
+    false
+}
+
+priv fn formatting_word(word: str) -> bool {
+    match word {
+        "header" | "heading" | "headings" | "bullet" | "bullets" | "list" | "lists" | "bold" |
+        "italics" | "italic" | "underline" | "underlines" | "title" | "titles" | "numbered" => true
+        _ => false
+    }
+}
+
+priv fn formatting_requested(lower: str) -> bool {
+    let start: u64 = 0
+    for (i, c) in lower.char_indices() {
+        if std.text.is_alphanumeric(c) { continue }
+        if formatting_word(lower[start..i]) { return true }
+        start = i + std.text.decode_char(lower, i).len
+    }
+    formatting_word(lower[start..lower.len()])
+}
+
+priv fn markdown_line(line: str) -> bool {
+    for prefix in ["- ", "* ", "+ ", "```", "~~~"] {
+        if line.starts_with(prefix) { return true }
+    }
+    let i: u64 = 0
+    while i < line.len() && line.byte(i) == 35 { i += 1 }
+    if i > 0 { return i <= 6 && (i == line.len() || line.byte(i) == 32) }
+    while i < line.len() && std.text.is_ascii_digit(line.byte(i)) { i += 1 }
+    i > 0 && i <= 3 && line[i..line.len()].starts_with(". ")
+}
+
+priv fn markup(text: str) -> bool {
+    for line in text.split("\n") {
+        if markdown_line(line.trim()) { return true }
+    }
+    false
+}
+
+@export("onda_review")
+pub fn review(before: [u8], after: [u8], mut report: Review) -> u8 {
+    let raw = std.text.from_utf8_slice(before) ?? return 0
+    let cleaned = std.text.from_utf8_slice(after) ?? return 0
+    let lower = std.text.lower(raw)
+    report.original = count_words(raw)
+    report.edited = count_words(cleaned)
+    report.correction = corrects(lower)
+    report.markdown = markup(cleaned)
+    if report.original >= 8 && report.edited * 2 < report.original && !report.correction { return 2 }
+    if report.edited > report.original * 2 + 10 { return 3 }
+    if report.markdown && !formatting_requested(lower) { return 4 }
+    1
+}
+
+test "correction commands require word boundaries" {
+    assert corrects("troy, scratch that")
+    assert !corrects("cancellation")
+    assert !corrects("désorry")
+}
+
+test "a numbered address is distinct from a list" {
+    assert !markup("2026. Greendale")
+    assert markup("Greendale\n  1. Study group")
+}

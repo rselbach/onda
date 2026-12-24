@@ -67,25 +67,11 @@ pub enum GestureAction {
 /// Turns raw lone-modifier events into dictation down, up, and discard
 /// (state diagram under "Lone-modifier gesture").
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
+#[repr(C)]
 pub struct LoneModifierGesture {
-    state: GestureState,
-    // token of the most recent schedule; older ticks are stale.
     next_token: u64,
-}
-
-// `chorded` is set once a non-modifier key went down during this hold: the
-// timer may not fire for the rest of it (HOT-22), and only the first such key
-// after the start discards (HOT-33).
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
-enum GestureState {
-    #[default]
-    Idle,
-    Pending {
-        chorded: bool,
-    },
-    Active {
-        chorded: bool,
-    },
+    phase: u8,
+    chorded: bool,
 }
 
 impl LoneModifierGesture {
@@ -96,87 +82,38 @@ impl LoneModifierGesture {
 
     /// The current phase, needed by [`gesture_input_for_flags_change`].
     pub fn phase(&self) -> GesturePhase {
-        match self.state {
-            GestureState::Idle => GesturePhase::Idle,
-            GestureState::Pending { .. } => GesturePhase::Pending,
-            GestureState::Active { .. } => GesturePhase::Active,
+        match self.phase {
+            1 => GesturePhase::Pending,
+            2 => GesturePhase::Active,
+            _ => GesturePhase::Idle,
         }
     }
 
-    /// Returns to idle without emitting anything (fresh registration).
+    /// Reset without reusing a timer token.
     pub fn reset(&mut self) {
-        self.state = GestureState::Idle;
+        self.phase = 0;
+        self.chorded = false;
     }
 
-    /// Feeds one input.
+    /// Feed one modifier, key, or timer event.
     pub fn handle(&mut self, input: GestureInput) -> GestureAction {
-        match input {
-            GestureInput::ModifierDown => self.modifier_down(),
-            GestureInput::ModifierUp => self.modifier_up(),
-            GestureInput::OtherKeyDown => self.other_key_down(),
-            GestureInput::DebounceElapsed(token) => self.debounce_elapsed(token),
-            GestureInput::StreamDisabled => self.stream_disabled(),
-        }
-    }
-
-    fn modifier_down(&mut self) -> GestureAction {
-        // repeated downs while pending or active are ignored (HOT-23).
-        if self.state != GestureState::Idle {
-            return GestureAction::None;
-        }
-        self.state = GestureState::Pending { chorded: false };
-        self.next_token += 1;
-        GestureAction::ScheduleDebounce {
-            token: DebounceToken(self.next_token),
-            after: LONE_MODIFIER_DEBOUNCE,
-        }
-    }
-
-    fn modifier_up(&mut self) -> GestureAction {
-        let state = self.state;
-        self.reset();
-        match state {
-            GestureState::Idle => GestureAction::None,
-            GestureState::Pending { chorded: true } => GestureAction::None,
-            GestureState::Pending { chorded: false } => GestureAction::CancelDebounce,
-            GestureState::Active { .. } => GestureAction::Up,
-        }
-    }
-
-    fn other_key_down(&mut self) -> GestureAction {
-        match self.state {
-            GestureState::Idle => GestureAction::None,
-            GestureState::Pending { .. } => {
-                self.state = GestureState::Pending { chorded: true };
-                GestureAction::CancelDebounce
-            }
-            GestureState::Active { chorded } => {
-                self.state = GestureState::Active { chorded: true };
-                if chorded {
-                    return GestureAction::None;
-                }
-                GestureAction::Discard
-            }
-        }
-    }
-
-    fn debounce_elapsed(&mut self, token: DebounceToken) -> GestureAction {
-        let current = token.0 == self.next_token;
-        let armed = self.state == GestureState::Pending { chorded: false };
-        if !armed || !current {
-            return GestureAction::None;
-        }
-        self.state = GestureState::Active { chorded: false };
-        GestureAction::Down
-    }
-
-    fn stream_disabled(&mut self) -> GestureAction {
-        let state = self.state;
-        self.reset();
-        match state {
-            GestureState::Idle => GestureAction::None,
-            GestureState::Pending { .. } => GestureAction::CancelDebounce,
-            GestureState::Active { .. } => GestureAction::Up,
+        let (event, token) = match input {
+            GestureInput::ModifierDown => (1, 0),
+            GestureInput::ModifierUp => (2, 0),
+            GestureInput::OtherKeyDown => (3, 0),
+            GestureInput::DebounceElapsed(token) => (4, token.0),
+            GestureInput::StreamDisabled => (5, 0),
+        };
+        match crate::blood::gesture(self, event, token) {
+            1 => GestureAction::ScheduleDebounce {
+                token: DebounceToken(self.next_token),
+                after: LONE_MODIFIER_DEBOUNCE,
+            },
+            2 => GestureAction::CancelDebounce,
+            3 => GestureAction::Down,
+            4 => GestureAction::Up,
+            5 => GestureAction::Discard,
+            _ => GestureAction::None,
         }
     }
 }

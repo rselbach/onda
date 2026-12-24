@@ -2,6 +2,8 @@
 
 mod clipboard;
 mod core;
+#[allow(unsafe_code)]
+mod desktop;
 mod field;
 mod hotkeys;
 mod media;
@@ -26,6 +28,8 @@ use gtk::{gio, glib};
 const APP_ID: &str = "com.rselbach.onda";
 
 enum Message {
+    Desktop([String; 3]),
+    DesktopClosed,
     Core(onda_app::Event),
     Hotkey(onda_app::HotkeyEvent),
     Download(onda_app::seams::DownloadUpdate),

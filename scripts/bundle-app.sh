@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 #
-# Builds the Rust core and the Swift shell and assembles a signed
+# Builds the Blood desktop, native host and Rust services and assembles a signed
 # build/Onda.app (REL-1, REL-2). Signs with the "Developer ID
 # Application" identity when the keychain has one, so the designated
 # requirement (and with it the TCC grants) survives rebuilds; otherwise
@@ -109,6 +109,7 @@ embed_frameworks() {
   local adapter_script="${bin_dir}/MediaRemoteAdapter_MediaRemoteAdapter.bundle"
   adapter_script+="/Contents/Resources/run.pl"
   mkdir -p "${contents}/Frameworks" "${contents}/Resources/MediaRemoteAdapter"
+  cp "${STAGING}/libOndaDesktop.dylib" "${contents}/Frameworks/"
   cp "${bin_dir}/libMediaRemoteAdapter.dylib" "${contents}/Frameworks/"
   cp "${adapter_script}" "${contents}/Resources/MediaRemoteAdapter/run.pl"
 }
@@ -134,6 +135,7 @@ assemble() {
   stamp_version "${contents}/Info.plist"
   printf 'APPL????' >"${contents}/PkgInfo"
   cp "${ROOT}"/assets/sounds/*.m4a "${contents}/Resources/"
+  cp "${ROOT}/desktop/LICENSE-Blood.txt" "${contents}/Resources/"
   cp "${ROOT}"/assets/providers/*.svg "${contents}/Resources/"
   compile_icon "${contents}/Resources"
   embed_frameworks "${bin_dir}"
@@ -172,6 +174,8 @@ sign() {
 
   # REL-2: nested code first, then the executable, then the bundle
   codesign_run "${retries}" "${flags[@]}" \
+    "${APP}/Contents/Frameworks/libOndaDesktop.dylib"
+  codesign_run "${retries}" "${flags[@]}" \
     "${APP}/Contents/Frameworks/libMediaRemoteAdapter.dylib"
   codesign_run "${retries}" "${flags[@]}" --entitlements "${ENTITLEMENTS}" \
     "${APP}/Contents/MacOS/Onda"
@@ -193,6 +197,17 @@ main() {
   STAGING="$(mktemp -d)"
   trap cleanup EXIT
 
+  export PATH="${PATH}:${HOME}/.blood/bin"
+  local flags=()
+  if [[ "${profile}" == debug ]]; then
+    flags+=(--dev)
+  fi
+  (
+    cd "${ROOT}/desktop"
+    blood pkg fetch
+    blood build onda ${flags[@]+"${flags[@]}"} --emit cdylib \
+      -o "${STAGING}/libOndaDesktop.dylib"
+  )
   "${ROOT}/scripts/build-ffi.sh" "${profile}"
   build_shell "${profile}"
   local bin_dir

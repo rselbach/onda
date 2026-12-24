@@ -16,11 +16,13 @@ use crate::views::{
 };
 
 /// A complete view model or request for the shell.
-#[derive(Debug, Clone, PartialEq)]
+#[derive(Debug, Clone, PartialEq, serde::Serialize)]
+#[serde(tag = "kind", content = "data")]
 pub enum Event {
     /// The tray icon changed.
     TrayChanged(TrayView),
     /// The status menu changed.
+    #[serde(skip_serializing)]
     MenuChanged(Box<StatusMenu>),
     /// The recording overlay changed, notices included (OVL-5..OVL-15).
     OverlayChanged(OverlayView),

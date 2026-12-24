@@ -8,7 +8,7 @@ use onda_domain::types::ActivationMode;
 use super::ButtonView;
 
 /// One activation mode in the picker (WIN-17).
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize)]
 pub struct ActivationOption {
     /// The mode.
     pub mode: ActivationMode,
@@ -17,7 +17,7 @@ pub struct ActivationOption {
 }
 
 /// The Hotkey page view model.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize)]
 pub struct HotkeyPage {
     /// "Press to talk", the row with the keycaps.
     pub press_to_talk_label: String,

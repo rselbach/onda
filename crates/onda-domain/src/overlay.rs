@@ -22,7 +22,7 @@ pub const CANCEL_TOOLTIP: &str = "Cancel (Esc)";
 pub const CANCEL_ACCESSIBILITY_LABEL: &str = "Cancel Dictation";
 
 /// A titled message shown on the overlay in place of its live content.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize)]
 pub struct Notice {
     /// One-line title.
     pub title: String,
@@ -50,7 +50,7 @@ impl ProcessingStage {
 }
 
 /// The overlay clock, computed by the caller from the session clock (DICT-9).
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize)]
 pub struct ClockDisplay {
     /// "m:ss" or "Stops in m:ss".
     pub text: String,
@@ -330,7 +330,8 @@ impl Overlay {
 
 /// The overlay's single content mode (OVL-5): notice > processing > silent
 /// microphone > preview > waveform.
-#[derive(Debug, Clone, PartialEq)]
+#[derive(Debug, Clone, PartialEq, serde::Serialize)]
+#[serde(tag = "kind")]
 pub enum OverlayContent {
     /// A notice with a red warning triangle (OVL-12).
     Notice(Notice),
@@ -364,14 +365,14 @@ pub enum OverlayContent {
 
 /// Trailing controls while a session is active and no notice shows (OVL-7):
 /// the clock (recording only) and the cancel button.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize)]
 pub struct TrailingControls {
     /// Clock, while recording.
     pub clock: Option<ClockDisplay>,
 }
 
 /// The overlay's leading icon (OVL-6, OUT-12).
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize)]
 pub enum OverlayIcon {
     /// No icon.
     None,
@@ -384,7 +385,7 @@ pub enum OverlayIcon {
 
 /// Everything the shell needs to draw the recording overlay
 /// (`OverlayChanged`).
-#[derive(Debug, Clone, PartialEq)]
+#[derive(Debug, Clone, PartialEq, serde::Serialize)]
 pub struct OverlayView {
     /// The panel is on screen.
     pub visible: bool,

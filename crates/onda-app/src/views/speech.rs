@@ -10,7 +10,7 @@ use onda_domain::routing::{
 use onda_domain::tray::percent;
 
 /// One "Language" picker entry (WIN-18).
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize)]
 pub struct LanguageOption {
     /// Value for `select_language`.
     pub code: String,
@@ -23,7 +23,7 @@ pub struct LanguageOption {
 }
 
 /// The button under an "unsupported" compatibility note.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize)]
 pub struct NoteActionView {
     /// The recommended model it acts on.
     pub model_id: String,
@@ -37,7 +37,7 @@ pub struct NoteActionView {
 }
 
 /// The note under the language picker.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize)]
 pub struct CompatibilityView {
     /// Caption text.
     pub text: String,
@@ -48,7 +48,8 @@ pub struct CompatibilityView {
 }
 
 /// A model row's trailing control (WIN-19).
-#[derive(Debug, Clone, PartialEq)]
+#[derive(Debug, Clone, PartialEq, serde::Serialize)]
+#[serde(tag = "kind")]
 pub enum ModelRowControl {
     /// Progress bar, percentage, and "Cancel" (`cancel_download`).
     Downloading {
@@ -74,7 +75,7 @@ pub enum ModelRowControl {
 }
 
 /// One catalog model (WIN-19).
-#[derive(Debug, Clone, PartialEq)]
+#[derive(Debug, Clone, PartialEq, serde::Serialize)]
 pub struct ModelRow {
     /// Catalog id.
     pub id: String,
@@ -98,7 +99,7 @@ pub struct ModelRow {
 }
 
 /// An alert on the Speech page; they queue and show one at a time (WIN-20).
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize)]
 pub struct SpeechAlert {
     /// Pass to `confirm_speech_alert` or `dismiss_speech_alert`.
     pub id: u64,
@@ -113,7 +114,7 @@ pub struct SpeechAlert {
 }
 
 /// The Speech page view model.
-#[derive(Debug, Clone, PartialEq)]
+#[derive(Debug, Clone, PartialEq, serde::Serialize)]
 pub struct SpeechPage {
     /// "Language".
     pub language_label: String,

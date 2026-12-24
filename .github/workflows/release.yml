@@ -146,6 +146,8 @@ jobs:
           fetch-depth: 0
           persist-credentials: false
 
+      - uses: ./.github/actions/setup-blood
+
       - name: Restore git mtimes
         run: python3 scripts/restore-git-mtimes.py
 
@@ -207,6 +209,8 @@ jobs:
         with:
           fetch-depth: 0
           persist-credentials: false
+
+      - uses: ./.github/actions/setup-blood
 
       - name: Restore git mtimes
         run: python3 scripts/restore-git-mtimes.py

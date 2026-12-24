@@ -50,7 +50,7 @@ use onda_domain::privacy_naming::PrivacyNaming;
 use onda_domain::setup::{GRANTED_LABEL, PermissionFix, PermissionRow};
 
 /// A main window page (WIN-2), in sidebar order.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize)]
 pub enum MainWindowSection {
     /// Getting Started, with the setup checklist.
     GettingStarted,
@@ -144,7 +144,7 @@ pub fn sidebar() -> Vec<SidebarGroup> {
 }
 
 /// A toggle with its label.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize)]
 pub struct ToggleView {
     /// Label.
     pub label: String,
@@ -165,7 +165,7 @@ impl ToggleView {
 }
 
 /// A button with its title.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize)]
 pub struct ButtonView {
     /// Title.
     pub title: String,
@@ -183,7 +183,7 @@ impl ButtonView {
 }
 
 /// An alert with one dismiss button.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize)]
 pub struct AlertView {
     /// Title.
     pub title: String,
@@ -192,7 +192,7 @@ pub struct AlertView {
 }
 
 /// A permission fix button (WIN-8, ONB-6).
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize)]
 pub struct PermissionFixButton {
     /// Title: "Allow" or "Open Settings".
     pub title: String,
@@ -203,7 +203,7 @@ pub struct PermissionFixButton {
 }
 
 /// What the window shows beside System Settings during a grant (ONB-6).
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize)]
 pub struct SettingsGuideView {
     /// Replaces the card's detail until the permission is granted.
     pub hint: String,
@@ -214,7 +214,7 @@ pub struct SettingsGuideView {
 }
 
 /// One step in the floating System Settings guide (macOS 27.3+).
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize)]
 pub struct SettingsGuideStepView {
     /// Instruction copy; `**…**` highlights macOS UI labels.
     pub text: String,
@@ -223,7 +223,7 @@ pub struct SettingsGuideStepView {
 }
 
 /// The floating step-by-step guide beside System Settings (macOS 27.3+).
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize)]
 pub struct SettingsStepGuideView {
     /// Short panel title ("Typing Access").
     pub title: String,
@@ -272,7 +272,7 @@ impl PermissionFixButton {
 }
 
 /// One General page permission row (WIN-8).
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize)]
 pub struct PermissionRowView {
     /// Row title.
     pub title: String,

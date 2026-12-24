@@ -16,10 +16,10 @@ main() {
   fi
   mkdir -p "${prefix}/bin" "${prefix}/lib/onda" "${data}"
   # Rename executable files so upgrades also work while Onda is running.
-  install -m755 "${source}/lib/onda/libgtk4-layer-shell.so.0" \
-    "${prefix}/lib/onda/libgtk4-layer-shell.so.0.next"
-  mv "${prefix}/lib/onda/libgtk4-layer-shell.so.0.next" \
-    "${prefix}/lib/onda/libgtk4-layer-shell.so.0"
+  for file in libgtk4-layer-shell.so.0 libOndaDesktop.so libwgpu_native.so; do
+    install -m755 "${source}/lib/onda/${file}" "${prefix}/lib/onda/${file}.next"
+    mv "${prefix}/lib/onda/${file}.next" "${prefix}/lib/onda/${file}"
+  done
   install -m644 "${source}/lib/onda/package-kind" \
     "${prefix}/lib/onda/package-kind"
   install -m755 "${source}/bin/onda" "${prefix}/bin/onda.next"

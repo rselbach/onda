@@ -1,10 +1,17 @@
-# Onda FFI: what each window renders and calls
+# Onda desktop bridge
 
-The Swift shell renders complete view models from `CoreEvent` and calls
-`OndaCore` commands. It holds no rules (ARCH-3). Every type below lives in
-`Sources/OndaCore/Generated/onda_ffi.swift`; Rust sources are
-`crates/onda-ffi/src/{events,commands,ports,views}.rs` and
-`crates/onda-app/src/views/`.
+The Swift host loads `libOndaDesktop.dylib` and runs Blood on the main
+thread. The Blood application in `desktop/main.blood` owns the windows.
+`EventRelay.onDesktop(snapshot:)` delivers ordered JSON snapshots through
+an in-process queue. The desktop returns commands through the same callback.
+Swift handles platform actions and forwards application commands to
+`OndaCore.desktopCommand(action:id:value:)`. The shared router and serializer
+live in `crates/onda-app/src/desktop.rs`. API key contents stay out of snapshots.
+
+`onEvent(event:)` handles native work such as the status menu, activation
+and shortcut capture. The reference below describes the corresponding
+typed UniFFI events and commands. Blood's page models decode the fields
+they use from the snapshots in `desktop/models.blood`.
 
 ## General rules
 

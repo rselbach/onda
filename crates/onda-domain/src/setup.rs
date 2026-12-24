@@ -44,7 +44,7 @@ pub fn missing_permission(
 }
 
 /// One row of the setup checklist, in display order (WIN-5).
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, serde::Serialize)]
 pub enum SetupStepId {
     /// Microphone permission.
     Microphone,
@@ -56,7 +56,7 @@ pub enum SetupStepId {
 
 /// Where a checklist row stands. Also picks the row icon: green check,
 /// orange exclamation, or blue down-arrow (WIN-5).
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, serde::Serialize)]
 pub enum SetupStepStatus {
     /// Nothing left to do.
     Complete,
@@ -67,7 +67,7 @@ pub enum SetupStepStatus {
 }
 
 /// What a checklist row's button does (WIN-5).
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize)]
 pub enum SetupAction {
     /// Request the microphone; open privacy settings if denied.
     RequestMicrophone,
@@ -321,7 +321,7 @@ pub fn try_it_placeholder(output_mode: OutputMode, names: &KeyNames) -> String {
 pub const GRANTED_LABEL: &str = "Granted";
 
 /// What a permission row's fix button does (WIN-8).
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize)]
 pub enum PermissionFix {
     /// Show the system microphone prompt.
     RequestMicrophone,

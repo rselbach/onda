@@ -1,6 +1,7 @@
 //! Speech gate: decides whether captured audio is worth transcribing
 //! (GATE-1..GATE-6).
 
+#[cfg(test)]
 use crate::pre_roll::SAMPLE_RATE;
 
 /// Title of the notice shown for [`GateVerdict::RejectWithWarning`] (GATE-5).
@@ -9,17 +10,6 @@ pub const NO_SPEECH_TITLE: &str = "No Speech Detected";
 /// Message of the notice shown for [`GateVerdict::RejectWithWarning`]
 /// (GATE-5).
 pub const NO_SPEECH_MESSAGE: &str = "Could not detect any speech in the recording. Try speaking louder or closer to the microphone.";
-
-/// Shortest clip worth judging: 0.25 s (GATE-2).
-const MIN_SAMPLES: usize = SAMPLE_RATE / 4;
-/// 20 ms frames (GATE-3).
-const FRAME_SAMPLES: usize = 320;
-/// A frame at or above this RMS is active (GATE-3).
-const ACTIVE_FRAME_RMS: f32 = 0.006;
-/// Loudest sample must reach this (GATE-3).
-const MIN_PEAK: f32 = 0.015;
-/// Active frames must add up to 0.08 s (GATE-3).
-const MIN_ACTIVE_SAMPLES: usize = SAMPLE_RATE * 8 / 100;
 
 /// Outcome of the speech gate.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -47,17 +37,13 @@ pub enum SilentRejection {
 /// There is deliberately no whole-clip RMS threshold (GATE-4): only the
 /// peak and the total duration of active 20 ms frames count.
 pub fn assess(samples: &[f32]) -> GateVerdict {
-    if samples.is_empty() {
-        return GateVerdict::RejectSilently(SilentRejection::Empty);
+    match crate::blood::gate(samples).0 {
+        1 => GateVerdict::RejectSilently(SilentRejection::Empty),
+        2 => GateVerdict::RejectSilently(SilentRejection::TooShort),
+        4 => GateVerdict::Accept,
+        // Both quiet input and a failed gate must stop before transcription.
+        _ => GateVerdict::RejectWithWarning,
     }
-    if samples.len() < MIN_SAMPLES {
-        return GateVerdict::RejectSilently(SilentRejection::TooShort);
-    }
-    let m = measure(samples);
-    if m.peak < MIN_PEAK || m.active_samples < MIN_ACTIVE_SAMPLES {
-        return GateVerdict::RejectWithWarning;
-    }
-    GateVerdict::Accept
 }
 
 /// Judges only the first `released_sample_count` samples (GATE-6).
@@ -67,31 +53,6 @@ pub fn assess(samples: &[f32]) -> GateVerdict {
 /// speech. A count past the end judges the whole buffer.
 pub fn assess_released(samples: &[f32], released_sample_count: usize) -> GateVerdict {
     assess(&samples[..released_sample_count.min(samples.len())])
-}
-
-#[derive(Debug)]
-struct Measurements {
-    peak: f32,
-    active_samples: usize,
-}
-
-fn measure(samples: &[f32]) -> Measurements {
-    let peak = samples.iter().fold(0.0_f32, |peak, s| peak.max(s.abs()));
-    // a trailing partial frame is judged on its own length
-    let active_samples = samples
-        .chunks(FRAME_SAMPLES)
-        .filter(|frame| frame_rms(frame) >= ACTIVE_FRAME_RMS)
-        .map(<[f32]>::len)
-        .sum();
-    Measurements {
-        peak,
-        active_samples,
-    }
-}
-
-fn frame_rms(frame: &[f32]) -> f32 {
-    let sum: f32 = frame.iter().map(|s| s * s).sum();
-    (sum / frame.len() as f32).sqrt()
 }
 
 #[cfg(test)]
@@ -193,7 +154,7 @@ mod tests {
         struct Case {
             name: &'static str,
             samples: Vec<f32>,
-            want_active: usize,
+            want_active: u64,
         }
         let cases = [
             Case {
@@ -214,12 +175,12 @@ mod tests {
             },
         ];
         for tc in cases {
-            let got = measure(&tc.samples);
+            let got = crate::blood::gate(&tc.samples).1;
             assert_eq!(got.active_samples, tc.want_active, "{}", tc.name);
         }
 
-        let got = measure(&sine(0.05, 16_000));
-        assert!(got.peak > MIN_PEAK, "sine peak {}", got.peak);
+        let got = crate::blood::gate(&sine(0.05, 16_000)).1;
+        assert!(got.peak > 0.015, "sine peak {}", got.peak);
     }
 
     #[test]

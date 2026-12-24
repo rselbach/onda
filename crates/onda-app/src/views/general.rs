@@ -72,7 +72,7 @@ pub struct GeneralInputs<'a> {
 }
 
 /// One input picker entry.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize)]
 pub struct InputOption {
     /// Value for `select_input_device`; empty for "System Default".
     pub uid: String,
@@ -81,7 +81,7 @@ pub struct InputOption {
 }
 
 /// The "Input" picker (WIN-9, AUD-3).
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize)]
 pub struct InputPickerView {
     /// "Input".
     pub label: String,
@@ -97,7 +97,7 @@ pub struct InputPickerView {
 }
 
 /// One output mode radio button (WIN-10).
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize)]
 pub struct OutputModeOption {
     /// The mode.
     pub mode: OutputMode,
@@ -106,7 +106,7 @@ pub struct OutputModeOption {
 }
 
 /// The "After transcription" radio group (WIN-10).
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize)]
 pub struct OutputModePicker {
     /// "After transcription".
     pub label: String,
@@ -119,7 +119,7 @@ pub struct OutputModePicker {
 }
 
 /// The caption under the launch-at-login toggle (LOGIN-2).
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize)]
 pub struct LoginCaptionView {
     /// Text.
     pub text: String,
@@ -130,7 +130,7 @@ pub struct LoginCaptionView {
 }
 
 /// The General page view model.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize)]
 pub struct GeneralPage {
     /// Microphone permission row.
     pub microphone: PermissionRowView,

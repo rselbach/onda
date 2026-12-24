@@ -8,7 +8,9 @@ use std::time::Duration;
 pub type MonoTime = Duration;
 
 /// How the dictation hotkey starts and stops a recording.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default)]
+#[derive(
+    Debug, Clone, Copy, PartialEq, Eq, Hash, Default, serde::Serialize, serde::Deserialize,
+)]
 pub enum ActivationMode {
     /// Press and hold to record, release to stop.
     #[default]
@@ -20,7 +22,9 @@ pub enum ActivationMode {
 }
 
 /// Where a finished transcript goes.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default)]
+#[derive(
+    Debug, Clone, Copy, PartialEq, Eq, Hash, Default, serde::Serialize, serde::Deserialize,
+)]
 pub enum OutputMode {
     /// Type into the target app (needs Accessibility on macOS).
     #[default]
@@ -79,7 +83,9 @@ pub enum SessionPhase {
 }
 
 /// How long history entries are kept (HIS-13).
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default)]
+#[derive(
+    Debug, Clone, Copy, PartialEq, Eq, Hash, Default, serde::Serialize, serde::Deserialize,
+)]
 pub enum HistoryRetention {
     /// 7 days.
     Week,

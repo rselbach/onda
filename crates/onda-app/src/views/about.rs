@@ -225,7 +225,7 @@ const LIBRARIES: &[LibraryEntry] = &[
 ];
 
 /// A catalog model's credit (WIN-21).
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize)]
 pub struct AboutModel {
     /// Display name.
     pub name: String,
@@ -238,7 +238,7 @@ pub struct AboutModel {
 }
 
 /// A third-party component (WIN-21).
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize)]
 pub struct AboutLibrary {
     /// Name.
     pub name: String,
@@ -249,7 +249,7 @@ pub struct AboutLibrary {
 }
 
 /// The About page view model.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize)]
 pub struct AboutPage {
     /// "Onda".
     pub app_name: String,

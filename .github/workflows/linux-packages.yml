@@ -29,6 +29,8 @@ jobs:
         with:
           fetch-depth: 0
           persist-credentials: false
+      - uses: ./.github/actions/setup-blood
+
       - name: Restore git mtimes
         run: python3 scripts/restore-git-mtimes.py
       - name: Normalize release tag
@@ -43,11 +45,15 @@ jobs:
           sudo apt-get update
           sudo env DEBIAN_FRONTEND=noninteractive apt-get install -y \
             --no-install-recommends \
-            build-essential cmake clang libclang-dev pkg-config \
+            build-essential cmake clang-19 libclang-dev pkg-config unzip libxcb-randr0-dev libdbus-1-dev mesa-vulkan-drivers \
             libgtk-4-dev libadwaita-1-dev libasound2-dev libssl-dev \
             libx11-dev libxtst-dev libxkbcommon-dev libwayland-dev \
             wayland-protocols meson ninja-build desktop-file-utils \
             rpm cpio zstd shellcheck xvfb dbus-daemon ca-certificates curl
+      - name: Install the Linux renderer
+        run: |
+          scripts/setup-linux-renderer.sh
+          echo "CLANG=clang-19" >> "${GITHUB_ENV}"
       - name: Ensure Rust toolchain
         id: rust
         run: |
@@ -143,6 +149,8 @@ jobs:
         with:
           fetch-depth: 0
           persist-credentials: false
+      - uses: ./.github/actions/setup-blood
+
       - name: Restore git mtimes
         run: python3 scripts/restore-git-mtimes.py
       - name: Normalize release tag
@@ -157,11 +165,15 @@ jobs:
           sudo apt-get update
           sudo env DEBIAN_FRONTEND=noninteractive apt-get install -y \
             --no-install-recommends \
-            build-essential cmake clang libclang-dev pkg-config \
+            build-essential cmake clang-19 libclang-dev pkg-config unzip libxcb-randr0-dev libdbus-1-dev mesa-vulkan-drivers \
             libgtk-4-dev libadwaita-1-dev libasound2-dev libssl-dev \
             libx11-dev libxtst-dev libxkbcommon-dev libwayland-dev \
             wayland-protocols meson ninja-build desktop-file-utils \
             rpm cpio zstd shellcheck xvfb dbus-daemon ca-certificates curl
+      - name: Install the Linux renderer
+        run: |
+          scripts/setup-linux-renderer.sh
+          echo "CLANG=clang-19" >> "${GITHUB_ENV}"
       - name: Ensure Rust toolchain
         id: rust
         run: |

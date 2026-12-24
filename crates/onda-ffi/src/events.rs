@@ -26,6 +26,8 @@ use onda_domain::updates::UpdateControl;
 pub trait CoreListener: Send + Sync {
     /// Handles one event.
     fn on_event(&self, event: CoreEvent);
+    /// A complete snapshot for the Blood application.
+    fn on_desktop(&self, snapshot: Vec<u8>);
 }
 
 /// A core → shell event.
@@ -648,7 +650,25 @@ pub(crate) struct ListenerSink {
 
 impl EventSink for ListenerSink {
     fn emit(&self, event: Event) {
-        self.listener.on_event(core_event(event, self.tray_term));
+        if let Some(snapshot) = event.desktop_snapshot() {
+            self.listener.on_desktop(snapshot);
+        }
+        if matches!(
+            event,
+            Event::TrayChanged(_)
+                | Event::OverlayChanged(_)
+                | Event::DownloadOverlayChanged(_)
+                | Event::MenuChanged(_)
+                | Event::HotkeyChanged(_)
+                | Event::AppPresenceChanged { .. }
+                | Event::ActivateApp
+                | Event::ShowAlert { .. }
+                | Event::OnboardingChanged(_)
+                | Event::GeneralChanged(_)
+                | Event::GettingStartedChanged(_)
+        ) {
+            self.listener.on_event(core_event(event, self.tray_term));
+        }
     }
 }
 

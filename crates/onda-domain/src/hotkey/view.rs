@@ -8,7 +8,7 @@ use super::shortcut::Shortcut;
 use crate::platform::Platform;
 
 /// Everything a hotkey page or onboarding step shows about the shortcut.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize)]
 pub struct HotkeyView {
     /// Display string, e.g. `⌥ Space`.
     pub display: String,

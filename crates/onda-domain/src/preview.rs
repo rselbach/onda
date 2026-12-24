@@ -3,8 +3,7 @@
 
 use std::time::Duration;
 
-use crate::joiner::is_written_without_spaces;
-use crate::level::rms_level;
+#[cfg(test)]
 use crate::pre_roll::SAMPLE_RATE;
 use crate::types::MonoTime;
 
@@ -31,18 +30,7 @@ pub const UNIFIED_CHUNK_FRAMES: usize = 7;
 /// Parakeet Unified look-ahead in encoder frames: 0.56 s (ASR-17).
 pub const UNIFIED_LOOKAHEAD_FRAMES: usize = 7;
 
-/// Shortest recording a preview may stand in for: 2 s (ASR-21).
-const REUSE_MIN_SAMPLES: usize = SAMPLE_RATE * 2;
-/// Oldest preview that may stand in for the final decode (ASR-21).
-const REUSE_MAX_AGE: Duration = Duration::from_secs(3);
-/// Share of the recording the preview must cover, in percent (ASR-21).
-const REUSE_MIN_COVERAGE_PERCENT: usize = 88;
-/// Longest uncovered tail: 1.8 s (ASR-21).
-const REUSE_MAX_TAIL_SAMPLES: usize = SAMPLE_RATE * 18 / 10;
-/// Loudest uncovered tail still counted as silent (ASR-21).
-const REUSE_MAX_TAIL_RMS: f32 = 0.002;
-
-/// What a preview tick should do (ASR-16).
+/// Whether to start a preview decode on this tick.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum TickDecision {
     /// Decode the whole recording so far, then call
@@ -143,8 +131,8 @@ impl PreviewLoop {
 /// Preview only: the typed transcript comes from the final decode.
 #[derive(Debug, Clone, Default)]
 pub struct Stabilizer {
-    committed: Vec<String>,
-    previous: Vec<String>,
+    committed: String,
+    previous: String,
 }
 
 impl Stabilizer {
@@ -161,22 +149,10 @@ impl Stabilizer {
     /// older decode's spelling; frozen words are never rewritten or dropped,
     /// so a shorter decode still shows them.
     pub fn stabilize(&mut self, text: &str) -> String {
-        let words = split_words(text);
-        let prev_tail = self
-            .previous
-            .get(tail_start(&self.committed, &self.previous)..)
-            .unwrap_or_default();
-        let cur_tail = words
-            .get(tail_start(&self.committed, &words)..)
-            .unwrap_or_default();
-        let newly_agreed = agreement_len(prev_tail, cur_tail);
-        if newly_agreed > 0 {
-            self.committed.extend_from_slice(&prev_tail[..newly_agreed]);
-        }
-        let tail = &cur_tail[newly_agreed..];
-        let shown = [self.committed.as_slice(), tail].concat().concat();
-        self.previous = words;
-        shown.trim_start().to_owned()
+        let shown = crate::blood::stabilize(&mut self.committed, &self.previous, text);
+        self.previous.clear();
+        self.previous.push_str(text);
+        shown
     }
 
     /// Forgets everything, for a new recording.
@@ -184,69 +160,6 @@ impl Stabilizer {
         self.committed.clear();
         self.previous.clear();
     }
-}
-
-// where the unfrozen tail starts in `words`. a decode that reproduces the
-// frozen run starts right after it; one that inserted or dropped a word
-// inside the run is re-anchored after the run's last words, nearest the
-// expected position, so the tail never repeats a frozen word. (Deviation:
-// Jabber always slices at the frozen length, showing "group at at Greendale"
-// when a decode inserts "Nadir" into the frozen run.)
-fn tail_start(committed: &[String], words: &[String]) -> usize {
-    let frozen = committed.len();
-    if frozen == 0 || agreement_len(committed, words) == frozen {
-        return frozen;
-    }
-    let anchor = committed.len().min(2);
-    let matches_at = |end: usize| {
-        (1..=anchor).all(|back| {
-            end >= back && normalized(&words[end - back]) == normalized(&committed[frozen - back])
-        })
-    };
-    (1..=words.len())
-        .filter(|&end| matches_at(end))
-        .min_by_key(|&end| end.abs_diff(frozen))
-        .unwrap_or(frozen)
-}
-
-// every word after the first keeps the one space that came before it, so
-// joining the words restores the text with runs of spaces collapsed
-fn split_words(text: &str) -> Vec<String> {
-    let unspaced_letter = |c: char| c.is_alphanumeric() && is_written_without_spaces(c);
-    let mut words: Vec<String> = Vec::new();
-    let mut spaced = false;
-    for c in text.chars() {
-        if c == ' ' {
-            spaced = true;
-            continue;
-        }
-        let after_unspaced = words
-            .last()
-            .and_then(|word| word.chars().next_back())
-            .is_some_and(unspaced_letter);
-        let starts_word = spaced || unspaced_letter(c) || (c.is_alphanumeric() && after_unspaced);
-        match words.last_mut() {
-            Some(word) if !starts_word => word.push(c),
-            last => {
-                let space = if spaced && last.is_some() { " " } else { "" };
-                words.push(format!("{space}{c}"));
-            }
-        }
-        spaced = false;
-    }
-    words
-}
-
-fn agreement_len(lhs: &[String], rhs: &[String]) -> usize {
-    lhs.iter()
-        .zip(rhs)
-        .take_while(|(l, r)| normalized(l) == normalized(r))
-        .count()
-}
-
-fn normalized(word: &str) -> String {
-    word.trim_matches(|c: char| !c.is_alphanumeric())
-        .to_lowercase()
 }
 
 /// The last Parakeet TDT preview decode, kept so the final decode may reuse
@@ -270,15 +183,12 @@ impl PreviewSnapshot {
     /// samples; the uncovered tail is at most 1.8 s; and that tail is empty
     /// or silent (RMS ≤ 0.002).
     pub fn can_reuse(&self, final_samples: &[f32], now: MonoTime) -> bool {
-        let total = final_samples.len();
-        let covered = self.sample_count.min(total);
-        let tail = &final_samples[covered..];
         !self.text.trim().is_empty()
-            && total >= REUSE_MIN_SAMPLES
-            && now.saturating_sub(self.finished_at) <= REUSE_MAX_AGE
-            && covered * 100 >= total * REUSE_MIN_COVERAGE_PERCENT
-            && tail.len() <= REUSE_MAX_TAIL_SAMPLES
-            && (tail.is_empty() || rms_level(tail) <= REUSE_MAX_TAIL_RMS)
+            && crate::blood::reuse(
+                final_samples,
+                self.sample_count,
+                now.saturating_sub(self.finished_at),
+            )
     }
 }
 

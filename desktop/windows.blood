@@ -1,0 +1,185 @@
+namespace onda
+
+priv fn welcome(mut v: ui.View<Msg>, w: WizardContent) {
+    v.col("welcome", ui.Box { h: .Fill, gap: 16.0, align: .Center, justify: .Center }) { mut v =>
+        wave(mut v, 590.0, 178.0)
+        label(mut v, w.title, 38.0, cream(), 3)
+        if w.subtitle is .Some(text) { label(mut v, text, 18.0, muted()) }
+    }
+}
+
+priv fn language_step(mut v: ui.View<Msg>, w: WizardContent) {
+    v.row("filter", row()) { mut v =>
+        field(mut v, "find_language", "Search languages", w.query ?? "")
+        if w.toggle_title is .Some(t) { button(mut v, "all", t, send("all_languages")) }
+    }
+    if w.cards is .Some(cards) {
+        if cards.is_empty() { label(mut v, "No languages match your search.", 14.0, grey()) }
+        for i in 0..((cards.len() + 2) / 3) {
+            v.row_ix(i, row()) { mut v =>
+                for j in 0..3 {
+                    let index = i * 3 + j
+                    if index < cards.len() {
+                        let c = cards[index]
+                        let st = v.style(ui.Style {
+                            pad: ui.Insets.xy(12.0, 10.0), radius: 10.0
+                            bg: .Some(if c.selected { plum() } else { white() })
+                            hover_bg: .Some(if c.selected { plum() } else { tint() })
+                            border_w: 1.0, border: .Some(line())
+                            ..font(14.0, if c.selected { white() } else { ink() }, 1)
+                        })
+                        v.button_box(c.code, "${c.flag}   ${c.name}", .Fill, .Fixed { pt: 46.0 }, st, send("choose_language", c.code))
+                    } else {
+                        v.spacer("gap$j", .Fill, .Fixed { pt: 1.0 })
+                    }
+                }
+            }
+        }
+    }
+}
+
+priv fn step_body(mut v: ui.View<Msg>, s: State, w: WizardContent) {
+    label(mut v, w.title, 28.0, ink(), 3)
+    note(mut v, "sub", w.subtitle)
+    match w.kind {
+        "Language" => language_step(mut v, w)
+        "Permissions" => {
+            v.col("access", card(mut v)) { mut v =>
+                if w.microphone is .Some(p) { permission(mut v, "mic", p) }
+                divider(mut v)
+                if w.typing_access is .Some(p) { permission(mut v, "typing", p) }
+            }
+            if w.clipboard_link is .Some(t) { button(mut v, "clipboard", t, send("clipboard")) }
+        }
+        "Hotkey" => {
+            if w.presets is .Some(presets) {
+                for p in presets {
+                    v.row(p.preset, row()) { mut v =>
+                        button(mut v, "choose", std.text.join(p.keycaps, "  "), send("preset", p.preset),
+                            if p.selected { .Selected } else { .Normal }, p.enabled)
+                        copy(mut v, "detail", p.detail)
+                        note(mut v, "warning", p.warning, accent())
+                    }
+                }
+            }
+            v.col("custom", card(mut v)) { mut v =>
+                label(mut v, "Another shortcut", 15.0, ink(), 2)
+                recorder(mut v, s)
+            }
+        }
+        "Ready" => {
+            if w.keycaps is .Some(keys) { keycaps(mut v, keys) }
+            if w.try_it_placeholder is .Some(t) {
+                copy(mut v, "hint", t)
+                field(mut v, "rehearsal", "Try dictation", s.rehearsal)
+            }
+            note(mut v, "retention", w.retention_note)
+        }
+        "ModelUnavailable" => button(mut v, "retry", "Retry Loading Model", send("retry_model"))
+        _ => {}
+    }
+}
+
+priv fn setup_window(mut v: ui.View<Msg>, s: State) {
+    let .Some(w) = s.wizard else {
+        label(mut v, if s.error.is_empty() { "Opening setup…" } else { s.error.clone() })
+        return
+    }
+    let first = w.step == "Welcome"
+    let bg = if first { plum() } else { cream() }
+    v.col("setup", ui.Box { h: .Fill, gap: 16.0, pad: ui.Insets.xy(34.0, 28.0), style: v.style(surface(bg)) }) { mut v =>
+        v.row("top", row()) { mut v =>
+            mark(mut v)
+            label(mut v, "Onda", 22.0, if first { cream() } else { ink() }, 3)
+            space(mut v)
+            if !first {
+                for step in ["Language", "Permissions", "Hotkey", "Ready"] {
+                    let selected = w.step == step
+                    v.rect(step, ui.Box { w: .Fixed { pt: 26.0 }, h: .Fixed { pt: 5.0 },
+                        style: v.style(surface(if selected { accent() } else { line() }, 3.0)) })
+                }
+            }
+        }
+        if first {
+            welcome(mut v, w.content)
+        } else {
+            v.scroll(w.step, ui.Box { h: .Fill }) { mut v =>
+                v.col("body", ui.Box { gap: 14.0, pad: ui.Insets.xy(2.0, 10.0) }) { mut v =>
+                    step_body(mut v, s, w.content)
+                }
+            }
+        }
+        if w.download is .Some(d) {
+            label(mut v, d.label, 13.0, grey())
+            progress(mut v, d.progress, 350.0)
+        }
+        v.row("controls", row()) { mut v =>
+            if w.back_visible { button(mut v, "back", "Back", send("back")) }
+            if w.hint is .Some(t) { copy(mut v, "hint", t, if first { muted() } else { grey() }, 13.0) }
+            else { space(mut v) }
+            button(mut v, "continue", w.primary_title, send("next"), .Primary, w.primary_enabled)
+        }
+    }
+}
+
+priv fn notice_window(mut v: ui.View<Msg>, s: State) {
+    if s.notice is .Some(n) {
+        v.col("update", ui.Box { h: .Fill, pad: ui.Insets.all(26.0), gap: 16.0, style: v.style(surface(cream())) }) { mut v =>
+            label(mut v, n.title, 21.0, ink(), 2)
+            copy(mut v, "body", n.body)
+            v.row("buttons", row()) { mut v =>
+                for b in n.buttons {
+                    button(mut v, b.choice, b.title, send("notice", b.choice), if b.choice == "Download" { .Primary } else { .Normal })
+                }
+            }
+            v.key(.Escape, ui.Mods {}, send("notice", "NotNow"))
+        }
+    }
+}
+
+priv fn amplitude(levels: Vec<f64>, i: u64) -> f32 {
+    // Fifty most recent samples, right aligned and padded with silence.
+    if i + levels.len() < 50 { return 1.5 }
+    1.5 + 12.5 * std.num.clamp(levels[i + levels.len() - 50].to_f32() * 10.0, 0.0, 1.0)
+}
+
+priv fn preview(text: str) -> str {
+    let start = text.len()
+    for _ in 0..51 {
+        if start == 0 { return text.clone() }
+        start = std.text.prev_grapheme(text, start)
+    }
+    if start == 0 { return text.clone() }
+    "…${text[start..]}"
+}
+
+priv fn meter(mut v: ui.View<Msg>, s: State) {
+    v.col("meter", ui.Box { gap: 8.0, pad: ui.Insets.xy(18.0, 12.0), h: .Fill, justify: .Center, style: v.style(surface(plum(), 18.0)) }) { mut v =>
+        if s.overlay is .Some(o) {
+            let c = o.content
+            if c.title is .Some(t) { label(mut v, t, 15.0, coral(), 2) }
+            note(mut v, "detail", c.message, cream())
+            if c.text is .Some(t) { label(mut v, preview(t), 13.0, cream()) }
+            if c.preview is .Some(t) { label(mut v, preview(t), 13.0, muted()) }
+            v.row("signal", row()) { mut v =>
+                if c.levels is .Some(levels) {
+                    v.canvas("bars", ui.Size { w: 248.0, h: 32.0 }) { mut ctx, _time =>
+                        for i in 0..50 { stroke(mut ctx, 2.0 + 5.0 * i.to_f32(), 16.0, amplitude(levels, i), 2.8, coral()) }
+                    }
+                }
+                if c.label is .Some(t) { label(mut v, t, 15.0, cream(), 2) }
+                space(mut v)
+                if o.trailing is .Some(t) {
+                    if t.clock is .Some(clock) { label(mut v, clock.text, 13.0, if clock.warning { coral() } else { white() }, 4) }
+                    button(mut v, "cancel", "Cancel", send("cancel"), .Dark)
+                }
+            }
+        } else {
+            v.row("download", row()) { mut v =>
+                copy(mut v, "status", s.download, cream())
+                button(mut v, "hide", "Hide", send("hide"), .Dark)
+            }
+            if s.percent is .Some(p) { progress(mut v, p, 380.0) }
+        }
+    }
+}

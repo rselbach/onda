@@ -1,6 +1,6 @@
 [package]
 name = "onda-linux"
-description = "GTK4 and libadwaita desktop shell for Onda."
+description = "Linux host and GTK accessibility fallback for Onda’s Blood desktop."
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
@@ -43,6 +43,7 @@ wayland-client = "0.31"
 wl-clipboard-rs = "0.9"
 rustix = { version = "1", features = ["process"] }
 ksni = { version = "0.3", features = ["blocking"] }
+libloading = "0.9"
 gio = { version = "0.22", features = ["v2_80"] }
 pangocairo = "0.22"
 gio-unix = "0.22"

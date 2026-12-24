@@ -1,0 +1,211 @@
+namespace onda
+
+priv fn matches_query(query: str, name: str, id: str) -> bool {
+    let q = std.text.lower(query.trim())
+    q.is_empty() || std.text.lower(name).contains(q) || std.text.lower(id).contains(q)
+}
+
+priv fn model_row(mut v: ui.View<Msg>, m: Model) {
+    v.col(m.id, card(mut v)) { mut v =>
+        v.row("head", row()) { mut v =>
+            label(mut v, m.name, 16.0, ink(), 2)
+            space(mut v)
+            if m.recommended is .Some(t) { label(mut v, t, 12.0, mint(), 2) }
+            label(mut v, m.size_hint, 12.0, grey())
+        }
+        copy(mut v, "summary", m.description)
+        note(mut v, "unsupported", m.unsupported, accent())
+        v.row("tools", row()) { mut v =>
+            let c = m.control
+            match c.kind {
+                "Downloading" => {
+                    progress(mut v, c.progress ?? 0.0, 200.0)
+                    label(mut v, c.percent ?? "", 13.0, grey())
+                    button(mut v, "cancel", "Cancel", send("stop_download", m.id))
+                }
+                "Selected" => label(mut v, "Selected", 14.0, mint(), 2)
+                "Select" => button(mut v, "use", "Select", send("select", m.id))
+                "DownloadAndUse" => button(mut v, "get", "Download & Use", send("download", m.id), .Primary)
+                _ => {}
+            }
+            if m.delete_tooltip is .Some(_) {
+                space(mut v)
+                button(mut v, "delete", "Delete", send("remove", m.id), .Danger)
+            }
+        }
+    }
+}
+
+priv fn speech_page(mut v: ui.View<Msg>, s: State, p: Speech) {
+    if p.alert is .Some(a) {
+        v.col("alert", card(mut v)) { mut v =>
+            label(mut v, a.title, 17.0, ink(), 2)
+            copy(mut v, "body", a.message)
+            v.row("choices", row()) { mut v =>
+                button(mut v, "dismiss", a.dismiss, send("dismiss_model", "${a.id}"))
+                if a.confirm is .Some(t) { button(mut v, "confirm", t, send("confirm_model", "${a.id}"), .Danger) }
+            }
+        }
+        return
+    }
+    v.col("language", card(mut v)) { mut v =>
+        v.row("head", row()) { mut v =>
+            label(mut v, "Transcription language", 16.0, ink(), 2)
+            space(mut v)
+            for lang in p.languages {
+                if lang.code == p.selected_language {
+                    button(mut v, "show", "${lang.name}…", .Picker("language"))
+                }
+            }
+        }
+        if s.picker == "language" {
+            field(mut v, "filter", "Search languages", s.query)
+            for lang in p.languages {
+                if matches_query(s.query, lang.name, lang.code) {
+                    button(mut v, lang.code, lang.name, send("language", lang.code),
+                        if lang.code == p.selected_language { .Selected } else { .Normal })
+                }
+            }
+        }
+        if p.compatibility is .Some(c) {
+            copy(mut v, "hint", c.text, if c.warning { accent() } else { grey() })
+            if c.action is .Some(a) {
+                let action = if a.kind == "Use" { "select" } else { "download" }
+                button(mut v, "suggest", a.title, send(action, a.model_id), .Normal, a.enabled)
+            }
+        }
+    }
+    label(mut v, "Speech models", 18.0, ink(), 2)
+    for m in p.models { model_row(mut v, m) }
+}
+
+priv fn rules_page(mut v: ui.View<Msg>, p: Replacements) {
+    v.col("rules", card(mut v)) { mut v =>
+        v.row("toolbar", row()) { mut v =>
+            label(mut v, "Instant replacement", 17.0, ink(), 2)
+            space(mut v)
+            button(mut v, "add", "Add Rule", send("add"), .Primary)
+        }
+        note(mut v, "empty", p.empty_caption)
+        for r in p.rows {
+            v.row(r.id, row()) { mut v =>
+                field(mut v, "triggers", "Replace", r.triggers, .Some(r.id.clone()))
+                label(mut v, "→", 16.0, grey())
+                field(mut v, "replacement", "With", r.replacement, .Some(r.id.clone()))
+                button(mut v, "delete", "Delete", send("delete_rule", r.id), .Danger)
+            }
+        }
+    }
+    copy(mut v, "help", p.footer)
+}
+
+priv fn model_dialog(mut v: ui.View<Msg>, s: State, d: Providers) {
+    v.col("providers", card(mut v)) { mut v =>
+        v.row("head", row()) { mut v =>
+            label(mut v, "Model", 17.0, ink(), 2)
+            space(mut v)
+            button(mut v, "done", "Done", send("done"), .Primary)
+        }
+        for p in d.providers {
+            let name = if p.in_use { "${p.name} · In use" } else { p.name.clone() }
+            button(mut v, p.id, name, send("provider", p.id), if p.id == d.selected_provider { .Selected } else { .Normal })
+        }
+        copy(mut v, "privacy", d.privacy_note)
+        note(mut v, "status", d.status_message)
+        if d.key is .Some(key) {
+            v.row("api", row()) { mut v =>
+                button(mut v, "key", "Edit API Key", send("key"), .Normal, !key.loading)
+                button(mut v, "url", "Get a key ↗", send("url", key.get_key_url), .Quiet)
+            }
+            copy(mut v, "storage", key.note, grey(), 13.0)
+            note(mut v, "keyError", key.error, accent())
+        }
+        copy(mut v, "inUse", "In use · ${d.in_use_model} · ${d.in_use_provider}", mint(), 13.0)
+    }
+    v.col("catalog", card(mut v)) { mut v =>
+        if d.refresh_models is .Some(b) {
+            v.row("search", row()) { mut v =>
+                field(mut v, "filter", d.search_placeholder, s.query)
+                button(mut v, "refresh", b.title, send("refresh"), .Normal, b.enabled)
+            }
+            if !s.query.trim().is_empty() {
+                button(mut v, "custom", "Use as model ID", send("model", d.selected_provider, s.query.trim()), .Primary)
+            }
+        }
+        if d.models_loading { label(mut v, "Loading models…", 14.0, grey()) }
+        if d.models_notice is .Some(n) { copy(mut v, "problem", n.text, accent()) }
+        for i in 0..d.model_groups.len() {
+            let g = d.model_groups[i]
+            v.col_ix(i, ui.Box { gap: 6.0 }) { mut v =>
+                for m in g.models {
+                    if matches_query(s.query, m.name, m.slug) {
+                        button(mut v, m.slug, m.name, send("model", d.selected_provider, m.slug),
+                            if d.selected_model == .Some(m.slug.clone()) { .Selected } else { .Normal })
+                    }
+                }
+            }
+        }
+    }
+}
+
+priv fn prompt_editor(mut v: ui.View<Msg>, e: Editor) {
+    v.col("prompt", card(mut v)) { mut v =>
+        label(mut v, "Post-processing prompt", 17.0, ink(), 2)
+        copy(mut v, "intro", e.intro)
+        v.col("draft", ui.Box { pad: ui.Insets.all(14.0), style: v.style(surface(cream(), 10.0)) }) { mut v =>
+            copy(mut v, "text", e.text, ink())
+        }
+        button(mut v, "write", "Edit Text…", send("edit_text", "", e.text))
+        copy(mut v, "count", e.character_count)
+        copy(mut v, "status", e.status)
+        v.row("actions", row()) { mut v =>
+            button(mut v, "restore", e.restore.title, send("restore_prompt"), .Normal, e.restore.enabled)
+            space(mut v)
+            button(mut v, "cancel", "Cancel", send("cancel_prompt"))
+            button(mut v, "save", e.save.title, send("save_prompt"), .Primary, e.save.enabled)
+        }
+        label(mut v, e.help_title, 15.0, ink(), 2)
+        copy(mut v, "help", e.help)
+    }
+}
+
+priv fn cleanup_page(mut v: ui.View<Msg>, s: State, p: Cleanup) {
+    if p.details is .Some(d) {
+        if d.dialog is .Some(dialog) {
+            model_dialog(mut v, s, dialog)
+            return
+        }
+        if d.prompt.editor is .Some(e) {
+            prompt_editor(mut v, e)
+            return
+        }
+    }
+    v.col("cleanup", card(mut v)) { mut v =>
+        toggle(mut v, "cleanup", p.enabled)
+        if p.details is .Some(d) {
+            divider(mut v)
+            label(mut v, "Model", 16.0, ink(), 2)
+            button(mut v, "model", "${d.model_name}  ·  ${d.provider_name}   ›", send("providers"))
+            copy(mut v, "caption", d.caption)
+        } else {
+            copy(mut v, "privacy", "Optional cleanup runs after speech recognition and before your replacement rules. Choose a provider to control where text is processed.")
+        }
+    }
+    if p.details is .Some(d) {
+        v.col("prompt", card(mut v)) { mut v =>
+            label(mut v, "Prompt", 16.0, ink(), 2)
+            button(mut v, "edit", "${d.prompt.name}   ›", send("edit_prompt"))
+            copy(mut v, "preview", d.prompt.preview)
+            note(mut v, "status", d.prompt.status)
+        }
+        button(mut v, "test", d.test_button.title, send("test"), .Normal, d.test_button.enabled)
+        if d.test_result is .Some(sample) {
+            copy(mut v, "input", sample.said)
+            copy(mut v, "result", sample.result, ink())
+        }
+        if d.test_error is .Some(e) {
+            copy(mut v, "problem", e.message, accent())
+            button(mut v, "dismiss", "Dismiss", send("dismiss_test"))
+        }
+    }
+}

@@ -57,16 +57,6 @@ pub struct SessionSnapshot {
     pub start_pending: bool,
 }
 
-impl SessionSnapshot {
-    fn recording(self) -> bool {
-        matches!(self.phase, SessionPhase::Recording { .. })
-    }
-
-    fn active_or_pending(self) -> bool {
-        self.recording() || self.start_pending
-    }
-}
-
 /// What the session should do in response to a hotkey event.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum PressIntent {
@@ -87,19 +77,14 @@ pub enum PressIntent {
     AbortPendingStart,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-struct Press {
-    mode: ActivationMode,
-    down_at: MonoTime,
-    // automatic mode only: this key-down attempted the start.
-    started_recording: bool,
-}
-
 /// Routes dictation key-down, key-up, and discard to session intents by
 /// activation mode, one press at a time (HOT-24).
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
+#[repr(C)]
 pub struct PressRouter {
-    press: Option<Press>,
+    down_at: u64,
+    mode: u8,
+    started: bool,
 }
 
 impl PressRouter {
@@ -117,32 +102,7 @@ impl PressRouter {
         session: SessionSnapshot,
         now: MonoTime,
     ) -> PressIntent {
-        if self.press.is_some() {
-            return PressIntent::None;
-        }
-        let mut press = Press {
-            mode,
-            down_at: now,
-            started_recording: false,
-        };
-        let intent = match mode {
-            // a recording already running (e.g. from the menu) makes the
-            // start a silent no-op; the key-up stops it (HOT-25).
-            ActivationMode::Hold if session.recording() => PressIntent::None,
-            ActivationMode::Hold => {
-                press.started_recording = true;
-                PressIntent::Start { provisional: true }
-            }
-            ActivationMode::Toggle | ActivationMode::Automatic if session.active_or_pending() => {
-                stop_or_abort(session)
-            }
-            ActivationMode::Toggle | ActivationMode::Automatic => {
-                press.started_recording = mode == ActivationMode::Automatic;
-                PressIntent::Start { provisional: false }
-            }
-        };
-        self.press = Some(press);
-        intent
+        self.route(1, mode, session, now)
     }
 
     /// The dictation hotkey went up at `now`. Uses the mode captured at
@@ -153,61 +113,35 @@ impl PressRouter {
         session: SessionSnapshot,
         now: MonoTime,
     ) -> PressIntent {
-        let press = self.press.take();
-        let mode = press.map_or(current_mode, |p| p.mode);
-        match mode {
-            ActivationMode::Hold => match session.phase {
-                SessionPhase::Recording { provisional: true } => PressIntent::Cancel,
-                _ => stop_or_abort(session),
-            },
-            ActivationMode::Toggle => PressIntent::None,
-            ActivationMode::Automatic => match press {
-                Some(p)
-                    if p.started_recording
-                        && now.saturating_sub(p.down_at) >= AUTOMATIC_HOLD_THRESHOLD =>
-                {
-                    stop_or_abort(session)
-                }
-                _ => PressIntent::None,
-            },
-        }
+        self.route(2, current_mode, session, now)
     }
 
-    /// Another key joined the held lone-modifier shortcut after it fired
-    /// (HOT-33). Cancels the recording only if this press started it:
-    /// in Hold or Automatic only if this key-down started recording,
-    /// never in Toggle. The press stays down until its key-up.
+    /// Discard a recording started by this press when it became a chord.
     pub fn discard(&mut self, session: SessionSnapshot) -> PressIntent {
-        let Some(press) = self.press.as_mut() else {
-            return PressIntent::None;
-        };
-        let started_by_this_press = match press.mode {
-            ActivationMode::Hold | ActivationMode::Automatic => {
-                std::mem::take(&mut press.started_recording)
-            }
-            ActivationMode::Toggle => false,
-        };
-        if !started_by_this_press {
-            return PressIntent::None;
-        }
-        if session.recording() {
-            return PressIntent::Cancel;
-        }
-        if session.start_pending {
-            return PressIntent::AbortPendingStart;
-        }
-        PressIntent::None
+        self.route(3, ActivationMode::Hold, session, Duration::ZERO)
     }
-}
 
-fn stop_or_abort(session: SessionSnapshot) -> PressIntent {
-    if session.recording() {
-        return PressIntent::StopWithTail;
+    fn route(
+        &mut self,
+        event: u8,
+        mode: ActivationMode,
+        session: SessionSnapshot,
+        now: MonoTime,
+    ) -> PressIntent {
+        let mode = match mode {
+            ActivationMode::Hold => 1,
+            ActivationMode::Toggle => 2,
+            ActivationMode::Automatic => 3,
+        };
+        match crate::blood::press(self, event, mode, session, now) {
+            1 => PressIntent::Start { provisional: false },
+            2 => PressIntent::Start { provisional: true },
+            3 => PressIntent::StopWithTail,
+            4 => PressIntent::Cancel,
+            5 => PressIntent::AbortPendingStart,
+            _ => PressIntent::None,
+        }
     }
-    if session.start_pending {
-        return PressIntent::AbortPendingStart;
-    }
-    PressIntent::None
 }
 
 #[cfg(test)]

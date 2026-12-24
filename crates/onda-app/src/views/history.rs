@@ -18,7 +18,7 @@ use uuid::Uuid;
 use super::{AlertView, ButtonView, ToggleView};
 
 /// One "Keep for" option (HIS-13).
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize)]
 pub struct RetentionOption {
     /// The option.
     pub retention: HistoryRetention,
@@ -27,7 +27,8 @@ pub struct RetentionOption {
 }
 
 /// A section header (HIS-21). The shell localizes dates.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize)]
+#[serde(tag = "kind")]
 pub enum DayHeading {
     /// "Today" or "Yesterday".
     Relative {
@@ -51,7 +52,7 @@ pub enum DayHeading {
 }
 
 /// A context menu item (HIS-24); dividers have an empty title.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize)]
 pub struct HistoryMenuItem {
     /// What it does.
     pub item: ContextMenuItem,
@@ -59,12 +60,25 @@ pub struct HistoryMenuItem {
     pub title: String,
 }
 
+fn local_time<S: serde::Serializer>(time: &SystemTime, serializer: S) -> Result<S::Ok, S::Error> {
+    let text = Timestamp::try_from(*time)
+        .map(|stamp| {
+            stamp
+                .to_zoned(TimeZone::system())
+                .strftime("%H:%M")
+                .to_string()
+        })
+        .unwrap_or_default();
+    serializer.serialize_str(&text)
+}
+
 /// One entry row (HIS-22, HIS-23).
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize)]
 pub struct HistoryRow {
     /// Pass to the entry commands.
     pub id: String,
     /// When it was saved; the shell shows the localized short time.
+    #[serde(serialize_with = "local_time")]
     pub time: SystemTime,
     /// The rest of the details line after the time: "<app> · <m:ss> ·
     /// Recording", the app and "Recording" only when present.
@@ -82,7 +96,7 @@ pub struct HistoryRow {
 }
 
 /// One day of entries, newest first.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize)]
 pub struct HistorySection {
     /// Header.
     pub heading: DayHeading,
@@ -91,7 +105,8 @@ pub struct HistorySection {
 }
 
 /// The page body (HIS-21, HIS-26).
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize)]
+#[serde(tag = "kind")]
 pub enum HistoryContent {
     /// An empty state with its copy.
     Empty {
@@ -117,7 +132,7 @@ pub enum HistoryContent {
 
 /// A destructive confirmation (HIS-17, HIS-20). Confirm with
 /// `confirm_history_dialog`, cancel with `cancel_history_dialog`.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize)]
 pub struct HistoryDialog {
     /// Title.
     pub title: String,
@@ -141,7 +156,7 @@ impl From<&Confirmation> for HistoryDialog {
 }
 
 /// The History page view model.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize)]
 pub struct HistoryPage {
     /// "Save transcripts".
     pub save_transcripts: ToggleView,

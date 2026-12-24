@@ -11,12 +11,17 @@ Read [features/README.md](features/README.md) and the file for the feature
 under test before driving. Each feature file ends with an `On Linux` section.
 Run the Rust tests and `scripts/test-linux-gui.sh` separately.
 
+The default run uses Blood. Drive it with screenshots, clicks and keys.
+Blood 0.0.22 does not publish an AT-SPI tree on Linux. For `ui tree` and
+`ui press`, launch the GTK fallback with `GTK_A11Y=atspi` as shown below.
+Check `onda.log` for `Blood desktop ready` when testing the Blood UI.
+
 ## One sequence, start to finish
 
 ```bash
 VERIFY=".agents/skills/verify-onda/scripts/verify-onda"
 RUN_ID="tray-$(date +%H%M%S)"
-"${VERIFY}" launch "${RUN_ID}"
+GTK_A11Y=atspi "${VERIFY}" launch "${RUN_ID}"
 "${VERIFY}" wait-ready "${RUN_ID}"
 "${VERIFY}" menu "${RUN_ID}" list
 "${VERIFY}" wait-window "${RUN_ID}" main --gone
@@ -68,7 +73,7 @@ to pass.
 - Never type a real API key. The key would land in the scratch keyring and
   the request would be refused, so a real key proves nothing. Use
   `sk-greendale-human-being`.
-- Dev models are linked from `~/.cache/onda-dev-models`, not copied. Never
+- The helper copies models from `~/.cache/onda-dev-models` and uses reflinks where available. Never
   edit or delete a file there. The helper never downloads a model.
 - Use Community fixtures for anything you type: `Troy Barnes studies at
   Greendale Community College.`
@@ -86,7 +91,7 @@ RUN_ID="tray-$(date +%H%M%S)"
 
 `launch` runs `scripts/build-linux.sh debug` (log in `<evidence>/build.log`),
 copies the binary to the run so a rebuild cannot swap it, writes
-`settings.json` with onboarding completed, links `parakeet-tdt-v2`, starts
+`settings.json` with onboarding completed, copies `parakeet-tdt-v2`, starts
 the session, and starts `onda --background`. A background start shows no
 window, as a login start does. It prints the PID, the data directory, the
 evidence directory, the display, and a `not_covered` line.
@@ -94,13 +99,13 @@ evidence directory, the display, and a `not_covered` line.
 Options:
 
 - `--reuse` skips the build and uses the current `target/debug/onda`.
-- `--fresh` leaves onboarding pending and links no model. The tray then
+- `--fresh` leaves onboarding pending and copies no model. The tray then
   reads `Onda, finish setup to dictate` and the `Set Up Onda` wizard opens
   by itself, so skip `wait-ready`. This is the launch for a host with no
   dev model.
 - `--show-window` starts plain `onda`, as the application launcher does, and
   the window opens at once.
-- `--model ID` (repeatable) links a dev model (`parakeet-tdt-v2`,
+- `--model ID` (repeatable) copies a dev model (`parakeet-tdt-v2`,
   `parakeet-ultra`, `parakeet-ja`, `parakeet-unified`) and selects the first
   one.
 - `--setting KEY=JSON` (repeatable) writes a key of `settings.json` before

@@ -164,7 +164,7 @@ impl DownloadTracker {
 }
 
 /// Progress bar of the download overlay (OVL-16).
-#[derive(Debug, Clone, Copy, PartialEq)]
+#[derive(Debug, Clone, Copy, PartialEq, serde::Serialize)]
 pub enum OverlayProgress {
     /// Fraction in `[0, 1]`.
     Determinate(f64),
@@ -173,7 +173,8 @@ pub enum OverlayProgress {
 }
 
 /// The download overlay view model (OVL-16).
-#[derive(Debug, Clone, PartialEq)]
+#[derive(Debug, Clone, PartialEq, serde::Serialize)]
+#[serde(tag = "kind")]
 pub enum DownloadOverlayView {
     /// Not on screen.
     Hidden,

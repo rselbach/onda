@@ -24,7 +24,7 @@ pub const AUTOMATIC_ONBOARDING_DELAY: Duration = Duration::from_millis(750);
 pub const POLL_INTERVAL: Duration = Duration::from_secs(1);
 
 /// Onboarding steps in order (ONB-1).
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, serde::Serialize)]
 pub enum OnboardingStep {
     /// App icon and greeting (ONB-3).
     Welcome,

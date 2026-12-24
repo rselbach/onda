@@ -1,6 +1,5 @@
 import AppKit
 import OndaCore
-import SwiftUI
 
 /// The shortcut recorder's local key monitor, one for the whole app
 /// (HOT-8..HOT-11). The core runs the recorder and says when to listen
@@ -85,33 +84,6 @@ final class RecorderKeyMonitor {
             return core.recorderKeyDown(key: key, modifiers: modifiers)
         default:
             return false
-        }
-    }
-}
-
-/// The recorder's button, Cancel, help text, and message (HOT-10, HOT-11),
-/// all from `HotkeyChanged`; the Hotkey page and onboarding both show it.
-struct ShortcutRecorderControls: View {
-    let hotkey: HotkeyState
-    let core: OndaCore
-
-    var body: some View {
-        VStack(alignment: .leading, spacing: 6) {
-            HStack(spacing: 8) {
-                Button(hotkey.recordButtonTitle) {
-                    core.toggleHotkeyCapture()
-                }
-                if hotkey.recording {
-                    Button(hotkey.cancelButtonTitle) {
-                        core.endHotkeyCapture()
-                    }
-                    .buttonStyle(.borderless)
-                }
-            }
-            MainWindowCaption(text: hotkey.helpText)
-            if let message = hotkey.message {
-                MainWindowCaption(text: message, warning: true)
-            }
         }
     }
 }

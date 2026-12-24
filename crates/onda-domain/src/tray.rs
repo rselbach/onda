@@ -64,7 +64,7 @@ pub fn percent(progress: f64) -> u32 {
 /// Platform-neutral tray icon. The shell maps each to its own image; on
 /// macOS: `waveform`, `waveform.circle.fill`, `ellipsis.circle`,
 /// `arrow.down.circle`, the custom ring (UI-5), `exclamationmark.triangle`.
-#[derive(Debug, Clone, Copy, PartialEq)]
+#[derive(Debug, Clone, Copy, PartialEq, serde::Serialize)]
 pub enum TrayIcon {
     /// Ready to dictate.
     Ready,
@@ -85,7 +85,7 @@ pub enum TrayIcon {
 }
 
 /// Everything the shell needs to draw the tray icon (`TrayChanged`).
-#[derive(Debug, Clone, PartialEq)]
+#[derive(Debug, Clone, PartialEq, serde::Serialize)]
 pub struct TrayView {
     /// Icon to show.
     pub icon: TrayIcon,

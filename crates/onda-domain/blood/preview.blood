@@ -1,0 +1,103 @@
+namespace dictation
+
+// A word keeps its leading space and punctuation for display. Only the
+// comparison key drops punctuation, so the first agreed spelling survives.
+priv struct Word { display: str, key: str }
+
+priv fn word(raw: str, space: bool) -> Word {
+    let start = raw.len()
+    let end: u64 = 0
+    for (i, c) in raw.char_indices() {
+        if std.text.is_alphanumeric(c) {
+            start = std.num.min(start, i)
+            end = i + std.text.decode_char(raw, i).len
+        }
+    }
+    let key = if start < end { std.text.lower(raw[start..end]) } else { "" }
+    Word { display: if space { " ${raw}" } else { raw.clone() }, key: move key }
+}
+
+priv fn words(text: str) -> Vec<Word> {
+    let result = Vec.new<Word>()
+    let start: u64 = 0
+    let leading = false
+    let previous_unspaced = false
+    for (i, c) in text.char_indices() {
+        let letter = std.text.is_alphanumeric(c)
+        let loose = letter && unspaced(c)
+        if c == 32 || loose || (previous_unspaced && letter) {
+            if start < i {
+                result.push(word(text[start..i].clone(), leading))
+                leading = false
+            }
+            start = i
+            if c == 32 {
+                start += 1
+                leading = !result.is_empty()
+            }
+        }
+        previous_unspaced = loose
+    }
+    if start < text.len() { result.push(word(text[start..text.len()].clone(), leading)) }
+    result
+}
+
+// If a later decode inserted or dropped words, find the nearest occurrence
+// of the last two frozen words. The first occurrence wins on equal distance.
+priv fn tail(frozen: Vec<Word>, candidate: Vec<Word>) -> u64 {
+    let n = frozen.len()
+    if n == 0 { return 0 }
+    let anchor = std.num.min(n, 2)
+    let best = std.num.min(n, candidate.len())
+    let distance = n + candidate.len()
+    if candidate.len() < anchor { return best }
+    for end in anchor..(candidate.len() + 1) {
+        if candidate[end - 1].key != frozen[n - 1].key { continue }
+        if anchor == 2 && candidate[end - 2].key != frozen[n - 2].key { continue }
+        let delta = if end > n { end - n } else { n - end }
+        if delta < distance {
+            distance = delta
+            best = end
+        }
+    }
+    best
+}
+
+priv fn stabilize(committed: str, previous: str, current: str) -> (str, u64) {
+    let frozen = words(committed)
+    let last = words(previous)
+    let now = words(current)
+    let a = tail(frozen, last)
+    let b = tail(frozen, now)
+    let shown = std.text.Builder.from_str(committed)
+    while a < last.len() && b < now.len() && last[a].key == now[b].key {
+        shown.push_str(last[a].display)
+        a += 1
+        b += 1
+    }
+    let confirmed = shown.len()
+    for i in b..now.len() { shown.push_str(now[i].display) }
+    (shown.to_str(), confirmed)
+}
+
+@export("onda_stabilize")
+pub fn stabilize_preview(prefix: [u8], last: [u8], next: [u8], mut confirmed: [u64], mut out: [u8]) -> u64 {
+    if confirmed.len() != 1 { return 0 }
+    let committed = std.text.from_utf8_slice(prefix) ?? return 0
+    let previous = std.text.from_utf8_slice(last) ?? return 0
+    let current = std.text.from_utf8_slice(next) ?? return 0
+    let (shown, end) = stabilize(committed, previous, current)
+    confirmed[0] = end
+    write(shown, mut out)
+}
+
+test "a late inserted name cannot repeat the frozen prefix" {
+    let (text, n) = stabilize("Troy and Abed", "Troy and Abed", "Troy Barnes and Abed at Greendale")
+    assert text == "Troy and Abed at Greendale"
+    assert n == 13
+}
+
+test "a shorter decode keeps frozen CJK letters and punctuation" {
+    let (text, _) = stabilize("東京。", "東京。", "東")
+    assert text == "東京。"
+}

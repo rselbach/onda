@@ -8,6 +8,7 @@
 //! never sees. Commands are non-blocking: each one is queued to the actor in
 //! call order (ARCH-11), and the actor reports through events.
 
+mod desktop;
 mod effects;
 mod events;
 mod media;

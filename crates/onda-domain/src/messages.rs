@@ -453,7 +453,7 @@ pub struct LoginItemError {
 }
 
 /// Color of the caption under the toggle.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, serde::Serialize)]
 pub enum CaptionTone {
     /// Orange.
     Warning,

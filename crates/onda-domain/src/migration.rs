@@ -166,7 +166,7 @@ pub fn declined_load(
 
 /// A button the user can press on the update notice. Closing the window
 /// counts as [`NoticeChoice::NotNow`].
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub enum NoticeChoice {
     /// Select the replacement and download it.
     Download,
@@ -177,7 +177,7 @@ pub enum NoticeChoice {
 }
 
 /// Keyboard shortcut bound to a notice button.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize)]
 pub enum NoticeShortcut {
     /// Escape.
     Escape,

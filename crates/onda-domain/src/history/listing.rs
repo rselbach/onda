@@ -174,7 +174,7 @@ pub fn copy_text(entry: &HistoryEntry) -> &str {
 }
 
 /// An item of a row's context menu (HIS-24).
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize)]
 pub enum ContextMenuItem {
     /// Copy the transcript ([`copy_text`]).
     Copy,

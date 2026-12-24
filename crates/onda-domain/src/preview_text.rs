@@ -1,5 +1,6 @@
 //! One-line transcript previews for the tray menu (DICT-26, HIS-28).
 
+#[cfg(test)]
 use unicode_segmentation::UnicodeSegmentation;
 
 /// Longest preview, in user-perceived characters (grapheme clusters).
@@ -9,16 +10,7 @@ pub const MENU_PREVIEW_LENGTH: usize = 40;
 /// breaks) collapse to single spaces, and anything longer than
 /// [`MENU_PREVIEW_LENGTH`] characters is cut to fit with a trailing `…`.
 pub fn menu_preview(text: &str) -> String {
-    let one_line = text.split_whitespace().collect::<Vec<_>>().join(" ");
-    if one_line.graphemes(true).count() <= MENU_PREVIEW_LENGTH {
-        return one_line;
-    }
-    let mut preview: String = one_line
-        .graphemes(true)
-        .take(MENU_PREVIEW_LENGTH - 1)
-        .collect();
-    preview.push('…');
-    preview
+    crate::blood::preview(text, MENU_PREVIEW_LENGTH)
 }
 
 #[cfg(test)]

@@ -1,8 +1,13 @@
 # Onda on Linux
 
-The Linux shell uses GTK4 and libadwaita. Application state, microphone capture,
-model downloads, history, and dictation processing come from the shared Rust
-core. The macOS shell continues to use Swift and CoreML.
+Onda uses the same Blood desktop and dictation engine on Linux and macOS.
+The Linux host handles portals, the tray, the recording overlay and secure
+input. The Blood renderer needs a Vulkan driver. If it cannot initialize,
+Onda opens GTK4/libadwaita windows.
+
+Blood 0.0.22 lacks an AT-SPI tree. Onda uses GTK windows when the desktop
+reports an active screen reader at launch. Run `GTK_A11Y=atspi onda` to
+select those windows explicitly.
 
 Hex informed the portal, clipboard, and compositor integration. The `wtype`
 keymap workaround is adapted under its [MIT license](licenses/hex.txt).
@@ -29,8 +34,8 @@ is insufficient. The app downloads speech models separately on first use.
 Official packages build natively on Ubuntu 24.04 runners for each architecture.
 They require Ubuntu 24.04 or a similarly recent desktop; see each package's
 `share/doc/onda/build.json` for its library versions. x86_64 requires AVX2,
-FMA, and F16C. ARM64 targets ARMv8.0-A. GTK4 Layer Shell is bundled privately;
-GTK, libadwaita, ALSA, and desktop services come from the system. Keep the
+FMA, and F16C. ARM64 targets ARMv8.0-A. The package includes private copies of
+the Blood desktop, wgpu-native and GTK4 Layer Shell. GTK, libadwaita, ALSA, and desktop services come from the system. Keep the
 desktop's existing PipeWire/PulseAudio setup.
 
 Quit Onda before upgrading and restart afterward. Avoid mixing a per-user
@@ -99,16 +104,26 @@ python3 scripts/test-linux-packages.py 3.2.0
 
 ## Build
 
-Requires Rust 1.99+, a C++ compiler, CMake, GTK 4.12+, libadwaita 1.5+,
-GLib 2.80+, GTK4 Layer Shell, ALSA development files, and pkg-config.
+Install [Blood 0.0.22](https://github.com/anomalyco/blood/releases/tag/v0.0.22)
+on PATH. Building also requires Rust 1.99+, Clang 19+, a C++ compiler,
+CMake, GTK 4.12+, libadwaita 1.5+, GLib 2.80+, GTK4 Layer Shell, ALSA
+development files and pkg-config.
+
+Run `scripts/setup-linux-renderer.sh` once on the build host. It verifies
+the wgpu-native 29.0.1.1 archive by SHA-256, then installs the headers in
+`/usr/local/include/webgpu` and `/usr/local/lib/libwgpu_native.so` using
+sudo when needed. The build script fetches the locked Blood packages.
+Before running Cargo directly, run `(cd desktop && blood pkg fetch)`.
 
 On Fedora:
 
 ```sh
-sudo dnf install rust cargo rustfmt clippy gcc-c++ cmake clang-devel pkgconf-pkg-config \
+sudo dnf install rust cargo rustfmt clippy gcc-c++ cmake clang clang-devel pkgconf-pkg-config \
+  curl git gzip tar unzip libxcb-devel dbus-devel mesa-vulkan-drivers \
   gtk4-devel libadwaita-devel gtk4-layer-shell-devel alsa-lib-devel \
   openssl-devel libX11-devel libXtst-devel libxkbcommon-devel wayland-devel \
   wl-clipboard wtype xclip xdotool libsecret
+scripts/setup-linux-renderer.sh
 scripts/build-linux.sh release
 scripts/install-linux.sh
 onda

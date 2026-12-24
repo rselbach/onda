@@ -1,0 +1,295 @@
+namespace onda
+
+priv fn title(page: str) -> str {
+    match page {
+        "GettingStarted" => "Getting Started"
+        "PostProcessing" => "Post-Processing"
+        _ => page.clone()
+    }
+}
+
+priv fn nav(mut v: ui.View<Msg>, s: State, page: str) {
+    let selected = page == s.page
+    let plate = ui.Color.srgb(70, 55, 87, 1.0)
+    let st = v.style(ui.Style {
+        pad: ui.Insets.xy(14.0, 10.0), radius: 9.0
+        bg: .Some(if selected { plate } else { ui.Color.clear() })
+        hover_bg: .Some(plate), pressed_bg: .Some(ui.Color.mix_srgb(plate, coral(), 0.17))
+        ..font(14.0, if selected { white() } else { muted() }, if selected { ui.FACE_SEMIBOLD } else { ui.FACE_REGULAR })
+    })
+    v.button_box(page, title(page), .Fill, .Fixed { pt: 39.0 }, st, .Go(page.clone()))
+    v.describe(if selected { ui.SELECTABLE | ui.SELECTED } else { ui.SELECTABLE }, "")
+}
+
+priv fn sidebar(mut v: ui.View<Msg>, s: State) {
+    v.col("sidebar", ui.Box {
+        w: .Fixed { pt: 208.0 }, h: .Fill, gap: 4.0
+        pad: ui.Insets.xy(16.0, 24.0), style: v.style(surface(plum()))
+    }) { mut v =>
+        v.row("brand", ui.Box { gap: 10.0, align: .Center, pad: ui.Insets.xy(12.0, 4.0) }) { mut v =>
+            mark(mut v)
+            label(mut v, "Onda", 25.0, white(), ui.FACE_BOLD)
+        }
+        v.spacer("top", .Fill, .Fixed { pt: 22.0 })
+        nav(mut v, s, "GettingStarted")
+        nav(mut v, s, "History")
+        v.spacer("gap", .Fill, .Fixed { pt: 15.0 })
+        v.text("head", "PREFERENCES", v.style(ui.Style { pad: ui.Insets.xy(14.0, 7.0), ..font(11.0, coral(), ui.FACE_SEMIBOLD) }))
+        nav(mut v, s, "General")
+        nav(mut v, s, "Hotkey")
+        nav(mut v, s, "Speech")
+        nav(mut v, s, "Replacements")
+        nav(mut v, s, "PostProcessing")
+        v.spacer("push", .Fill, .Fill)
+        nav(mut v, s, "About")
+        v.col("status", ui.Box { gap: 6.0, pad: ui.Insets.xy(14.0, 5.0) }) { mut v =>
+            let dot = match s.activity {
+                "Ready" => ui.Color.srgb(124, 214, 177, 1.0)
+                "Recording" | "Warning" => coral()
+                _ => muted()
+            }
+            v.row("state", ui.Box { gap: 8.0, align: .Center }) { mut v =>
+                v.rect("dot", ui.Box { w: .Fixed { pt: 7.0 }, h: .Fixed { pt: 7.0 }, style: v.style(surface(dot, 4.0)) })
+                copy(mut v, "message", s.status, muted(), 12.0)
+            }
+        }
+    }
+}
+
+priv fn home_page(mut v: ui.View<Msg>, s: State, h: Home) {
+    let headline = match s.activity {
+        "Recording" => "Listening…"
+        "Transcribing" => "Transcribing…"
+        _ => h.ready_line ?? "Set up Onda"
+    }
+    v.row("hero", ui.Box {
+        gap: 12.0, pad: ui.Insets.all(24.0), align: .Center, style: v.style(surface(plum(), 19.0))
+    }) { mut v =>
+        v.col("intro", ui.Box { gap: 12.0 }) { mut v =>
+            label(mut v, "DICTATION", 11.0, coral(), ui.FACE_SEMIBOLD)
+            label(mut v, headline, 27.0, white(), ui.FACE_SEMIBOLD)
+            if s.activity == "Recording" || s.activity == "Transcribing" {
+                v.row("actions", row()) { mut v =>
+                    if s.activity == "Recording" { button(mut v, "stop", "Stop", send("toggle"), .Dark) }
+                    button(mut v, "cancel", "Cancel", send("cancel"), .Dark)
+                }
+            } else { keycaps(mut v, h.keycaps) }
+        }
+        let width = if v.width() >= 930.0 { 330.0 } else { 220.0 }
+        if s.activity == "Recording" && s.overlay is .Some(o) && o.content.levels is .Some(levels) {
+            v.canvas("input", ui.Size { w: width, h: 108.0 }) { mut c, _time =>
+                for i in 0..50 {
+                    stroke(mut c, (i.to_f32() + 0.5) * width / 50.0, 54.0, amplitude(levels, i) * 3.4, 3.0, coral())
+                }
+            }
+        } else { wave(mut v, width, 108.0) }
+    }
+    v.col("checklist", card(mut v)) { mut v =>
+        for i in 0..h.steps.len() {
+            let step = h.steps[i]
+            v.row_ix(i, row()) { mut v =>
+                let done = step.status == "Complete"
+                if done {
+                    v.canvas("check", ui.Size { w: 14.0, h: 14.0 }) { mut c, _time =>
+                        let pen = ui.canvas.StrokeStyle { ink: mint(), width: 2.0 }
+                        c.line(ui.canvas.Pt.new(1.0, 7.0), ui.canvas.Pt.new(5.0, 11.0), pen)
+                        c.line(ui.canvas.Pt.new(4.0, 11.0), ui.canvas.Pt.new(13.0, 2.0), pen)
+                    }
+                } else { label(mut v, "•", 18.0, accent(), 2) }
+                v.col("description", ui.Box { gap: 4.0 }) { mut v =>
+                    label(mut v, step.title, 14.0, ink(), 2)
+                    note(mut v, "detail", step.message)
+                }
+                if step.button is .Some(b) { button(mut v, "fix", b.title, send("step", b.action)) }
+                if done { label(mut v, "Ready", 13.0, mint(), 1) }
+            }
+        }
+    }
+    v.col("test", card(mut v)) { mut v =>
+        v.row("try", row()) { mut v =>
+            label(mut v, "Try it here", 17.0, ink(), 2)
+            space(mut v)
+            button(mut v, "setup", "Run Setup Again", send("setup"), .Quiet)
+        }
+        copy(mut v, "hint", h.try_it_placeholder)
+        field(mut v, "trial", "Try dictation", s.trial)
+        let trial = v.last_id()
+        if s.activity == "Ready" || s.activity == "Recording" {
+            v.row("record", row()) { mut v =>
+                if s.activity == "Ready" {
+                    button(mut v, "start", "Start Dictation", .TryIt(trial), .Primary)
+                } else {
+                    button(mut v, "stop", "Stop Dictation", .TryIt(trial), .Primary)
+                }
+            }
+        }
+    }
+}
+
+priv fn permission(mut v: ui.View<Msg>, key: str, p: Permission) {
+    v.row(key, row()) { mut v =>
+        v.col("description", ui.Box { gap: 5.0 }) { mut v =>
+            label(mut v, p.title, 14.0, ink(), 2)
+            note(mut v, "detail", p.detail)
+        }
+        if p.granted {
+            label(mut v, "Granted", 13.0, mint(), 2)
+        } else if p.fix is .Some(b) {
+            button(mut v, "allow", b.title, send("permission", b.fix), .Primary)
+        } else if p.button is .Some(b) {
+            button(mut v, "allow", b.title, send("permission", b.fix), .Primary)
+        }
+    }
+}
+
+priv fn choices(mut v: ui.View<Msg>, action: str, options: Vec<Choice>, selected: str) {
+    v.row(action, row()) { mut v =>
+        for c in options {
+            button(mut v, c.mode, c.title, send(action, c.mode), if selected == c.mode { .Selected } else { .Normal })
+        }
+    }
+}
+
+priv fn general_page(mut v: ui.View<Msg>, s: State, g: General) {
+    v.col("access", card(mut v)) { mut v =>
+        label(mut v, "Permissions", 17.0, ink(), 2)
+        permission(mut v, "mic", g.microphone)
+        if g.accessibility is .Some(p) { permission(mut v, "typing", p) }
+    }
+    v.col("sound", card(mut v)) { mut v =>
+        label(mut v, "Microphone", 17.0, ink(), 2)
+        for d in g.input.options {
+            if s.picker == "input" || d.uid == g.input.selected_uid {
+                let selected = d.uid == g.input.selected_uid
+                if s.picker == "input" {
+                    button(mut v, "id-${d.uid}", d.name, send("input", d.uid), if selected { .Selected } else { .Normal })
+                } else {
+                    button(mut v, "input", "${d.name}…", .Picker("input"))
+                }
+            }
+        }
+        note(mut v, "warning", g.input.warning, accent())
+        note(mut v, "caption", g.input.caption)
+        divider(mut v)
+        label(mut v, "After transcription", 15.0, ink(), 2)
+        choices(mut v, "output", g.output.options, g.output.selected)
+        note(mut v, "mode", g.output.caption)
+        if s.terminal_paste is .Some(on) {
+            toggle(mut v, "terminal", Toggle { label: "Paste with Ctrl+Shift+V in terminals", on, enabled: true })
+        }
+    }
+    v.col("preferences", card(mut v)) { mut v =>
+        toggle(mut v, "media", g.pause_media)
+        copy(mut v, "explain", g.pause_media_caption, grey(), 13.0)
+        toggle(mut v, "sounds", g.sounds)
+        toggle(mut v, "login", g.launch_at_login)
+        if g.launch_at_login_caption is .Some(c) {
+            copy(mut v, "loginCaption", c.text)
+            if c.button is .Some(b) { button(mut v, "loginSettings", b, send("login_items")) }
+        }
+    }
+    v.col("updates", card(mut v)) { mut v =>
+        toggle(mut v, "automatic_updates", g.automatic_updates)
+        button(mut v, "check", g.update.title, send("update", g.update.action), .Normal, g.update.enabled)
+        if g.update_caption is .Some(c) { copy(mut v, "caption", c.text) }
+        copy(mut v, "version", g.version_footer)
+    }
+}
+
+priv fn recorder(mut v: ui.View<Msg>, s: State) {
+    if s.shortcut is .Some(k) {
+        v.row("capture", row()) { mut v =>
+            keycaps(mut v, k.keycaps)
+            space(mut v)
+            button(mut v, "record", k.record_button_title, send("capture"), .Primary)
+            if k.recording { button(mut v, "cancel", "Cancel", send("end_capture")) }
+        }
+        copy(mut v, "help", k.help_text)
+        copy(mut v, "registration", s.shortcut_status, grey(), 13.0)
+        note(mut v, "error", k.message, accent())
+        note(mut v, "warning", k.fn_warning, accent())
+        if k.fn_warning is .Some(_) { button(mut v, "keyboard", "Open Keyboard Settings", send("keyboard")) }
+    }
+}
+
+priv fn hotkey_page(mut v: ui.View<Msg>, s: State, h: Hotkey) {
+    v.col("hotkey", card(mut v)) { mut v =>
+        label(mut v, "Press to talk", 17.0, ink(), 2)
+        recorder(mut v, s)
+        button(mut v, "reset", h.reset.title, send("reset"), .Normal, h.reset.enabled)
+        copy(mut v, "foot", h.footer)
+    }
+    v.col("mode", card(mut v)) { mut v =>
+        label(mut v, "Activation", 17.0, ink(), 2)
+        choices(mut v, "activation", h.activation_options, h.activation)
+        copy(mut v, "explain", h.activation_description)
+    }
+}
+
+priv fn about_page(mut v: ui.View<Msg>, a: About) {
+    v.col("identity", ui.Box { pad: ui.Insets.all(24.0), gap: 10.0, style: v.style(surface(plum(), 16.0)) }) { mut v =>
+        mark(mut v)
+        label(mut v, "Onda", 30.0, white(), 3)
+        copy(mut v, "tagline", a.tagline, cream())
+        label(mut v, a.version, 13.0, coral(), 2)
+    }
+    v.col("credits", card(mut v)) { mut v =>
+        label(mut v, "Speech models", 17.0, ink(), 2)
+        for i in 0..a.models.len() {
+            let m = a.models[i]
+            v.row_ix(i, row()) { mut v =>
+                v.col("credit", ui.Box { gap: 3.0 }) { mut v =>
+                    label(mut v, m.name, 14.0, ink(), 2)
+                    copy(mut v, "attribution", m.attribution, grey(), 13.0)
+                }
+                button(mut v, "license", m.license_name, send("url", m.license_url))
+            }
+        }
+    }
+    v.col("libraries", card(mut v)) { mut v =>
+        label(mut v, "Libraries", 17.0, ink(), 2)
+        v.row("blood", row()) { mut v =>
+            label(mut v, "Blood")
+            space(mut v)
+            button(mut v, "license", "MIT", send("url", "https://github.com/anomalyco/blood/blob/v0.0.22/LICENSE"))
+        }
+        for i in 0..a.libraries.len() {
+            let lib = a.libraries[i]
+            v.row_ix(i, row()) { mut v =>
+                label(mut v, lib.name)
+                space(mut v)
+                button(mut v, "license", lib.license, send("url", lib.url))
+            }
+        }
+    }
+}
+
+priv fn main_window(mut v: ui.View<Msg>, s: State) {
+    if s.page.is_empty() { return }
+    v.row("root", ui.Box { h: .Fill, style: v.style(surface(cream())) }) { mut v =>
+        sidebar(mut v, s)
+        v.scroll(s.page, ui.Box { h: .Fill }) { mut v =>
+            v.col("content", ui.Box { gap: 16.0, pad: ui.Insets.xy(32.0, 28.0) }) { mut v =>
+                label(mut v, title(s.page), 28.0, ink(), ui.FACE_BOLD)
+                copy(mut v, "error", s.error, accent())
+                if s.home is .Some(p) { home_page(mut v, s, p) }
+                if s.general is .Some(p) { general_page(mut v, s, p) }
+                if s.hotkey is .Some(p) { hotkey_page(mut v, s, p) }
+                if s.speech is .Some(p) { speech_page(mut v, s, p) }
+                if s.rules is .Some(p) { rules_page(mut v, p) }
+                if s.history is .Some(p) { history_page(mut v, s, p) }
+                if s.cleanup is .Some(p) { cleanup_page(mut v, s, p) }
+                if s.about is .Some(p) { about_page(mut v, p) }
+            }
+        }
+    }
+}
+
+priv fn draw(id: Window, s: State, mut v: ui.View<Msg>) {
+    match id {
+        .Main => main_window(mut v, s)
+        .Setup => setup_window(mut v, s)
+        .Notice => notice_window(mut v, s)
+        .Meter => meter(mut v, s)
+    }
+}

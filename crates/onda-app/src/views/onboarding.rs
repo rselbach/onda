@@ -18,7 +18,7 @@ use onda_domain::types::{ActivationMode, HistoryRetention, OutputMode};
 use super::PermissionFixButton;
 
 /// The segmented progress bar (ONB-1).
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize)]
 pub struct OnboardingProgress {
     /// Capsules.
     pub total: u32,
@@ -27,7 +27,7 @@ pub struct OnboardingProgress {
 }
 
 /// The selected model's running download in the wizard footer (ONB-1).
-#[derive(Debug, Clone, PartialEq)]
+#[derive(Debug, Clone, PartialEq, serde::Serialize)]
 pub struct OnboardingDownload {
     /// Fraction in `[0, 1]`.
     pub progress: f64,
@@ -36,7 +36,7 @@ pub struct OnboardingDownload {
 }
 
 /// One language card (ONB-4).
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize)]
 pub struct LanguageCardView {
     /// Pass to `onboarding_select_language`.
     pub code: String,
@@ -51,7 +51,7 @@ pub struct LanguageCardView {
 }
 
 /// One permission card (ONB-6).
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize)]
 pub struct PermissionCardView {
     /// Title.
     pub title: String,
@@ -79,7 +79,7 @@ impl PermissionCardView {
 }
 
 /// One hotkey preset card (ONB-7).
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize)]
 pub struct PresetCardView {
     /// Pass to `onboarding_select_hotkey`.
     pub preset: HotkeyPreset,
@@ -98,7 +98,8 @@ pub struct PresetCardView {
 /// The current step's content.
 // exposed verbatim via `#[uniffi::remote(Enum)]`, which cannot box fields
 #[allow(clippy::large_enum_variant)]
-#[derive(Debug, Clone, PartialEq)]
+#[derive(Debug, Clone, PartialEq, serde::Serialize)]
+#[serde(tag = "kind")]
 pub enum OnboardingContent {
     /// ONB-3.
     Welcome {
@@ -173,7 +174,7 @@ pub enum OnboardingContent {
 }
 
 /// The onboarding window view model.
-#[derive(Debug, Clone, PartialEq)]
+#[derive(Debug, Clone, PartialEq, serde::Serialize)]
 pub struct OnboardingView {
     /// Current step.
     pub step: OnboardingStep,

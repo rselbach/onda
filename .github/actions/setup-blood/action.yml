@@ -1,0 +1,37 @@
+name: Set up Blood
+description: Install the pinned Blood compiler and fetch the locked Onda UI dependencies
+runs:
+  using: composite
+  steps:
+    - shell: bash
+      run: |
+        set -euo pipefail
+        case "$(uname -s)-$(uname -m)" in
+          Darwin-arm64)
+            platform=macos-arm64
+            digest=c25990eff1787df0a1be04a66173f5f46c32d0c9c90766ec3b28a70d6f17d5c4
+            ;;
+          Linux-aarch64)
+            platform=linux-arm64
+            digest=2a40114ff137097ea3910351f8859762712af567d5d4387ccf92ed15071da468
+            ;;
+          Linux-x86_64)
+            platform=linux-x86_64
+            digest=f2189452575967f00d754e8a9c67dc6a915f9d8e8110b65514dcf52547e20b7b
+            ;;
+          *) exit 1 ;;
+        esac
+        prefix="$(mktemp -d "${RUNNER_TEMP}/blood.XXXXXXXX")"
+        archive="${prefix}/blood.tar.gz"
+        curl -fsSL --retry 3 -o "$archive" \
+          "https://github.com/anomalyco/blood/releases/download/v0.0.22/blood-0.0.22-${platform}.tar.gz"
+        if [[ "$platform" == macos-* ]]; then
+          echo "$digest  $archive" | shasum -a 256 -c -
+        else
+          echo "$digest  $archive" | sha256sum -c -
+        fi
+        tar -xzf "$archive" -C "$prefix"
+        echo "$prefix" >> "$GITHUB_PATH"
+        "$prefix/blood" --version
+        cd desktop
+        "$prefix/blood" pkg fetch

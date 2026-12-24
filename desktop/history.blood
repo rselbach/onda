@@ -1,0 +1,82 @@
+namespace onda
+
+priv fn day_title(d: Day) -> str {
+    if d.text is .Some(t) { return t.clone() }
+    "${d.year ?? 0} / ${d.month ?? 0} / ${d.day ?? 0}"
+}
+
+priv fn history_entry(mut v: ui.View<Msg>, e: Entry, expanded: bool, copied: bool) {
+    v.col(e.id, card(mut v)) { mut v =>
+        v.row("head", row()) { mut v =>
+            label(mut v, e.time, 13.0, ink(), 2)
+            copy(mut v, "details", e.details, grey(), 13.0)
+            if e.transcript is .Some(_) {
+                button(mut v, "copy", if copied { "Copied" } else { "Copy" }, send("Copy", e.id))
+            }
+            button(mut v, "more", if expanded { "Less" } else { "More" }, .More(e.id.clone()), .Quiet)
+        }
+        copy(mut v, "text", e.transcript ?? "No text", ink(), 16.0)
+        if expanded {
+            if e.original is .Some(t) {
+                label(mut v, "Original", 13.0, grey(), 2)
+                copy(mut v, "original", t)
+            }
+            for a in e.menu {
+                if a.item != "Copy" && a.item != "Divider" {
+                    button(mut v, a.item, a.title, send(a.item, e.id), if a.item == "Delete" { .Danger } else { .Normal })
+                }
+            }
+        }
+    }
+}
+
+priv fn history_page(mut v: ui.View<Msg>, s: State, p: History) {
+    if p.dialog is .Some(d) {
+        v.col("confirm", card(mut v)) { mut v =>
+            label(mut v, d.title, 17.0, ink(), 2)
+            copy(mut v, "body", d.message)
+            v.row("actions", row()) { mut v =>
+                button(mut v, "cancel", d.cancel_title, send("cancel_history"))
+                button(mut v, "confirm", d.confirm_title, send("confirm_history"), .Danger)
+            }
+        }
+        return
+    }
+    if p.error is .Some(e) {
+        copy(mut v, "problem", e.message, accent())
+        button(mut v, "dismiss", "Dismiss", send("dismiss_history"))
+    }
+    v.col("preferences", card(mut v)) { mut v =>
+        toggle(mut v, "history", p.save_transcripts)
+        if p.save_transcripts.on {
+            v.row("retention", row()) { mut v =>
+                label(mut v, "Keep for", 14.0, ink(), 1)
+                space(mut v)
+                for r in p.retention_options {
+                    button(mut v, r.retention, r.title, send("retention", r.retention),
+                        if r.retention == p.retention { .Selected } else { .Normal }, p.retention_enabled)
+                }
+            }
+            toggle(mut v, "audio", p.keep_audio)
+        }
+        copy(mut v, "help", p.caption, grey(), 13.0)
+    }
+    v.row("tools", row()) { mut v =>
+        field(mut v, "search", "Search transcripts", p.query)
+        button(mut v, "clear", p.clear_button.title, send("clear"), .Danger, p.clear_button.enabled)
+    }
+    if p.content.sections is .Some(sections) {
+        for day in sections {
+            label(mut v, day_title(day.heading), 15.0, grey(), 2)
+            for entry in day.rows {
+                history_entry(mut v, entry, s.expanded == entry.id, p.copied_entry == .Some(entry.id.clone()))
+            }
+        }
+    } else {
+        v.col("empty", card(mut v)) { mut v =>
+            label(mut v, p.content.title ?? "No matching transcripts", 18.0, ink(), 2)
+            note(mut v, "description", p.content.message)
+            if p.content.action is .Some(t) { button(mut v, "turnOn", t, send("history", "true")) }
+        }
+    }
+}

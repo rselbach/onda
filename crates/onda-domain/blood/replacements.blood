@@ -1,0 +1,164 @@
+namespace dictation
+
+@derive(std.Json)
+priv struct Rule { triggers: Vec<str>, replacement: str }
+priv struct Pattern { trigger: str, replacement: str }
+priv struct Cluster { text: str, folded: str, word: bool }
+
+priv fn fold(s: str) -> str {
+    // Simple scalar uppercase alone cannot expand a German sharp s.
+    std.text.lower(std.text.upper(s.replace("ß", "ss").replace("ẞ", "ss")))
+}
+
+priv fn clusters(text: str) -> Vec<Cluster> {
+    let parts = Vec.new<Cluster>()
+    let at: u64 = 0
+    while at < text.len() {
+        let end = std.text.next_grapheme(text, at)
+        let c = std.text.decode_char(text, at).c
+        let loose = unspaced(c) && std.text.is_alphabetic(c) && (c < 0xff01 || c > 0xff5e)
+        let part = text[at..end]
+        parts.push(Cluster { text: part.clone(), folded: fold(part), word: std.text.is_alphanumeric(c) && !loose })
+        at = end
+    }
+    parts
+}
+
+// Match whole graphemes and rank by consumed input, since folding can
+// change length. Equal-length matches retain the first configured rule.
+priv fn match_end(parts: Vec<Cluster>, start: u64, trigger: str) -> u64 {
+    let used: u64 = 0
+    for i in start..parts.len() {
+        if !std.text.starts_with(trigger[used..trigger.len()], parts[i].folded) { return start }
+        used += parts[i].folded.len()
+        if used == trigger.len() {
+            if i + 1 == parts.len() || !parts[i + 1].word { return i + 1 }
+            break
+        }
+    }
+    start
+}
+
+priv fn horizontal(b: u8) -> bool { b == 32 || b == 9 }
+
+priv fn trimmed(out: std.text.Builder) -> u64 {
+    let n = out.len()
+    while n > 0 && horizontal(out.byte(n - 1)) { n -= 1 }
+    n
+}
+
+priv fn at_start(out: std.text.Builder) -> bool {
+    let n = trimmed(out)
+    if n == 0 { return true }
+    match out.byte(n - 1) { 46 | 33 | 63 | 10 | 13 => true, _ => false }
+}
+
+priv fn spaces(parts: Vec<Cluster>, pos: u64) -> u64 {
+    let i = pos
+    while i < parts.len() && (parts[i].text == " " || parts[i].text == "\t") { i += 1 }
+    i
+}
+
+priv fn line_end(parts: Vec<Cluster>, i: u64) -> bool {
+    if i == parts.len() { return true }
+    match parts[i].text { "\n" | "\r" | "\r\n" => true, _ => false }
+}
+
+priv fn punctuation(parts: Vec<Cluster>, i: u64) -> bool {
+    if i == parts.len() { return false }
+    match parts[i].text { "." | "!" | "?" | "," | ";" | ":" => true, _ => false }
+}
+
+priv fn capitalized(parts: Vec<Cluster>, start: u64, end: u64) -> bool {
+    for i in start..end {
+        for c in parts[i].text.chars() {
+            if std.text.is_alphabetic(c) { return std.text.lower_char(c) != c }
+        }
+    }
+    false
+}
+
+priv struct ResultText {
+    out: std.text.Builder
+    capitalize: bool = false
+}
+
+priv fn ResultText.append(mut r: ResultText, segment: str) {
+    if r.capitalize {
+        for (i, c) in segment.char_indices() {
+            if std.text.is_whitespace(c) { continue }
+            r.capitalize = false
+            r.out.push_str(segment[0..i])
+            let end = i + std.text.decode_char(segment, i).len
+            if at_start(r.out) { r.out.push_str(std.text.upper(segment[i..end])) }
+            else { r.out.push_char(c) }
+            r.out.push_str(segment[end..segment.len()])
+            return
+        }
+    }
+    r.out.push_str(segment)
+}
+
+priv fn ResultText.remove(mut r: ResultText, parts: Vec<Cluster>, start: u64, end: u64) -> u64 {
+    let n = trimmed(r.out)
+    if at_start(r.out) {
+        r.capitalize = r.capitalize || capitalized(parts, start, end)
+        let next = end
+        while punctuation(parts, next) { next += 1 }
+        let resume = spaces(parts, next)
+        if line_end(parts, resume) { r.out.truncate(n) }
+        return resume
+    }
+    let after = spaces(parts, end)
+    if punctuation(parts, end) || line_end(parts, after) {
+        if n > 0 && r.out.byte(n - 1) == 44 { n -= 1 }
+        r.out.truncate(n)
+        return if line_end(parts, after) { after } else { end }
+    }
+    if n < r.out.len() { after } else { end }
+}
+
+priv fn apply(text: str, rules: Vec<Rule>) -> str {
+    let patterns = Vec.new<Pattern>()
+    for rule in rules {
+        for raw in rule.triggers {
+            let trigger = fold(raw.trim())
+            if trigger.is_empty() { continue }
+            patterns.push(Pattern { trigger: move trigger, replacement: rule.replacement.trim() })
+        }
+    }
+    if patterns.is_empty() { return text.clone() }
+    let parts = clusters(text)
+    let r = ResultText { out: std.text.Builder.with_capacity(text.len()) }
+    let pos: u64 = 0
+    while pos < parts.len() {
+        let best = pos
+        let choice: u64 = 0
+        if pos == 0 || !parts[pos - 1].word {
+            for i in 0..patterns.len() {
+                let end = match_end(parts, pos, patterns[i].trigger)
+                if end > best {
+                    best = end
+                    choice = i
+                }
+            }
+        }
+        if best == pos {
+            r.append(parts[pos].text)
+            pos += 1
+        } else if patterns[choice].replacement.is_empty() {
+            pos = r.remove(parts, pos, best)
+        } else {
+            r.append(patterns[choice].replacement)
+            pos = best
+        }
+    }
+    r.out.to_str()
+}
+
+@export("onda_replace")
+pub fn replace(bytes: [u8], json: [u8], mut out: [u8]) -> u64 {
+    let text = std.text.from_utf8_slice(bytes) ?? return 0
+    let rules = std.json.decode_bytes<Vec<Rule>>(json) ?? return 0
+    write(apply(text, rules), mut out)
+}

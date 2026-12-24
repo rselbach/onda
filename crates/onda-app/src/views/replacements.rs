@@ -7,7 +7,7 @@ const FOOTER: &str = "Runs after transcription and post-processing, right before
                       or \"you know\".";
 
 /// One rule row (REP-9), with the trigger text exactly as typed.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize)]
 pub struct ReplacementRowView {
     /// Pass to the row commands.
     pub id: String,
@@ -18,7 +18,7 @@ pub struct ReplacementRowView {
 }
 
 /// The Replacements page view model.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize)]
 pub struct ReplacementsPage {
     /// "Instant Replacement".
     pub title: String,

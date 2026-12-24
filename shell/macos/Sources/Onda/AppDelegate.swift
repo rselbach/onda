@@ -1,8 +1,7 @@
 import AppKit
 import OndaCore
 
-/// Wires the shell's ports and views to the core. Renders what the core
-/// sends; decides nothing (ARCH-3).
+/// The native services and status item used by the Blood desktop.
 @MainActor
 final class AppDelegate: NSObject, NSApplicationDelegate {
     private var core: OndaCore?
@@ -10,16 +9,114 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private var hotkeys: GlobalHotkeys?
     private var activeObserver: NSObjectProtocol?
     private var statusMenu: StatusMenu?
-    private var overlay: RecordingOverlay?
-    private var downloadOverlay: DownloadOverlay?
+    static let shared = AppDelegate()
+    private var snapshots: [Data] = []
     private var recorderMonitor: RecorderKeyMonitor?
-    private var mainWindow: MainWindowController?
-    private var onboarding: OnboardingWindowController?
-    private var updateNotice: UpdateNoticeWindowController?
+    private let permissions = Permissions()
+    private let guide = SystemSettingsGuide()
+    private var steps: SettingsStepGuideView?
+    private var guideTask: Task<Void, Never>?
+    private var panelVisible = false
     private let notifier = Notifier()
     private let statusItem = NSStatusBar.system.statusItem(withLength: NSStatusItem.squareLength)
 
-    func applicationDidFinishLaunching(_: Notification) {
+    func read(_ output: UnsafeMutablePointer<UInt8>?, capacity: Int) -> UInt64 {
+        guard let first = snapshots.first else { return 0 }
+        if let output, first.count <= capacity {
+            first.copyBytes(to: output, count: first.count)
+            snapshots.removeFirst()
+        }
+        return UInt64(first.count)
+    }
+
+    func enqueue(_ data: Data) {
+        if snapshots.isEmpty, let wake = NSEvent.otherEvent(
+            with: .applicationDefined, location: .zero, modifierFlags: [],
+            timestamp: 0, windowNumber: 0, context: nil, subtype: 0, data1: 0, data2: 0
+        ) {
+            NSApp.postEvent(wake, atStart: false)
+        }
+        snapshots.append(data)
+    }
+
+    func command(_ action: String, _ id: String, _ value: String) {
+        switch action {
+        case "start":
+            NSApp.delegate = self
+            NSApp.setActivationPolicy(.accessory)
+            start()
+        case "raise":
+            DispatchQueue.main.async {
+                NSApp.activate(ignoringOtherApps: true)
+                NSApp.windows.first { $0.title == id }?.makeKeyAndOrderFront(nil)
+            }
+        case "url":
+            if let url = URL(string: id), url.scheme == "https" {
+                NSWorkspace.shared.open(url)
+            }
+        case "key":
+            editKey()
+        case "edit_text":
+            editPrompt(value)
+        default:
+            core?.desktopCommand(action: action, id: id, value: value)
+            if action == "permission" || action == "step", id == "OpenAccessibilitySettings", let steps {
+                let parent = NSApp.keyWindow
+                guideTask?.cancel()
+                guideTask = Task { [weak self] in
+                    guard let self else { return }
+                    await guide.beginStepGuide(steps, returningTo: parent, isGranted: { [permissions] in
+                        permissions.accessibilityTrusted()
+                    }, onFinish: { [weak self] _ in self?.core?.appBecameActive() })
+                }
+            }
+        }
+    }
+
+    /// Blood's simple fields are single-line. Delegate only the multiline
+    /// edit to AppKit. The draft and Save/Cancel actions remain in Blood.
+    private func editPrompt(_ text: String) {
+        let alert = NSAlert()
+        alert.messageText = "Edit prompt"
+        let scroll = NSScrollView(frame: NSRect(x: 0, y: 0, width: 510, height: 290))
+        scroll.hasVerticalScroller = true
+        scroll.borderType = .bezelBorder
+        let editor = NSTextView(frame: scroll.contentView.bounds)
+        editor.isRichText = false
+        editor.allowsUndo = true
+        editor.font = .systemFont(ofSize: 14)
+        editor.isVerticallyResizable = true
+        editor.autoresizingMask = [.width]
+        editor.textContainer?.widthTracksTextView = true
+        editor.string = text
+        scroll.documentView = editor
+        alert.accessoryView = scroll
+        alert.window.initialFirstResponder = editor
+        alert.addButton(withTitle: "Done")
+        alert.addButton(withTitle: "Cancel")
+        if alert.runModal() == .alertFirstButtonReturn {
+            core?.promptEdited(text: editor.string)
+        }
+    }
+
+    private func editKey() {
+        let alert = NSAlert()
+        alert.messageText = "Provider API key"
+        alert.informativeText = "Save a new key to Keychain or remove the stored key."
+        let key = NSSecureTextField(frame: NSRect(x: 0, y: 0, width: 320, height: 24))
+        alert.accessoryView = key
+        alert.window.initialFirstResponder = key
+        alert.addButton(withTitle: "Save")
+        alert.addButton(withTitle: "Cancel")
+        alert.addButton(withTitle: "Remove Key")
+        let result = alert.runModal()
+        if result == .alertThirdButtonReturn || (result == .alertFirstButtonReturn && !key.stringValue.isEmpty) {
+            core?.apiKeyEdited(text: result == .alertThirdButtonReturn ? "" : key.stringValue)
+            core?.apiKeyCommit()
+        }
+    }
+
+    private func start() {
         let dataDir = Self.dataDirectory()
         let muteRecord = dataDir.appending(path: OutputMute.recordName)
         OutputMute.restore(record: muteRecord)
@@ -28,7 +125,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         hotkeyBridge.hotkeys = hotkeys
         self.hotkeyBridge = hotkeyBridge
         self.hotkeys = hotkeys
-        let permissions = Permissions()
+        let permissions = permissions
         Log.system.info(
             "Permissions at launch: microphone \(String(describing: permissions.microphone()), privacy: .public), \(permissions.accessibilityLogSummary(), privacy: .public)"
         )
@@ -78,12 +175,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         let menu = StatusMenu(core: core)
         statusItem.menu = menu.menu
         statusMenu = menu
-        overlay = RecordingOverlay { core.cancelDictation() }
-        downloadOverlay = DownloadOverlay { core.dismissDownloadOverlay() }
         recorderMonitor = RecorderKeyMonitor(core: core)
-        mainWindow = MainWindowController(core: core, permissions: permissions)
-        onboarding = OnboardingWindowController(core: core, permissions: permissions)
-        updateNotice = UpdateNoticeWindowController(core: core)
 
         hotkeys.start()
 
@@ -104,13 +196,20 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     func applicationShouldHandleReopen(_: NSApplication, hasVisibleWindows _: Bool) -> Bool {
-        if onboarding?.restoreIfGuiding() == true || mainWindow?.restoreIfGuiding() == true {
-            return false
+        if !guide.restoreFromStepGuide() {
+            core?.openApp()
         }
-        return true
+        return false
     }
 
-    func applicationWillTerminate(_: Notification) {
+    func applicationShouldTerminate(_: NSApplication) -> NSApplication.TerminateReply {
+        enqueue(Data(#"{"kind":"Quit"}"#.utf8))
+        return .terminateCancel
+    }
+
+    func stop() {
+        guideTask?.cancel()
+        guide.end()
         if let activeObserver {
             NotificationCenter.default.removeObserver(activeObserver)
             self.activeObserver = nil
@@ -123,21 +222,29 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     private func handle(_ event: CoreEvent) {
-        // every window sees every event and renders the ones it owns
-        mainWindow?.handle(event)
-        onboarding?.handle(event)
-        updateNotice?.handle(event)
         switch event {
         case let .trayChanged(tray):
             render(tray)
         case let .menuChanged(menu):
             statusMenu?.render(menu)
         case let .overlayChanged(state):
-            overlay?.render(state)
+            positionMeter(visible: state.visible)
         case let .downloadOverlayChanged(state):
-            downloadOverlay?.render(state)
+            if case .shown = state {
+                positionMeter(visible: true)
+            } else {
+                positionMeter(visible: false)
+            }
+        case let .generalChanged(page):
+            steps = page.accessibility?.fix?.guide?.stepGuide
+        case let .gettingStartedChanged(page):
+            steps = page.steps.compactMap { $0.button?.guide?.stepGuide }.first
+        case let .onboardingChanged(page):
+            if case let .permissions(_, _, typing, _) = page.content {
+                steps = typing.button?.guide?.stepGuide
+            }
         case let .hotkeyChanged(hotkey):
-            // the windows render the recorder; one monitor serves both
+            // One native monitor serves both Blood windows.
             recorderMonitor?.render(hotkey)
         case let .appPresenceChanged(regular):
             // UI-2: the core counts the windows; a regular app gets the dock
@@ -159,12 +266,18 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             alert.informativeText = message
             alert.addButton(withTitle: button)
             alert.runModal()
-        case .historyChanged, .openOnboarding, .closeOnboarding, .onboardingChanged,
-             .openMainWindow, .showUpdateNotice, .closeUpdateNotice, .gettingStartedChanged,
-             .generalChanged, .hotkeyPageChanged, .speechChanged, .postProcessingChanged,
-             .replacementsChanged, .historyPageChanged, .aboutChanged:
-            // the window controllers above render these
-            break
+        default: break
+        }
+    }
+
+    private func positionMeter(visible: Bool) {
+        defer { panelVisible = visible }
+        guard visible, !panelVisible,
+              let screen = NSScreen.screens.first(where: { $0.frame.contains(NSEvent.mouseLocation) }) ?? NSScreen.main
+        else { return }
+        let frame = screen.visibleFrame
+        if let data = try? JSONSerialization.data(withJSONObject: ["kind": "Screen", "x": frame.midX - 210, "y": frame.minY + 32]) {
+            enqueue(data)
         }
     }
 
@@ -227,6 +340,10 @@ final class EventRelay: CoreListener, Sendable {
 
     init(handler: @escaping @MainActor @Sendable (CoreEvent) -> Void) {
         self.handler = handler
+    }
+
+    func onDesktop(snapshot: Data) {
+        DispatchQueue.main.async { AppDelegate.shared.enqueue(snapshot) }
     }
 
     func onEvent(event: CoreEvent) {

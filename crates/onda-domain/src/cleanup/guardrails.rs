@@ -4,16 +4,7 @@
 
 use std::fmt;
 
-use crate::joiner::is_written_without_spaces;
-
-/// Only check shrinkage once the raw transcript has this many words (CLN-16).
-const SHRINKAGE_MIN_RAW_WORDS: usize = 8;
-
-/// Cleaned text may have twice the raw transcript's words plus this many.
-/// Cleanup adds punctuation, not words, so more than that is a model that
-/// answered the dictation or kept writing.
-const GROWTH_SLACK_WORDS: usize = 10;
-
+#[cfg(test)]
 /// Phrases that legitimately shrink the output (CLN-17).
 const CORRECTION_TRIGGERS: [&str; 9] = [
     "scratch that",
@@ -27,6 +18,7 @@ const CORRECTION_TRIGGERS: [&str; 9] = [
     "sorry",
 ];
 
+#[cfg(test)]
 /// Words that mean the user asked for formatting (CLN-18).
 const FORMATTING_WORDS: [&str; 15] = [
     "header",
@@ -86,114 +78,22 @@ impl std::error::Error for GuardrailViolation {}
 /// Checks `cleaned` against `raw`; both are trimmed first. Shrinkage and
 /// growth are checked before Markdown (CLN-19).
 pub fn check_guardrails(raw: &str, cleaned: &str) -> Result<(), GuardrailViolation> {
-    let (raw, cleaned) = (raw.trim(), cleaned.trim());
-    check_shrinkage(raw, cleaned)?;
-    check_growth(raw, cleaned)?;
-    if contains_markdown_structure(cleaned) && !contains_formatting_word(raw) {
-        return Err(GuardrailViolation::RogueMarkdown);
-    }
-    Ok(())
-}
-
-fn check_shrinkage(raw: &str, cleaned: &str) -> Result<(), GuardrailViolation> {
-    let raw_words = word_count(raw);
-    if raw_words < SHRINKAGE_MIN_RAW_WORDS || contains_correction_trigger(raw) {
-        return Ok(());
-    }
-    let cleaned_words = word_count(cleaned);
-    // cleaned / raw < 0.5, in integers
-    if cleaned_words * 2 < raw_words {
-        return Err(GuardrailViolation::Shrinkage {
+    let (verdict, report) = crate::blood::review(raw, cleaned);
+    let raw_words = report.original as usize;
+    let cleaned_words = report.edited as usize;
+    match verdict {
+        1 => Ok(()),
+        3 => Err(GuardrailViolation::Growth {
             raw_words,
             cleaned_words,
-        });
-    }
-    Ok(())
-}
-
-fn check_growth(raw: &str, cleaned: &str) -> Result<(), GuardrailViolation> {
-    let (raw_words, cleaned_words) = (word_count(raw), word_count(cleaned));
-    if cleaned_words > raw_words * 2 + GROWTH_SLACK_WORDS {
-        return Err(GuardrailViolation::Growth {
+        }),
+        4 => Err(GuardrailViolation::RogueMarkdown),
+        // On a rejected ABI call, also fall back to the raw transcript.
+        _ => Err(GuardrailViolation::Shrinkage {
             raw_words,
             cleaned_words,
-        });
+        }),
     }
-    Ok(())
-}
-
-// scripts written without spaces count each letter as a word, so their
-// counts move with the text's length the way spaced words do
-fn word_count(text: &str) -> usize {
-    text.split_whitespace()
-        .map(|token| {
-            let unspaced = token
-                .chars()
-                .filter(|c| c.is_alphanumeric() && is_written_without_spaces(*c))
-                .count();
-            let spaced = token
-                .chars()
-                .any(|c| c.is_alphanumeric() && !is_written_without_spaces(c));
-            unspaced + usize::from(unspaced == 0 || spaced)
-        })
-        .sum()
-}
-
-// CLN-17: case-insensitive, with no letter right before or after; digits do
-// not block a match
-fn contains_correction_trigger(text: &str) -> bool {
-    let lower = text.to_lowercase();
-    CORRECTION_TRIGGERS.iter().any(|phrase| {
-        lower.match_indices(phrase).any(|(start, _)| {
-            let end = start + phrase.len();
-            let left_ok = !lower[..start]
-                .chars()
-                .next_back()
-                .is_some_and(char::is_alphabetic);
-            let right_ok = !lower[end..].chars().next().is_some_and(char::is_alphabetic);
-            left_ok && right_ok
-        })
-    })
-}
-
-// CLN-18: words split on whitespace and punctuation (anything that is not a
-// letter or digit)
-fn contains_formatting_word(text: &str) -> bool {
-    text.to_lowercase()
-        .split(|c: char| !c.is_alphanumeric())
-        .any(|word| FORMATTING_WORDS.contains(&word))
-}
-
-// CLN-18: ATX heading, bullet, ordered list, or fenced code block on a line.
-// each marker needs what Markdown needs after it, so prose that opens with
-// "3.5 percent", "2026. That year" or "#1 priority" is not taken for one.
-fn is_markdown_line(line: &str) -> bool {
-    let line = line.trim();
-    if ["- ", "* ", "+ ", "```", "~~~"]
-        .iter()
-        .any(|p| line.starts_with(p))
-    {
-        return true;
-    }
-    let after_hashes = line.trim_start_matches('#');
-    let hashes = line.len() - after_hashes.len();
-    if (1..=6).contains(&hashes) && (after_hashes.is_empty() || after_hashes.starts_with(' ')) {
-        return true;
-    }
-    let after_digits = line.trim_start_matches(|c: char| c.is_ascii_digit());
-    let digits = line.len() - after_digits.len();
-    (1..=3).contains(&digits) && after_digits.starts_with(". ")
-}
-
-#[cfg(test)]
-fn begins_with_markdown(text: &str) -> bool {
-    text.split('\n')
-        .find(|line| !line.is_empty())
-        .is_some_and(is_markdown_line)
-}
-
-fn contains_markdown_structure(text: &str) -> bool {
-    text.lines().any(is_markdown_line)
 }
 
 #[cfg(test)]
@@ -552,7 +452,10 @@ mod tests {
         ];
         for tc in cases {
             assert_eq!(
-                begins_with_markdown(tc.text),
+                tc.text
+                    .split('\n')
+                    .find(|line| !line.is_empty())
+                    .is_some_and(|line| crate::blood::review("", line).1.markdown),
                 tc.want,
                 "{}: {:?}",
                 tc.name,
@@ -616,7 +519,12 @@ mod tests {
             },
         ];
         for tc in cases {
-            assert_eq!(contains_correction_trigger(tc.text), tc.want, "{}", tc.name);
+            assert_eq!(
+                crate::blood::review(tc.text, "").1.correction,
+                tc.want,
+                "{}",
+                tc.name
+            );
         }
     }
 
@@ -684,7 +592,12 @@ mod tests {
             },
         ];
         for tc in cases {
-            assert_eq!(word_count(tc.text), tc.want, "{}", tc.name);
+            assert_eq!(
+                crate::blood::review(tc.text, "").1.original as usize,
+                tc.want,
+                "{}",
+                tc.name
+            );
         }
     }
 }

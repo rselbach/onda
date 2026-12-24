@@ -141,7 +141,7 @@ pub struct NoteAction {
 }
 
 /// What the compatibility note button does.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize)]
 pub enum NoteActionKind {
     /// Select the downloaded model (DL-7).
     Use,

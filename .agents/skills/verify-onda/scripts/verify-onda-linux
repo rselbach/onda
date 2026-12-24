@@ -363,8 +363,9 @@ build_binary() {
   fi
 }
 
-# links a model the developer already has; a run never downloads one
-link_model() {
+# Model validation rejects symlinks. Give the run its own copy, sharing
+# storage with the fixture where the filesystem supports reflinks.
+stage_model() {
   local data="$1"
   local model="$2"
   local file="${MODEL_FILES[${model}]-}"
@@ -375,7 +376,7 @@ link_model() {
       "pinned URL in shell/linux/src/linux/speech.rs and check its SHA-256," \
       "or launch with --fresh."
   mkdir -p "${data}/Models/${model}"
-  ln -s "${DEV_MODELS}/${file}" "${data}/Models/${model}/${file}"
+  cp --reflink=auto "${DEV_MODELS}/${file}" "${data}/Models/${model}/${file}"
 }
 
 # "Open" actions (a download page, a provider's site, a history folder, a
@@ -428,6 +429,9 @@ start_session() {
     # keeps colour codes out of onda.log
     "NO_COLOR=1"
   )
+  if [[ "${GTK_A11Y:-}" == atspi ]]; then
+    variables+=("GTK_A11Y=atspi")
+  fi
   setsid env -i "${variables[@]}" dbus-run-session \
     --config-file="${FIXTURES}/dbus-session.conf" \
     -- "${BASH_SOURCE[0]}" __session "${run_id}" \
@@ -518,6 +522,7 @@ launch() {
   mkdir -m 700 "${root}/runtime"
   # a private copy, so a rebuild cannot swap the binary under this run
   cp "${BUILT_BINARY}" "${root}/bin/onda"
+  cp "$(dirname "${BUILT_BINARY}")"/{libOndaDesktop,libwgpu_native}.so "${root}/bin/"
   write_state "${root}" executable-sha256 "$(sha256_of "${root}/bin/onda")"
   # an unpackaged binary finds its cue files in the user's data folder
   install -Dm644 -t "${root}/home/.local/share/onda/sounds" \
@@ -532,7 +537,7 @@ launch() {
     fi
   fi
   for model in ${models[@]+"${models[@]}"}; do
-    link_model "${data}" "${model}"
+    stage_model "${data}" "${model}"
   done
   if ((${#models[@]} > 0)) &&
     [[ " ${settings[*]-} " != *" selectedModel="* ]]; then

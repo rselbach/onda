@@ -12,6 +12,12 @@ main() {
     echo "Build first: scripts/build-linux.sh release" >&2
     return 1
   fi
+  local file
+  for file in libOndaDesktop.so libwgpu_native.so; do
+    install -Dm755 "$(dirname "${binary}")/${file}" "${HOME}/.local/lib/onda/${file}.next"
+    mv "${HOME}/.local/lib/onda/${file}.next" "${HOME}/.local/lib/onda/${file}"
+  done
+  install -Dm644 -t "${data}/doc/onda/" "${root}/desktop/LICENSE-Blood.txt" "${root}/shell/linux/licenses/wgpu-native.txt"
   install -Dm755 "${binary}" "${destination}.next"
   mv "${destination}.next" "${destination}"
   install -Dm644 "${root}/shell/linux/com.rselbach.onda.desktop" \
