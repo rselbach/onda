@@ -3,7 +3,7 @@
 
 use crate::languages::LanguageSetting;
 use crate::models::{Catalog, ModelId};
-use crate::routing::{routes, supports};
+use crate::routing::supported_mask;
 
 /// Most languages the submenu remembers (LANG-8).
 pub const RECENT_LIMIT: usize = 5;
@@ -88,16 +88,18 @@ pub fn model_for_language(
     current_model: &str,
     downloaded: &[ModelId],
 ) -> MenuModelChoice {
-    if let Some(current) = catalog.resolve(current_model)
-        && downloaded.contains(&current)
-        && supports(catalog, language, current)
-    {
-        return MenuModelChoice::Use(current);
-    }
-    routes(catalog, language)
-        .into_iter()
-        .find(|id| downloaded.contains(id))
-        .map_or(MenuModelChoice::OpenSpeechSettings, MenuModelChoice::Use)
+    let current = catalog.resolve(current_model).map_or(0, ModelId::handle);
+    let installed = downloaded
+        .iter()
+        .fold(0, |bits, id| bits | (1 << id.handle()));
+    let chosen = crate::blood::onda_menu_model(
+        language == LanguageSetting::Auto,
+        language.code() == "el",
+        current,
+        installed,
+        supported_mask(catalog, language),
+    );
+    ModelId::from_handle(chosen).map_or(MenuModelChoice::OpenSpeechSettings, MenuModelChoice::Use)
 }
 
 /// What to do when the user picks a language from the menu (LANG-10).

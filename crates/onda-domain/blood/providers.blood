@@ -1,0 +1,49 @@
+namespace dictation
+
+// Construct only the JSON payload. Authorization and provider endpoints
+// belong to the transport. Every variable value goes through the encoder.
+priv fn chat_body(provider: str, model: str, effort: str, instructions: str, prompt: str) -> str {
+    let body = r#"{"stream":false,"temperature":0,"model":"#
+    body.push(std.json.encode(model))
+    body.push(r#","messages":[{"role":"system","content":"#)
+    body.push(std.json.encode(instructions))
+    body.push(r#"},{"role":"user","content":"#)
+    body.push(std.json.encode(prompt))
+    body.push("}]")
+    match provider {
+        "openrouter" => {
+            // Only providers offering zero data retention may receive dictation.
+            body.push(r#","provider":{"sort":"latency","zdr":true}"#)
+            if !effort.is_empty() {
+                body.push(r#","reasoning":{"effort":"#)
+                body.push(std.json.encode(effort))
+                body.push("}")
+            }
+        }
+        "fireworks" => if !effort.is_empty() {
+            body.push(r#","reasoning_effort":"#)
+            body.push(std.json.encode(effort))
+        }
+        "deepseek" => body.push(r#","thinking":{"type":"disabled"}"#)
+        _ => return ""
+    }
+    body.push("}")
+    body
+}
+
+@export("onda_chat_body")
+pub fn chat(provider: [u8], model: [u8], effort: [u8], instructions: [u8], prompt: [u8], mut out: [u8]) -> u64 {
+    let service = std.text.from_utf8_slice(provider) ?? return 0
+    let slug = std.text.from_utf8_slice(model) ?? return 0
+    let reasoning = std.text.from_utf8_slice(effort) ?? return 0
+    let system = std.text.from_utf8_slice(instructions) ?? return 0
+    let user = std.text.from_utf8_slice(prompt) ?? return 0
+    let body = chat_body(service, slug, reasoning, system, user)
+    if body.is_empty() { return 0 }
+    write(body, mut out)
+}
+
+test "local dictation cannot produce an HTTP request" {
+    assert chat_body("apple-intelligence", "", "", "Troy", "Abed").is_empty()
+    assert chat_body("openrouter", "greendale", "", "", "").contains(r#""zdr":true"#)
+}

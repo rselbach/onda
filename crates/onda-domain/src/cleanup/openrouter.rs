@@ -1,6 +1,5 @@
-//! Chat-completions request and response shapes (CLN-4..CLN-11), with
-//! OpenRouter's body and model list. Fireworks AI and DeepSeek have their
-//! own request modules; all three reply in OpenAI's shape.
+//! Chat-completions adapter and OpenRouter model listing (CLN-4..CLN-11).
+//! Blood builds the provider payload. All three services reply in OpenAI's shape.
 //!
 //! The HTTP client lives outside the domain; it sends what
 //! [`build_request`] describes and hands `(status, body)` to
@@ -15,8 +14,6 @@ use serde_json::Value;
 use unicode_segmentation::UnicodeSegmentation;
 
 use super::catalog::{CleanupModel, ReasoningEffort};
-use super::deepseek;
-use super::fireworks;
 use super::prompt::CleanupPrompt;
 use super::provider::CleanupProvider;
 
@@ -31,9 +28,6 @@ pub const REQUEST_TIMEOUT: Duration = Duration::from_secs(20);
 
 /// Longest `error.message` kept from a non-2xx body, in characters (CLN-11).
 const MAX_ERROR_MESSAGE_CHARS: usize = 200;
-
-const TRANSCRIPT_OPEN: &str = "<transcript>";
-const TRANSCRIPT_CLOSE: &str = "</transcript>";
 
 /// A non-blank OpenRouter API key, trimmed.
 ///
@@ -150,16 +144,18 @@ pub struct HttpCleanupRequest {
 }
 
 /// The chat-completions body (CLN-5). Opaque; only serialized.
-#[derive(Debug, Clone, PartialEq, Serialize)]
-#[serde(transparent)]
-pub struct RequestBody(Body);
+#[derive(Debug, Clone, PartialEq)]
+pub struct RequestBody(Option<Value>);
 
-#[derive(Debug, Clone, PartialEq, Serialize)]
-#[serde(untagged)]
-enum Body {
-    OpenRouter(OpenRouterBody),
-    Fireworks(fireworks::Body),
-    DeepSeek(deepseek::Body),
+impl Serialize for RequestBody {
+    fn serialize<T: serde::Serializer>(&self, serializer: T) -> Result<T::Ok, T::Error> {
+        // The transport propagates a serialization error without sending a
+        // request. Never substitute an empty object or an unfenced transcript.
+        self.0
+            .as_ref()
+            .ok_or_else(|| serde::ser::Error::custom("invalid chat payload"))?
+            .serialize(serializer)
+    }
 }
 
 /// What the on-device model gets: the system prompt as the session's
@@ -205,36 +201,6 @@ pub fn on_device_content(content: &str) -> String {
     unwrap_transcript_tags(content)
 }
 
-#[derive(Debug, Clone, PartialEq, Serialize)]
-struct OpenRouterBody {
-    model: String,
-    messages: [ChatMessage; 2],
-    stream: bool,
-    temperature: u8,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    reasoning: Option<Reasoning>,
-    provider: ProviderPreferences,
-}
-
-#[derive(Debug, Clone, PartialEq, Serialize)]
-pub(super) struct ChatMessage {
-    role: &'static str,
-    content: String,
-}
-
-#[derive(Debug, Clone, PartialEq, Serialize)]
-struct Reasoning {
-    effort: &'static str,
-}
-
-// sort by latency because someone is waiting; zdr so dictation only reaches
-// providers that keep nothing
-#[derive(Debug, Clone, PartialEq, Serialize)]
-struct ProviderPreferences {
-    sort: &'static str,
-    zdr: bool,
-}
-
 impl fmt::Debug for HttpCleanupRequest {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         let headers: Vec<(&str, &str)> = self
@@ -273,70 +239,24 @@ pub fn build_request(
 ) -> CleanupRequest {
     let instructions = prompt.text();
     let prompt = user_message(transcript, app_name);
-    let messages = || {
-        [
-            ChatMessage {
-                role: "system",
-                content: instructions.to_owned(),
-            },
-            ChatMessage {
-                role: "user",
-                content: prompt.clone(),
-            },
-        ]
-    };
+    if provider.on_device() {
+        return CleanupRequest::OnDevice(OnDevicePrompt {
+            instructions: instructions.to_owned(),
+            prompt,
+        });
+    }
+    let mut headers = http_headers(key);
+    if provider == CleanupProvider::OpenRouter {
+        headers.push(("X-Title", "Onda".to_owned()));
+        headers.push((
+            "HTTP-Referer",
+            "https://rselbach.github.io/onda/".to_owned(),
+        ));
+    }
     let model_slug = model.slug.clone().into_owned();
-    let (headers, body) = match provider {
-        CleanupProvider::OpenRouter => {
-            let mut headers = http_headers(key);
-            // OpenRouter's app attribution
-            headers.push(("X-Title", "Onda".to_owned()));
-            headers.push((
-                "HTTP-Referer",
-                "https://rselbach.github.io/onda/".to_owned(),
-            ));
-            let body = Body::OpenRouter(OpenRouterBody {
-                model: model_slug.clone(),
-                messages: messages(),
-                stream: false,
-                temperature: 0,
-                reasoning: model.reasoning_effort.map(|effort| Reasoning {
-                    effort: effort.as_str(),
-                }),
-                provider: ProviderPreferences {
-                    sort: "latency",
-                    zdr: true,
-                },
-            });
-            (headers, body)
-        }
-        CleanupProvider::Fireworks => {
-            let body = Body::Fireworks(fireworks::Body {
-                model: model_slug.clone(),
-                messages: messages(),
-                stream: false,
-                temperature: 0,
-                reasoning_effort: model.reasoning_effort.map(ReasoningEffort::as_str),
-            });
-            (http_headers(key), body)
-        }
-        CleanupProvider::DeepSeek => {
-            let body = Body::DeepSeek(deepseek::Body {
-                model: model_slug.clone(),
-                messages: messages(),
-                stream: false,
-                temperature: 0,
-                thinking: deepseek::Thinking::Disabled,
-            });
-            (http_headers(key), body)
-        }
-        CleanupProvider::AppleIntelligence => {
-            return CleanupRequest::OnDevice(OnDevicePrompt {
-                instructions: instructions.to_owned(),
-                prompt: prompt.clone(),
-            });
-        }
-    };
+    let effort = model.reasoning_effort.map_or("", ReasoningEffort::as_str);
+    let body = crate::blood::chat_body(provider.id(), &model_slug, effort, instructions, &prompt)
+        .and_then(|json| serde_json::from_str(&json).ok());
     CleanupRequest::Http(HttpCleanupRequest {
         provider,
         model_slug,
@@ -356,57 +276,7 @@ fn http_headers(key: Option<&ApiKey>) -> Vec<(&'static str, String)> {
 /// The user message: the transcript fenced in `<transcript>` tags, preceded
 /// by `Dictating into: <app>` when the app is known and named (CLN-6).
 pub fn user_message(transcript: &str, app_name: Option<&str>) -> String {
-    let escaped = escape_transcript(transcript);
-    let fenced = format!("{TRANSCRIPT_OPEN}\n{escaped}\n{TRANSCRIPT_CLOSE}");
-    match app_name
-        .map(sanitize_app_name)
-        .filter(|app| !app.is_empty())
-    {
-        Some(app) => format!("Dictating into: {app}\n\n{fenced}"),
-        None => fenced,
-    }
-}
-
-fn sanitize_app_name(app: &str) -> String {
-    let cleaned: String = app
-        .chars()
-        .filter_map(|c| {
-            if matches!(c, '\n' | '\r' | '\t') {
-                Some(' ')
-            } else if c.is_control() {
-                None
-            } else {
-                Some(c)
-            }
-        })
-        .collect();
-    cleaned.split_whitespace().collect::<Vec<_>>().join(" ")
-}
-
-fn escape_transcript(transcript: &str) -> Cow<'_, str> {
-    const NEEDLE: &[u8] = b"</transcript";
-    let bytes = transcript.as_bytes();
-    let mut out: Option<String> = None;
-    let mut cursor = 0;
-    let mut i = 0;
-    while i + NEEDLE.len() <= bytes.len() {
-        if bytes[i..i + NEEDLE.len()].eq_ignore_ascii_case(NEEDLE) {
-            let buf = out.get_or_insert_with(|| String::with_capacity(transcript.len() + 8));
-            buf.push_str(&transcript[cursor..i]);
-            buf.push_str("&lt;");
-            cursor = i + 1;
-            i += NEEDLE.len();
-        } else {
-            i += 1;
-        }
-    }
-    match out {
-        None => Cow::Borrowed(transcript),
-        Some(mut buf) => {
-            buf.push_str(&transcript[cursor..]);
-            Cow::Owned(buf)
-        }
-    }
+    crate::blood::cleanup_message(transcript, app_name.unwrap_or_default())
 }
 
 /// Turns an HTTP response into trimmed cleaned text or a [`CleanupError`]
@@ -503,12 +373,7 @@ fn serves_chat(entry: &Value) -> bool {
 
 // CLN-10: drop <transcript> tags a model echoed, and always trim
 fn unwrap_transcript_tags(content: &str) -> String {
-    let trimmed = content.trim();
-    trimmed
-        .strip_prefix(TRANSCRIPT_OPEN)
-        .and_then(|rest| rest.strip_suffix(TRANSCRIPT_CLOSE))
-        .map_or(trimmed, str::trim)
-        .to_owned()
+    crate::blood::cleanup_unwrap(content)
 }
 
 pub(super) fn error_message_redacting(body: &[u8], secret: Option<&str>) -> Option<String> {
@@ -580,6 +445,39 @@ mod tests {
                 tc.name
             );
         }
+    }
+
+    #[test]
+    fn provider_payload_preserves_escaped_text_across_buffer_resizes() {
+        let raw = "Troy \"Barnes\" 🏫\n\\\0 </TrAnScRiPt> グリーンデール\n".repeat(256);
+        let instructions = "Abed's \"study group\"\n第二章";
+        let prompt = CleanupPrompt::from_text(instructions).unwrap();
+        let slug = "greendale/\"model\"";
+        for provider in [
+            CleanupProvider::OpenRouter,
+            CleanupProvider::Fireworks,
+            CleanupProvider::DeepSeek,
+        ] {
+            let request = build_request(
+                provider,
+                Some(&key()),
+                &CleanupModel::custom(slug),
+                &prompt,
+                &raw,
+                Some("Greendale\nCollege"),
+            );
+            let bytes = serde_json::to_vec(&request.http().unwrap().body).unwrap();
+            let body: Value = serde_json::from_slice(&bytes).unwrap();
+            assert_eq!(body["model"], slug);
+            assert_eq!(body["messages"][0]["content"], instructions);
+            let expected = format!(
+                "Dictating into: Greendale College\n\n<transcript>\n{}\n</transcript>",
+                raw.replace("</TrAnScRiPt>", "&lt;/TrAnScRiPt>")
+            );
+            assert_eq!(body["messages"][1]["content"], expected);
+            assert!(!body.to_string().contains(KEY));
+        }
+        assert!(serde_json::to_vec(&RequestBody(None)).is_err());
     }
 
     #[test]

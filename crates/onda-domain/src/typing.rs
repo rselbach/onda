@@ -98,10 +98,10 @@ pub enum DeliveryRoute {
 
 /// Picks the delivery route at delivery time (OUT-1, OUT-7).
 pub fn delivery_route(mode: OutputMode, accessibility_granted: bool) -> DeliveryRoute {
-    match (mode, accessibility_granted) {
-        (OutputMode::Clipboard, _) => DeliveryRoute::Copy,
-        (OutputMode::Type, true) => DeliveryRoute::Insert,
-        (OutputMode::Type, false) => DeliveryRoute::CopyWithNotice,
+    match crate::blood::onda_delivery(requires_accessibility(mode), accessibility_granted) {
+        0 => DeliveryRoute::Copy,
+        1 => DeliveryRoute::Insert,
+        _ => DeliveryRoute::CopyWithNotice,
     }
 }
 

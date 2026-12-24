@@ -32,23 +32,31 @@ impl ProgressThrottle {
     /// Feeds a raw report. Returns the fraction to publish, or `None` to drop
     /// it (backwards, NaN, or too soon).
     pub fn accept(&mut self, incoming: f64, now: MonoTime) -> Option<f64> {
-        if incoming.is_nan() {
+        let elapsed = self.last_publish.map_or(u64::MAX, |t| {
+            now.saturating_sub(t)
+                .as_nanos()
+                .try_into()
+                .unwrap_or(u64::MAX)
+        });
+        let next = crate::blood::onda_progress(
+            self.published,
+            incoming,
+            elapsed,
+            PUBLISH_INTERVAL.as_nanos() as u64,
+        );
+        if next < 0.0 {
             return None;
         }
-        let progress = incoming.clamp(0.0, 1.0);
-        if progress < self.published {
-            return None;
-        }
-        let too_soon = self
-            .last_publish
-            .is_some_and(|last| now.saturating_sub(last) < PUBLISH_INTERVAL);
-        if progress < 1.0 && too_soon {
-            return None;
-        }
-        self.published = progress;
+        self.published = next;
         self.last_publish = Some(now);
-        Some(progress)
+        Some(next)
     }
+}
+
+/// Delay before retrying a transient transfer error, or no more attempts (DL-4).
+pub fn retry_delay(retries: u32, base: Duration) -> Option<Duration> {
+    let multiplier = crate::blood::onda_retry_multiplier(retries);
+    (multiplier != 0).then(|| base.saturating_mul(multiplier))
 }
 
 /// Phase of a download for its status text.

@@ -1,0 +1,80 @@
+namespace dictation
+
+// The host owns the original document, including keys from newer versions.
+// Only the scalar settings used for decisions enter this projection.
+@repr(C)
+@derive(Copy)
+pub struct Preferences {
+    pause: bool = false
+    terminal: bool = false
+    sounds: bool = true
+    save: bool = false
+    audio: bool = false
+    cleanup: bool = false
+    completed: bool = false
+    shown: bool = false
+    pending: bool = true
+    clipboard: bool = false
+    activation: u8 = 0
+    retention: u8 = 0
+    provider: u8 = 0
+}
+
+priv fn flag(c: std.json.Cursor, key: str, fallback: bool = false) -> bool {
+    try { c.bool_or(key, fallback)? } catch { std.json.Bad { .. } => fallback }
+}
+
+// A missing key takes its default. A present but invalid value never
+// authorizes saving transcripts, age pruning, or a cloud request.
+priv fn setting(c: std.json.Cursor, key: str, fallback: str = "") -> str {
+    try {
+        if c.get_field(key)? is .Some(value) { return value.as_str()? }
+        fallback.clone()
+    } catch { std.json.Bad { .. } => "invalid" }
+}
+
+@export("onda_preferences")
+pub fn preferences(bytes: [u8], readable: bool, mut p: Preferences) {
+    let c = std.json.Cursor.new(bytes)
+    p = Preferences {}
+    p.pause = flag(c, "pauseMediaDuringRecording")
+    p.terminal = flag(c, "terminalPasteShortcut")
+    p.sounds = flag(c, "soundFeedbackEnabled", true)
+    p.audio = flag(c, "historyKeepsAudio")
+    p.cleanup = flag(c, "postProcessingEnabled")
+    p.completed = flag(c, "onboardingCompleted")
+    p.shown = flag(c, "didShowFirstRunSetup")
+    p.pending = !p.completed && !p.shown
+    p.clipboard = setting(c, "outputMode") == "clipboard"
+    p.activation = match setting(c, "hotkeyActivationMode") {
+        "toggle" => 1
+        "automatic" => 2
+        _ => 0
+    }
+    if !readable { return }
+    p.save = try {
+        if c.get_field("historyEnabled")? is .Some(v) { v.as_bool()? } else { true }
+    } catch { std.json.Bad { .. } => false }
+    p.retention = match setting(c, "historyRetention", "month") {
+        "week" => 1
+        "month" => 2
+        _ => 0
+    }
+    p.provider = match setting(c, "cleanupProvider", "openrouter") {
+        "openrouter" => 1
+        "fireworks" => 2
+        "deepseek" => 3
+        "apple-intelligence" => 4
+        _ => 0
+    }
+}
+
+test "unreadable settings cannot opt into history, prune it or select a provider" {
+    let p = Preferences {}
+    preferences("{}", true, mut p)
+    assert p.save && p.retention == 2 && p.provider == 1
+    preferences(r#"{"historyEnabled":null,"historyRetention":false,"cleanupProvider":null}"#, true, mut p)
+    assert !p.save && p.retention == 0 && p.provider == 0
+    preferences(r#"{"historyEnabled":true,"historyRetention":"week","cleanupProvider":"fireworks"}"#, false, mut p)
+    assert !p.save && p.retention == 0 && p.provider == 0
+}

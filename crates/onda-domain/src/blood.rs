@@ -49,8 +49,12 @@ unsafe extern "C" {
 
 // No allocator crosses the ABI. A zero sentinel, malformed result or
 // unexpected second resize leaves the user's original transcript intact.
-fn transform(text: &str, mut call: impl FnMut(&mut [u8]) -> u64) -> String {
-    let mut out = vec![0; text.len() + 16];
+fn transform(text: &str, call: impl FnMut(&mut [u8]) -> u64) -> String {
+    render(text.len() + 16, call).unwrap_or_else(|| text.to_owned())
+}
+
+fn render(capacity: usize, mut call: impl FnMut(&mut [u8]) -> u64) -> Option<String> {
+    let mut out = vec![0; capacity];
     for _ in 0..2 {
         let Some(size) = call(&mut out)
             .checked_sub(1)
@@ -60,14 +64,14 @@ fn transform(text: &str, mut call: impl FnMut(&mut [u8]) -> u64) -> String {
         };
         if size <= out.len() {
             out.truncate(size);
-            return String::from_utf8(out).unwrap_or_else(|_| text.to_owned());
+            return String::from_utf8(out).ok();
         }
         if out.try_reserve(size - out.len()).is_err() {
             break;
         }
         out.resize(size, 0);
     }
-    text.to_owned()
+    None
 }
 
 pub(crate) fn join(text: &str, before: &str, terminal: bool) -> String {
@@ -252,4 +256,358 @@ pub(crate) fn review(raw: &str, cleaned: &str) -> (u8, Review) {
         )
     };
     (verdict, report)
+}
+
+use crate::{model_loads::ModelLoads, models::ModelId};
+
+// SAFETY: Safe exports take only scalars and exclusive C-layout borrows.
+// Blood does not retain any reference after the synchronous call.
+unsafe extern "C" {
+    pub(crate) safe fn onda_load_announce(state: &mut ModelLoads);
+    pub(crate) safe fn onda_load_start(state: &mut ModelLoads);
+    pub(crate) safe fn onda_load_finish(state: &mut ModelLoads);
+    pub(crate) safe fn onda_load_wait(state: &mut ModelLoads, model: u8);
+    pub(crate) safe fn onda_load_resume(state: &mut ModelLoads, model: u8) -> bool;
+    pub(crate) safe fn onda_select_completed(
+        pending: &mut u8,
+        finished: u8,
+        idle: bool,
+        cancelled: bool,
+    ) -> u8;
+    pub(crate) safe fn onda_progress(
+        published: f64,
+        incoming: f64,
+        elapsed: u64,
+        interval: u64,
+    ) -> f64;
+    fn onda_model_routes(auto: bool, greek: bool, available: u8, out: *mut u8, len: usize) -> u64;
+    fn onda_delete_model(
+        model: u8,
+        selected: bool,
+        built_in: bool,
+        installed: *const u8,
+        len: usize,
+        compatible: u8,
+    ) -> u8;
+}
+
+pub(crate) fn routes(auto: bool, greek: bool, available: u8) -> Vec<ModelId> {
+    let mut ids = [0u8; ModelId::ALL.len()];
+    // SAFETY: the output slice is exclusively borrowed with its exact capacity.
+    let n = unsafe { onda_model_routes(auto, greek, available, ids.as_mut_ptr(), ids.len()) };
+    ids[..n as usize]
+        .iter()
+        .copied()
+        .filter_map(ModelId::from_handle)
+        .collect()
+}
+
+pub(crate) fn delete_model(
+    model: u8,
+    selected: bool,
+    built_in: bool,
+    installed: &[u8],
+    compatible: u8,
+) -> u8 {
+    // SAFETY: the installed handles are borrowed only for this call.
+    unsafe {
+        onda_delete_model(
+            model,
+            selected,
+            built_in,
+            installed.as_ptr(),
+            installed.len(),
+            compatible,
+        )
+    }
+}
+
+pub(crate) fn preferences(bytes: &[u8], readable: bool) -> crate::preferences::Preferences {
+    use crate::preferences::Preferences;
+    unsafe extern "C" {
+        fn onda_preferences(data: *const u8, len: usize, readable: bool, out: &mut Preferences);
+    }
+    let mut out = Preferences::default();
+    // SAFETY: input has the exact byte count, output is a separate C-layout record.
+    unsafe { onda_preferences(bytes.as_ptr(), bytes.len(), readable, &mut out) };
+    out
+}
+
+#[repr(C)]
+pub(crate) struct Retention {
+    entries: u64,
+    recordings: u64,
+    bytes: u64,
+    exhausted: bool,
+}
+impl Retention {
+    pub(crate) fn new(entries: usize, recordings: usize, bytes: u64) -> Self {
+        Self {
+            entries: entries as u64,
+            recordings: recordings as u64,
+            bytes,
+            exhausted: false,
+        }
+    }
+}
+
+unsafe extern "C" {
+    pub(crate) safe fn onda_retain(
+        room: &mut Retention,
+        expired: bool,
+        exempt: bool,
+        recorded: bool,
+        size: u64,
+    ) -> u8;
+    pub(crate) safe fn onda_history_page(stored: bool, matches: bool, enabled: bool) -> u8;
+    fn onda_history_search(
+        terms: *const u8,
+        n: usize,
+        text: *const u8,
+        t: usize,
+        raw: *const u8,
+        r: usize,
+        app: *const u8,
+        a: usize,
+    ) -> bool;
+    fn onda_history_menu(original: bool, recorded: bool, items: *mut u8, n: usize) -> u64;
+}
+pub(crate) fn history_search(terms: &str, text: &str, raw: &str, app: &str) -> bool {
+    // SAFETY: each string is valid UTF-8, borrowed for this call only.
+    unsafe {
+        onda_history_search(
+            terms.as_ptr(),
+            terms.len(),
+            text.as_ptr(),
+            text.len(),
+            raw.as_ptr(),
+            raw.len(),
+            app.as_ptr(),
+            app.len(),
+        )
+    }
+}
+pub(crate) fn history_menu(original: bool, recorded: bool, items: &mut [u8]) -> usize {
+    // SAFETY: the output buffer is exclusively borrowed with its exact size.
+    unsafe { onda_history_menu(original, recorded, items.as_mut_ptr(), items.len()) as usize }
+}
+
+unsafe extern "C" {
+    pub(crate) safe fn onda_key_edit(loading: bool, known: bool, same: bool, empty: bool) -> u8;
+    pub(crate) safe fn onda_cleanup_start(
+        enabled: bool,
+        empty: bool,
+        needs_key: bool,
+        available: bool,
+    ) -> u8;
+    pub(crate) safe fn onda_cleanup_reply(
+        custom: bool,
+        retry: bool,
+        empty: bool,
+        passed: bool,
+    ) -> u8;
+    fn onda_cleanup_message(
+        text: *const u8,
+        n: usize,
+        app: *const u8,
+        a: usize,
+        out: *mut u8,
+        len: usize,
+    ) -> u64;
+    fn onda_cleanup_unwrap(text: *const u8, n: usize, out: *mut u8, len: usize) -> u64;
+}
+
+pub(crate) fn cleanup_message(text: &str, app: &str) -> String {
+    // SAFETY: independent UTF-8 inputs and a writable slice, all borrowed.
+    render(text.len() + app.len() + 64, |out| unsafe {
+        onda_cleanup_message(
+            text.as_ptr(),
+            text.len(),
+            app.as_ptr(),
+            app.len(),
+            out.as_mut_ptr(),
+            out.len(),
+        )
+    })
+    .unwrap_or_default()
+}
+
+pub(crate) fn cleanup_unwrap(text: &str) -> String {
+    // SAFETY: UTF-8 input and distinct output are live for each call.
+    transform(text, |out| unsafe {
+        onda_cleanup_unwrap(text.as_ptr(), text.len(), out.as_mut_ptr(), out.len())
+    })
+}
+
+unsafe extern "C" {
+    pub(crate) safe fn onda_delivery(typing: bool, trusted: bool) -> u8;
+}
+
+unsafe extern "C" {
+    pub(crate) safe fn onda_open_setup(
+        w: &mut crate::onboarding::Wizard,
+        repair: bool,
+        rerun: bool,
+        completed: bool,
+        shown: bool,
+        permissions: bool,
+    );
+    pub(crate) safe fn onda_setup_hint(
+        step: u8,
+        repair: bool,
+        language: bool,
+        microphone: bool,
+        trusted: bool,
+        skipped: bool,
+        needs_access: bool,
+    ) -> u8;
+    pub(crate) safe fn onda_navigate(
+        w: &mut crate::onboarding::Wizard,
+        forward: bool,
+        blocked: bool,
+    ) -> u8;
+    pub(crate) safe fn onda_close_setup(
+        completed: &mut bool,
+        restore: bool,
+        downloaded: bool,
+        loaded: bool,
+        busy: bool,
+    ) -> bool;
+    pub(crate) safe fn onda_setup_guidance(pending: bool, complete: bool, declined: bool) -> u8;
+    pub(crate) safe fn onda_missing_permission(denied: bool, trusted: bool, needed: bool) -> u8;
+}
+
+#[derive(Default)]
+#[repr(C)]
+pub(crate) struct MenuInput {
+    pub idle: bool,
+    pub transcript: bool,
+    pub failed: bool,
+    pub loading: bool,
+    pub installed: bool,
+    pub saved_audio: bool,
+    pub can_start: bool,
+}
+
+#[repr(C)]
+#[derive(Default)]
+pub(crate) struct Menu {
+    pub paste: bool,
+    pub retry: bool,
+    pub redownload: bool,
+    pub recovery: u8,
+}
+
+unsafe extern "C" {
+    pub(crate) safe fn onda_model_status(
+        failed: bool,
+        ready: bool,
+        loading: bool,
+        downloading: bool,
+        busy: bool,
+        forced: bool,
+    ) -> u8;
+    pub(crate) safe fn onda_show_progress(
+        dismissed: &mut bool,
+        preparing: bool,
+        active: bool,
+        notice: bool,
+    ) -> bool;
+    pub(crate) safe fn onda_menu(input: &mut MenuInput, items: &mut Menu);
+    pub(crate) safe fn onda_menu_model(
+        auto: bool,
+        greek: bool,
+        current: u8,
+        installed: u8,
+        supported: u8,
+    ) -> u8;
+}
+
+unsafe extern "C" {
+    fn onda_chat_body(
+        provider: *const u8,
+        p: usize,
+        model: *const u8,
+        m: usize,
+        effort: *const u8,
+        e: usize,
+        instructions: *const u8,
+        i: usize,
+        prompt: *const u8,
+        n: usize,
+        out: *mut u8,
+        len: usize,
+    ) -> u64;
+}
+
+pub(crate) fn chat_body(
+    provider: &str,
+    model: &str,
+    effort: &str,
+    instructions: &str,
+    prompt: &str,
+) -> Option<String> {
+    let capacity = model.len() + instructions.len() + prompt.len() + 256;
+    // SAFETY: UTF-8 inputs are borrowed for this call and never overlap the output.
+    render(capacity, |out| unsafe {
+        onda_chat_body(
+            provider.as_ptr(),
+            provider.len(),
+            model.as_ptr(),
+            model.len(),
+            effort.as_ptr(),
+            effort.len(),
+            instructions.as_ptr(),
+            instructions.len(),
+            prompt.as_ptr(),
+            prompt.len(),
+            out.as_mut_ptr(),
+            out.len(),
+        )
+    })
+}
+
+#[repr(C)]
+#[derive(Default)]
+pub(crate) struct PanelView {
+    pub visible: bool,
+    pub icon: bool,
+    pub controls: bool,
+    pub clock: bool,
+    pub content: u8,
+}
+
+unsafe extern "C" {
+    pub(crate) safe fn onda_panel(stage: &mut u8, next: u8) -> u8;
+    pub(crate) safe fn onda_panel_view(
+        stage: u8,
+        notice: bool,
+        silent: bool,
+        preview: bool,
+        out: &mut PanelView,
+    );
+    pub(crate) safe fn onda_clock(
+        elapsed: u64,
+        limit: u64,
+        warning: u64,
+        countdown: &mut bool,
+    ) -> u64;
+}
+
+unsafe extern "C" {
+    pub(crate) safe fn onda_select_model(installed: bool, selected: bool) -> u8;
+    pub(crate) safe fn onda_reload(
+        finished: u8,
+        selected: u8,
+        desired: u8,
+        idle: bool,
+        busy: bool,
+    ) -> u8;
+    pub(crate) safe fn onda_launch_model(
+        setup: bool,
+        notice: bool,
+        declined: bool,
+        fallback: u8,
+    ) -> u8;
+    pub(crate) safe fn onda_retry_multiplier(retries: u32) -> u32;
 }

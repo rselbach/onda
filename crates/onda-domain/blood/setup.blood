@@ -1,0 +1,94 @@
+namespace dictation
+
+priv const WELCOME: u8 = 0
+priv const LANGUAGE: u8 = 1
+priv const PERMISSIONS: u8 = 2
+priv const SHORTCUT: u8 = 3
+priv const READY: u8 = 4
+
+@repr(C)
+@derive(Copy)
+pub struct Wizard {
+    step: u8 = WELCOME
+    position: u8 = 0
+    last: u8 = READY
+    forward: bool = true
+    skipped: bool = false
+    restore: bool = false
+}
+
+@export("onda_open_setup")
+pub fn open_setup(mut w: Wizard, repair: bool, rerun: bool, completed: bool, shown: bool, permissions: bool) {
+    w = Wizard {}
+    w.restore = (rerun && (completed || shown)) || (repair && completed)
+    if repair {
+        w.step = PERMISSIONS
+        w.last = 0
+    } else if !permissions { w.last -= 1 }
+}
+
+@export("onda_setup_hint")
+pub fn setup_hint(step: u8, repair: bool, language: bool, microphone: bool, trusted: bool,
+                  skipped: bool, needs_access: bool) -> u8 {
+    if step == LANGUAGE && !language { return 1 }
+    if step == PERMISSIONS && !repair {
+        if !microphone { return 2 }
+        if !trusted && !skipped { return 3 }
+    }
+    // Clipboard output cannot substitute for a shortcut's own permission.
+    if step == SHORTCUT && needs_access && !trusted { return 4 }
+    0
+}
+
+@export("onda_navigate")
+pub fn navigate(mut w: Wizard, forward: bool, blocked: bool) -> u8 {
+    if forward {
+        if blocked { return 0 }
+        if w.last == 0 { return 4 }
+        if w.position == w.last { return 3 }
+    } else if w.position == 0 { return 0 }
+    let leaving = w.step
+    w.forward = forward
+    w.position = if forward { w.position + 1 } else { w.position - 1 }
+    w.step = w.position
+    if w.last < READY && w.step >= PERMISSIONS { w.step += 1 }
+    if !forward { return 1 }
+    if leaving == LANGUAGE { return 1 }
+    if w.step == READY { return 2 }
+    0
+}
+
+// Never start an unapproved download on an early close.
+@export("onda_close_setup")
+pub fn close_setup(mut completed: bool, restore: bool, downloaded: bool, loaded: bool, busy: bool) -> bool {
+    if completed { return false }
+    completed = restore
+    downloaded && !loaded && !busy
+}
+
+@export("onda_setup_guidance")
+pub fn guidance(pending: bool, complete: bool, declined: bool) -> u8 {
+    if declined { return 3 }
+    if pending { return 1 }
+    if complete { 0 } else { 2 }
+}
+
+@export("onda_missing_permission")
+pub fn missing_permission(denied: bool, trusted: bool, needed: bool) -> u8 {
+    if denied { return 1 }
+    if needed && !trusted { return 2 }
+    0
+}
+
+test "setup skips unavailable permissions in both directions" {
+    let w = Wizard {}
+    open_setup(mut w, false, true, false, true, false)
+    assert w.restore && w.last == 3
+    assert navigate(mut w, true, false) == 0
+    assert navigate(mut w, true, true) == 0 && w.step == LANGUAGE
+    assert navigate(mut w, true, false) == 1 && w.step == SHORTCUT
+    assert navigate(mut w, false, false) == 1 && w.step == LANGUAGE
+    open_setup(mut w, true, false, true, true, true)
+    assert setup_hint(w.step, true, false, false, false, false, true) == 0
+    assert navigate(mut w, true, false) == 4 && w.step == PERMISSIONS
+}

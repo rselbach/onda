@@ -1,13 +1,12 @@
-//! Fireworks AI: its curated models, request body, and model listing.
+//! Fireworks AI: its curated models and model listing.
 //!
 //! The chat API follows OpenAI's shape, so [`super::parse_response`] reads
 //! its replies. Listing models needs the API key.
 
-use serde::Serialize;
 use serde_json::Value;
 
 use super::catalog::CleanupModel;
-use super::openrouter::{ChatMessage, CleanupError};
+use super::openrouter::CleanupError;
 
 /// Chat-completions endpoint.
 pub const ENDPOINT: &str = "https://api.fireworks.ai/inference/v1/chat/completions";
@@ -44,17 +43,6 @@ pub fn resolve_model(stored: Option<&str>) -> CleanupModel {
 /// The slug without the path every Fireworks-hosted model shares.
 pub(super) fn short_id(slug: &str) -> &str {
     slug.strip_prefix(MODEL_PREFIX).unwrap_or(slug)
-}
-
-/// The Fireworks chat body. Opaque; only serialized.
-#[derive(Debug, Clone, PartialEq, Serialize)]
-pub(super) struct Body {
-    pub(super) model: String,
-    pub(super) messages: [ChatMessage; 2],
-    pub(super) stream: bool,
-    pub(super) temperature: u8,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub(super) reasoning_effort: Option<&'static str>,
 }
 
 /// The listing URL for one page.

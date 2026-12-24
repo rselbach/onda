@@ -1,12 +1,11 @@
-//! DeepSeek's chat requests and authenticated model listing.
+//! DeepSeek's catalog and authenticated model listing.
 //!
 //! API contract: <https://api-docs.deepseek.com/api/create-chat-completion/>.
 
-use serde::Serialize;
 use serde_json::Value;
 
 use super::catalog::CleanupModel;
-use super::openrouter::{ChatMessage, CleanupError};
+use super::openrouter::CleanupError;
 
 pub(super) const ENDPOINT: &str = "https://api.deepseek.com/chat/completions";
 pub(super) const MODELS_ENDPOINT: &str = "https://api.deepseek.com/models";
@@ -26,21 +25,6 @@ pub(super) fn resolve_model(stored: Option<&str>) -> CleanupModel {
         .find(|model| model.slug == slug)
         .cloned()
         .unwrap_or_else(|| CleanupModel::custom(slug))
-}
-
-#[derive(Debug, Clone, PartialEq, Serialize)]
-pub(super) struct Body {
-    pub(super) model: String,
-    pub(super) messages: [ChatMessage; 2],
-    pub(super) stream: bool,
-    pub(super) temperature: u8,
-    pub(super) thinking: Thinking,
-}
-
-#[derive(Debug, Clone, PartialEq, Serialize)]
-#[serde(tag = "type", rename_all = "lowercase")]
-pub(super) enum Thinking {
-    Disabled,
 }
 
 pub(super) fn parse_models(json: &Value) -> Result<Vec<CleanupModel>, CleanupError> {

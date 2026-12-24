@@ -2,12 +2,14 @@
 
 Onda dictates into the active app on macOS and Linux.
 
-The [Blood desktop](desktop/main.blood) owns the window loop, navigation,
-onboarding, settings and history. Both hosts use the same
-[Blood dictation code](crates/onda-domain/blood) for shortcut gestures, voice
-detection, preview stabilization, replacements and transcript formatting.
-Rust coordinates recording, recognition, downloads and storage. AppKit and
-GTK handle platform services such as the tray, permissions and secure input.
+The [Blood desktop](desktop/main.blood) owns the windows and rendering.
+The [shared Blood core](crates/onda-domain/blood) handles shortcut gestures,
+session decisions, transcript processing, provider requests, settings defaults,
+history retention, model selection and progress. The Rust host passes snapshots
+and borrowed buffers through a C ABI. It runs the audio and inference workers,
+performs network and disk I/O, and applies the actions Blood returns.
+AppKit and GTK handle platform services such as the tray, permissions and
+secure input.
 
 Install [Blood 0.0.22](https://github.com/anomalyco/blood/releases/tag/v0.0.22)
 and put `blood` on PATH for all builds, including Cargo and the CLI.

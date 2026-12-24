@@ -1,0 +1,150 @@
+namespace dictation
+
+// Entries arrive newest first. The host supplies timestamp comparisons
+// and never exposes transcript contents or filesystem paths to pruning.
+@repr(C)
+@derive(Copy)
+pub struct Retention {
+    entries: u64
+    recordings: u64
+    bytes: u64
+    exhausted: bool
+}
+
+priv const KEEP: u8 = 0
+priv const STRIP: u8 = 1
+priv const DELETE: u8 = 2
+
+@export("onda_retain")
+pub fn retain(mut room: Retention, expired: bool, exempt: bool, recorded: bool, size: u64) -> u8 {
+    if !exempt && (expired || room.entries == 0) { return DELETE }
+    if room.entries > 0 { room.entries -= 1 }
+    if !recorded { return KEEP }
+    // Once the first recording won't fit, discard every older recording,
+    // even if a smaller recording would fit. A just-saved entry always
+    // survives but still consumes space. Subtraction avoids overflow.
+    if !exempt && (room.exhausted || room.recordings == 0 || size > room.bytes) {
+        room.exhausted = true
+        return STRIP
+    }
+    if room.recordings > 0 { room.recordings -= 1 }
+    if size > room.bytes {
+        room.bytes = 0
+        room.exhausted = true
+    } else { room.bytes -= size }
+    KEEP
+}
+
+@export("onda_history_page")
+pub fn history_page(stored: bool, matches: bool, enabled: bool) -> u8 {
+    if !stored { return if enabled { 1 } else { 2 } }
+    if !matches { return 3 }
+    0
+}
+
+@export("onda_history_search")
+pub fn search(query: [u8], displayed: [u8], original: [u8], application: [u8]) -> bool {
+    let terms = std.text.from_utf8_slice(query) ?? return false
+    let text = std.text.from_utf8_slice(displayed) ?? return false
+    let raw = std.text.from_utf8_slice(original) ?? return false
+    let app = std.text.from_utf8_slice(application) ?? return false
+    for term in terms.split_whitespace() {
+        if !text.contains(term) && !raw.contains(term) && !app.contains(term) { return false }
+    }
+    true
+}
+
+@export("onda_history_menu")
+pub fn history_menu(original: bool, recorded: bool, mut items: [u8]) -> u64 {
+    if items.len() < 6 { return 0 }
+    items[0] = 0 // Copy
+    let i: u64 = 1
+    if original {
+        items[i] = 1 // Copy original
+        i += 1
+    }
+    if recorded {
+        items[i] = 2 // Play
+        items[i+1] = 3 // Reveal
+        i += 2
+    }
+    items[i] = 4 // Divider
+    items[i+1] = 5 // Delete
+    i + 2
+}
+
+test "history budgets never wrap or discard a newly saved transcript" {
+    let room = Retention { entries: 3, recordings: 2, bytes: 40, exhausted: false }
+    assert retain(mut room, true, true, true, std.u64.MAX) == KEEP
+    assert retain(mut room, false, false, true, 1) == STRIP
+    assert retain(mut room, false, false, false, 0) == KEEP
+    assert retain(mut room, false, false, false, 0) == DELETE
+}
+
+test "a search may match across the original, edited transcript and application" {
+    assert search("troy barnes greendale", "barnes", "troy", "greendale")
+    assert !search("troy abed", "barnes", "troy", "greendale")
+}
+
+// A mutation invalidates both lists. Each list also has a sequence
+// number so the most recent request wins within one generation.
+@repr(C)
+@derive(Copy)
+pub struct Reads {
+    generation: u64 = 0
+    recent: u64 = 0
+    page: u64 = 0
+    current: bool = false
+}
+
+@export("onda_history_changed")
+pub fn history_changed(mut r: Reads) {
+    r.generation += 1
+    r.current = false
+}
+
+@export("onda_history_read")
+pub fn history_read(mut r: Reads, recent: bool) -> u64 {
+    if recent {
+        r.recent += 1
+        return r.recent
+    }
+    r.current = false
+    r.page += 1
+    r.page
+}
+
+@export("onda_history_recent")
+pub fn history_recent(mut r: Reads, generation: u64, read: u64) -> bool {
+    r.generation == generation && r.recent == read
+}
+
+// A prune actually changed the store even if the page request has
+// since been superseded. Only the matching post-prune read is current.
+@export("onda_history_loaded")
+pub fn history_loaded(mut r: Reads, generation: u64, read: u64, pruned: bool, success: bool) -> bool {
+    let accept = r.generation == generation && r.page == read
+    if pruned { history_changed(mut r) }
+    if accept { r.current = success }
+    accept
+}
+
+@export("onda_change_retention")
+pub fn change_retention(current: bool, enabled: bool, same: bool) -> bool {
+    current && enabled && !same
+}
+
+test "only the latest successful read may authorize pruning" {
+    let r = Reads {}
+    let menu_id = history_read(mut r, true)
+    let old = history_read(mut r, false)
+    let latest = history_read(mut r, false)
+    assert history_loaded(mut r, 0, latest, false, true)
+    assert !history_loaded(mut r, 0, old, false, false) && r.current
+    assert !history_loaded(mut r, 0, old, true, true)
+    assert !history_recent(mut r, 0, menu_id)
+    assert !change_retention(r.current, true, false)
+    let next = history_read(mut r, false)
+    assert history_loaded(mut r, 1, next, true, true)
+    assert r.generation == 2 && change_retention(r.current, true, false)
+}

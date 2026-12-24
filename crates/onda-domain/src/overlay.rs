@@ -79,33 +79,22 @@ pub enum NoticeTick {
     Cleared,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum SessionStage {
-    Recording,
-    Processing(ProcessingStage),
-}
-
 #[derive(Debug, Clone, PartialEq, Eq)]
 struct ActiveNotice {
     notice: Notice,
     expires_at: MonoTime,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
-enum Panel {
-    Hidden,
-    Session {
-        stage: SessionStage,
-        notice: Option<ActiveNotice>,
-    },
-    // up only for a notice: no session, or the session ended under it
-    NoticeOnly(ActiveNotice),
-}
+const HIDDEN: u8 = 0;
+const RECORDING: u8 = 1;
+const TRANSCRIBING: u8 = 2;
+const REFINING: u8 = 3;
 
 /// Recording overlay state.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Overlay {
-    panel: Panel,
+    stage: u8,
+    notice: Option<ActiveNotice>,
     levels: WaveformHistory,
     preview: String,
     silent: bool,
@@ -123,7 +112,8 @@ impl Overlay {
     /// A hidden overlay.
     pub fn new() -> Self {
         Self {
-            panel: Panel::Hidden,
+            stage: HIDDEN,
+            notice: None,
             levels: WaveformHistory::new(),
             preview: String::new(),
             silent: false,
@@ -136,13 +126,10 @@ impl Overlay {
     /// preview, labels, silent flag, target app, input device, and drops any
     /// notice without reporting it cleared.
     pub fn show_recording(&mut self, target_app: Option<String>, input_device: Option<String>) {
+        crate::blood::onda_panel(&mut self.stage, RECORDING);
         self.reset();
         self.target_app = target_app;
         self.input_device = input_device;
-        self.panel = Panel::Session {
-            stage: SessionStage::Recording,
-            notice: None,
-        };
     }
 
     /// The session entered Transcribing (OVL-10, OVL-11a).
@@ -151,37 +138,24 @@ impl Overlay {
     /// or a provisional recording stopped before confirmation) resets and
     /// shows the overlay directly in processing mode with `target_app`.
     pub fn enter_transcribing(&mut self, target_app: Option<String>) -> TranscribingEntry {
-        match &mut self.panel {
-            Panel::Session {
-                stage: stage @ SessionStage::Recording,
-                ..
-            } => {
-                *stage = SessionStage::Processing(ProcessingStage::Transcribing);
+        match crate::blood::onda_panel(&mut self.stage, TRANSCRIBING) {
+            1 => {
+                self.reset();
+                self.target_app = target_app;
+                TranscribingEntry::Direct
+            }
+            2 => {
                 self.silent = false;
                 TranscribingEntry::FromRecording
             }
-            Panel::Session {
-                stage: SessionStage::Processing(_),
-                ..
-            } => TranscribingEntry::AlreadyProcessing,
-            Panel::Hidden | Panel::NoticeOnly(_) => {
-                self.reset();
-                self.target_app = target_app;
-                self.panel = Panel::Session {
-                    stage: SessionStage::Processing(ProcessingStage::Transcribing),
-                    notice: None,
-                };
-                TranscribingEntry::Direct
-            }
+            _ => TranscribingEntry::AlreadyProcessing,
         }
     }
 
     /// Cleanup started: the label becomes "Refining..." (CLN-3). Ignored
     /// without a session.
     pub fn enter_refining(&mut self) {
-        if let Panel::Session { stage, .. } = &mut self.panel {
-            *stage = SessionStage::Processing(ProcessingStage::Refining);
-        }
+        crate::blood::onda_panel(&mut self.stage, REFINING);
     }
 
     /// Adds a microphone level, keeping the last
@@ -209,13 +183,7 @@ impl Overlay {
     /// The session ended. The panel hides now, or when the notice on it
     /// clears (OVL-13).
     pub fn end_session(&mut self) {
-        let Panel::Session { notice, .. } = &mut self.panel else {
-            return;
-        };
-        self.panel = match notice.take() {
-            Some(active) => Panel::NoticeOnly(active),
-            None => Panel::Hidden,
-        };
+        crate::blood::onda_panel(&mut self.stage, HIDDEN);
         self.target_app = None;
     }
 
@@ -224,102 +192,93 @@ impl Overlay {
     /// live content (OVL-13); otherwise the panel comes up just for it
     /// (OVL-14).
     pub fn show_notice(&mut self, notice: Notice, now: MonoTime) {
-        let active = ActiveNotice {
+        if self.stage == HIDDEN {
+            self.reset();
+        }
+        self.notice = Some(ActiveNotice {
             notice,
             expires_at: now + NOTICE_DURATION,
-        };
-        match &mut self.panel {
-            Panel::Session { notice, .. } => *notice = Some(active),
-            Panel::Hidden | Panel::NoticeOnly(_) => {
-                self.reset();
-                self.panel = Panel::NoticeOnly(active);
-            }
-        }
+        });
     }
 
     /// Clears an expired notice, hiding a panel that was up only for it.
     pub fn tick(&mut self, now: MonoTime) -> NoticeTick {
-        match &mut self.panel {
-            Panel::Session { notice, .. }
-                if notice.as_ref().is_some_and(|n| now >= n.expires_at) =>
-            {
-                *notice = None;
-                NoticeTick::Cleared
-            }
-            Panel::NoticeOnly(active) if now >= active.expires_at => {
-                self.panel = Panel::Hidden;
-                NoticeTick::Cleared
-            }
-            Panel::Hidden | Panel::Session { .. } | Panel::NoticeOnly(_) => NoticeTick::Unchanged,
+        if self
+            .notice_deadline()
+            .is_some_and(|deadline| now >= deadline)
+        {
+            self.notice = None;
+            NoticeTick::Cleared
+        } else {
+            NoticeTick::Unchanged
         }
     }
 
     /// When the shell should next call [`Overlay::tick`].
     pub fn notice_deadline(&self) -> Option<MonoTime> {
-        self.active_notice().map(|n| n.expires_at)
+        self.notice.as_ref().map(|n| n.expires_at)
     }
 
     /// A notice is on screen (keeps the download overlay away, OVL-18).
     pub fn has_notice(&self) -> bool {
-        self.active_notice().is_some()
+        self.notice.is_some()
     }
 
     /// The overlay view model. `clock` is shown only while recording.
     pub fn view(&self, clock: Option<&ClockDisplay>) -> OverlayView {
-        let (visible, stage, notice) = match &self.panel {
-            Panel::Hidden => (false, None, None),
-            Panel::Session { stage, notice } => (true, Some(*stage), notice.as_ref()),
-            Panel::NoticeOnly(active) => (true, None, Some(active)),
-        };
-        let content = match (notice, stage) {
-            (Some(active), _) => OverlayContent::Notice(active.notice.clone()),
-            (None, Some(SessionStage::Processing(processing))) => OverlayContent::Processing {
-                label: processing.label(),
+        let mut view = crate::blood::PanelView::default();
+        crate::blood::onda_panel_view(
+            self.stage,
+            self.has_notice(),
+            self.silent,
+            !self.preview.is_empty(),
+            &mut view,
+        );
+        let content = match view.content {
+            1 => {
+                OverlayContent::Notice(self.notice.as_ref().expect("active notice").notice.clone())
+            }
+            2 | 3 => OverlayContent::Processing {
+                label: if view.content == 2 {
+                    ProcessingStage::Transcribing
+                } else {
+                    ProcessingStage::Refining
+                }
+                .label(),
                 preview: (!self.preview.is_empty()).then(|| self.preview.clone()),
             },
-            (None, _) if self.silent => OverlayContent::SilentMicrophone {
+            4 => OverlayContent::SilentMicrophone {
                 title: silent_mic_title(self.input_device.as_deref()),
                 message: SILENT_MIC_BODY,
             },
-            (None, _) if !self.preview.is_empty() => OverlayContent::Preview {
+            5 => OverlayContent::Preview {
                 text: self.preview.clone(),
                 levels: self.levels.levels(),
             },
-            (None, _) => OverlayContent::Waveform {
+            _ => OverlayContent::Waveform {
                 levels: self.levels.levels(),
             },
         };
-        let trailing = match (notice, stage) {
-            (None, Some(SessionStage::Recording)) => Some(TrailingControls {
-                clock: clock.cloned(),
-            }),
-            (None, Some(SessionStage::Processing(_))) => Some(TrailingControls { clock: None }),
-            (Some(_), _) | (None, None) => None,
-        };
-        // OVL-6, OUT-12: a session shows its target, else the frontmost app;
-        // a panel up only for a notice stands in for no app
-        let icon = match (&self.panel, &self.target_app) {
-            (Panel::Session { .. }, Some(app)) => OverlayIcon::App(app.clone()),
-            (Panel::Session { .. }, None) => OverlayIcon::FrontmostApp,
-            (Panel::NoticeOnly(_) | Panel::Hidden, _) => OverlayIcon::None,
+        let trailing = view.controls.then(|| TrailingControls {
+            clock: clock.filter(|_| view.clock).cloned(),
+        });
+        let icon = if view.icon {
+            self.target_app
+                .clone()
+                .map_or(OverlayIcon::FrontmostApp, OverlayIcon::App)
+        } else {
+            OverlayIcon::None
         };
         OverlayView {
-            visible,
+            visible: view.visible,
             icon,
             content,
             trailing,
         }
     }
 
-    fn active_notice(&self) -> Option<&ActiveNotice> {
-        match &self.panel {
-            Panel::Session { notice, .. } => notice.as_ref(),
-            Panel::NoticeOnly(active) => Some(active),
-            Panel::Hidden => None,
-        }
-    }
-
     fn reset(&mut self) {
+        self.notice = None;
         self.levels.reset();
         self.preview.clear();
         self.silent = false;

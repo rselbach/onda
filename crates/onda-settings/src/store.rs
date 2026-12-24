@@ -15,6 +15,7 @@ use onda_domain::languages::{
 };
 use onda_domain::messages::UserMessage;
 use onda_domain::models::{Catalog, ModelId};
+use onda_domain::preferences::Preferences;
 use onda_domain::replacements::{ReplacementRule, decode_rules};
 use onda_domain::routing::default_model;
 use onda_domain::types::{ActivationMode, HistoryRetention, OutputMode};
@@ -46,7 +47,7 @@ pub struct Settings {
 #[derive(Default)]
 struct CachedSettings {
     values: Map<String, Value>,
-    readable: bool,
+    preferences: Preferences,
 }
 
 /// Consistent read-only view over the in-memory settings cache while its lock
@@ -96,7 +97,7 @@ impl SettingsRead<'_> {
 
     /// Where transcripts go.
     pub fn output_mode(&self) -> OutputMode {
-        self.enum_value()
+        self.0.preferences.output()
     }
 
     /// The dictation shortcut.
@@ -112,58 +113,37 @@ impl SettingsRead<'_> {
 
     /// How the hotkey starts and stops recording.
     pub fn activation_mode(&self) -> ActivationMode {
-        self.enum_value()
+        self.0.preferences.activation()
     }
 
     /// "Pause media while recording".
     pub fn pause_media_during_recording(&self) -> bool {
-        self.bool(Key::PauseMediaDuringRecording, false)
+        self.0.preferences.pause
     }
 
     /// Whether Linux pastes with Ctrl+Shift+V.
     pub fn terminal_paste_shortcut(&self) -> bool {
-        self.bool(Key::TerminalPasteShortcut, false)
+        self.0.preferences.terminal
     }
 
     /// Start/stop cues.
     pub fn sound_feedback_enabled(&self) -> bool {
-        self.bool(Key::SoundFeedbackEnabled, true)
+        self.0.preferences.sounds
     }
 
     /// Whether history is saved.
     pub fn history_enabled(&self) -> bool {
-        if !self.0.readable {
-            return false;
-        }
-        match self.0.values.get(Key::HistoryEnabled.as_str()) {
-            None => true,
-            Some(Value::Bool(enabled)) => *enabled,
-            Some(_) => {
-                tracing::warn!(key = %Key::HistoryEnabled, "expected a boolean; history is off");
-                false
-            }
-        }
+        self.0.preferences.save
     }
 
     /// Whether history keeps audio recordings.
     pub fn history_keeps_audio(&self) -> bool {
-        self.bool(Key::HistoryKeepsAudio, false)
+        self.0.preferences.audio
     }
 
     /// How long history is kept.
     pub fn history_retention(&self) -> HistoryRetention {
-        if !self.0.readable {
-            return HistoryRetention::Forever;
-        }
-        let Some(raw) = self.0.values.get(Key::HistoryRetention.as_str()) else {
-            return HistoryRetention::default();
-        };
-        raw.as_str()
-            .and_then(HistoryRetention::from_setting)
-            .unwrap_or_else(|| {
-                tracing::warn!(key = %Key::HistoryRetention, "unrecognized value; keeping all history");
-                HistoryRetention::Forever
-            })
+        self.0.preferences.retention()
     }
 
     /// Instant-replacement rules.
@@ -182,18 +162,12 @@ impl SettingsRead<'_> {
 
     /// "Post-process transcripts".
     pub fn post_processing_enabled(&self) -> bool {
-        self.bool(Key::PostProcessingEnabled, false)
+        self.0.preferences.cleanup
     }
 
     /// Configured cleanup provider, if readable.
     pub fn cleanup_provider(&self) -> Option<CleanupProvider> {
-        if !self.0.readable {
-            return None;
-        }
-        match self.0.values.get(Key::CleanupProvider.as_str()) {
-            None => Some(CleanupProvider::default()),
-            Some(id) => id.as_str().and_then(CleanupProvider::from_id),
-        }
+        self.0.preferences.provider()
     }
 
     /// The resolved cleanup model for `provider`.
@@ -215,17 +189,17 @@ impl SettingsRead<'_> {
 
     /// `onboardingCompleted`.
     pub fn onboarding_completed(&self) -> bool {
-        self.bool(Key::OnboardingCompleted, false)
+        self.0.preferences.completed
     }
 
     /// `didShowFirstRunSetup`.
     pub fn did_show_first_run_setup(&self) -> bool {
-        self.bool(Key::DidShowFirstRunSetup, false)
+        self.0.preferences.shown
     }
 
     /// Whether first-run onboarding is pending.
     pub fn first_run_pending(&self) -> bool {
-        !self.onboarding_completed() && !self.did_show_first_run_setup()
+        self.0.preferences.pending
     }
 
     /// The `old->new` key of the last model-migration notice shown.
@@ -253,35 +227,52 @@ impl SettingsRead<'_> {
             }
         }
     }
-
-    fn bool(&self, key: Key, default: bool) -> bool {
-        match self.raw(key) {
-            None => default,
-            Some(Value::Bool(value)) => value,
-            Some(other) => {
-                wrong_type(key, &other);
-                default
-            }
-        }
-    }
-
-    fn enum_value<E: SettingEnum>(&self) -> E {
-        let Some(raw) = self.string(E::KEY) else {
-            return E::default();
-        };
-        E::from_setting(&raw).unwrap_or_else(|| {
-            tracing::warn!(key = %E::KEY, "unrecognized value; using the default");
-            E::default()
-        })
-    }
 }
 
 impl CachedSettings {
     fn from_read(stored: Option<Map<String, Value>>) -> Self {
+        let readable = stored.is_some();
+        let values = stored.unwrap_or_default();
+        let preferences = Self::resolve(&values, readable);
         Self {
-            readable: stored.is_some(),
-            values: stored.unwrap_or_default(),
+            values,
+            preferences,
         }
+    }
+
+    fn resolve(values: &Map<String, Value>, readable: bool) -> Preferences {
+        // Never send replacement rules, prompt text, or unknown keys to the
+        // scalar decoder. Bound its input even for a corrupt settings file.
+        let mut scalars = Map::new();
+        for key in [
+            Key::PauseMediaDuringRecording,
+            Key::TerminalPasteShortcut,
+            Key::SoundFeedbackEnabled,
+            Key::HistoryEnabled,
+            Key::HistoryKeepsAudio,
+            Key::PostProcessingEnabled,
+            Key::OnboardingCompleted,
+            Key::DidShowFirstRunSetup,
+            Key::OutputMode,
+            Key::HotkeyActivationMode,
+            Key::HistoryRetention,
+            Key::CleanupProvider,
+        ] {
+            if let Some(value) = values.get(key.as_str()) {
+                let scalar = match value {
+                    Value::Bool(_) => value.clone(),
+                    Value::String(text) if text.len() <= 64 => value.clone(),
+                    _ => Value::Null,
+                };
+                scalars.insert(key.to_string(), scalar);
+            }
+        }
+        let bytes = serde_json::to_vec(&scalars).expect("scalar settings encode as JSON");
+        Preferences::resolve(&bytes, readable)
+    }
+
+    fn invalidate(&mut self) {
+        self.preferences = Self::resolve(&self.values, false);
     }
 }
 
@@ -792,7 +783,7 @@ impl Settings {
     ) -> Result<Vec<Key>, SettingsError> {
         let changed = {
             let _file_lock = lock_file(&self.path)?;
-            let stored = reload(&self.path).inspect_err(|_| self.lock().readable = false)?;
+            let stored = reload(&self.path).inspect_err(|_| self.lock().invalidate())?;
             let corrupt = stored.is_none();
             *self.lock() = CachedSettings::from_read(stored.clone());
             let mut next = stored.unwrap_or_default();

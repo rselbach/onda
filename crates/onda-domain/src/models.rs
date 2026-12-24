@@ -11,6 +11,7 @@ use std::fmt;
 /// Stored as its string form in the `selectedModel` setting. Strings that do
 /// not parse are unknown or removed ids (DL-12, ASR-4).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
+#[repr(u8)]
 pub enum ModelId {
     /// `parakeet-tdt-v2`, English.
     ParakeetTdtV2,
@@ -28,6 +29,14 @@ pub enum ModelId {
 }
 
 impl ModelId {
+    pub(crate) fn handle(self) -> u8 {
+        self as u8 + 1
+    }
+
+    pub(crate) fn from_handle(id: u8) -> Option<Self> {
+        Self::ALL.get(usize::from(id.checked_sub(1)?)).copied()
+    }
+
     /// Every id, in catalog order.
     pub const ALL: [ModelId; 6] = [
         ModelId::ParakeetTdtV2,

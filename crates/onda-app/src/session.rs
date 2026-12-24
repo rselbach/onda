@@ -8,7 +8,10 @@
 //! (DICT-15), and cancelling frees the session at once while background
 //! inference finishes on its own (ARCH-10).
 
+#[allow(unsafe_code)]
+mod blood;
 mod cleanup;
+mod control;
 mod history;
 mod hotkeys;
 mod models;
@@ -20,6 +23,7 @@ use std::collections::HashSet;
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
+use control::{Active, Control};
 use jiff::Timestamp;
 use onda_asr::AsrError;
 use onda_domain::cleanup::CleanupOutcome;
@@ -35,7 +39,7 @@ use onda_domain::level::SilentMicDetector;
 use onda_domain::messages::{MessageClass, NoticeRateLimiter, RateLimitedNotice, UserMessage};
 use onda_domain::model_loads::ModelLoads;
 use onda_domain::model_selection::{
-    PendingSelection, SelectOutcome, load_failure_notification, reload_after_download, select_model,
+    PendingSelection, Reload, SelectOutcome, load_failure_notification, reload_plan, select_model,
 };
 use onda_domain::models::{Catalog, ModelFamily, ModelId};
 use onda_domain::non_dictation_ui::{self, DownloadOverlay, DownloadOverlayView, DownloadTracker};
@@ -569,23 +573,19 @@ impl Actor {
             Msg::DismissDownloadOverlay => self.download_overlay.dismiss(),
             Msg::MenuToggle => {
                 self.refresh_settings();
-                self.menu_toggle();
+                self.control(Control::Menu);
             }
             Msg::StartDictation => {
                 if matches!(self.phase, Phase::Idle) {
                     self.refresh_settings();
-                    self.menu_toggle();
                 }
+                self.control(Control::Begin);
             }
-            Msg::StopDictation => match self.phase {
-                Phase::Starting(_) => self.abort_start(),
-                Phase::Recording(_) => self.menu_toggle(),
-                _ => {}
-            },
-            Msg::Cancel => self.cancel(),
+            Msg::StopDictation => self.control(Control::End),
+            Msg::Cancel => self.control(Control::Escape),
             Msg::Retry => {
                 self.refresh_settings();
-                self.request_start(StartKind::Retry);
+                self.control(Control::Retry);
             }
             Msg::DiscardFailed => self.discard_failed(),
             Msg::DeliverLast => {
@@ -705,7 +705,7 @@ impl Actor {
                 read,
                 recent,
             } => {
-                if generation == self.ui.history.generation && read == self.ui.history.recent_read {
+                if self.ui.history.accepts_recent(generation, read) {
                     self.recent = recent;
                 }
             }
@@ -744,12 +744,10 @@ impl Actor {
             return;
         };
         self.on_hotkey(HotkeyEvent::ComboUp);
-        match (mode, &self.phase) {
-            (ActivationMode::Toggle, Phase::Starting(_)) => self.abort_start(),
-            (ActivationMode::Toggle, Phase::Recording(_)) => self.stop_with_tail(),
-            // A long Automatic press already stopped with the release tail.
-            (ActivationMode::Automatic, Phase::Recording(_)) => self.stop_without_tail(),
-            _ => {}
+        match mode {
+            ActivationMode::Toggle => self.control(Control::ToggleUp),
+            ActivationMode::Automatic => self.control(Control::AutomaticUp),
+            ActivationMode::Hold => {}
         }
     }
 
@@ -802,15 +800,14 @@ impl Actor {
     }
 
     fn apply_intent(&mut self, intent: PressIntent) {
-        match intent {
-            PressIntent::None => {}
-            PressIntent::Start { provisional } => {
-                self.request_start(StartKind::Record { provisional });
-            }
-            PressIntent::StopWithTail => self.stop_with_tail(),
-            PressIntent::Cancel => self.cancel(),
-            PressIntent::AbortPendingStart => self.abort_start(),
-        }
+        self.control(match intent {
+            PressIntent::None => return,
+            PressIntent::Start { provisional: true } => Control::Provisional,
+            PressIntent::Start { provisional: false } => Control::Hotkey,
+            PressIntent::StopWithTail => Control::Release,
+            PressIntent::Cancel => Control::Escape,
+            PressIntent::AbortPendingStart => Control::Abort,
+        });
     }
 
     fn snapshot(&self) -> SessionSnapshot {
@@ -825,52 +822,13 @@ impl Actor {
         !matches!(self.phase, Phase::Idle)
     }
 
-    fn menu_toggle(&mut self) {
-        // UI-9, DICT-21: menu starts are not provisional and stops have no tail
-        match self.phase {
-            Phase::Idle => self.request_start(StartKind::Record { provisional: false }),
-            Phase::Starting(_) | Phase::Aborting(_) => {}
-            Phase::Recording(_) => self.stop_without_tail(),
-            Phase::Transcribing(_) => self.cancel(),
-        }
-    }
-
     // --- starting (DICT-1..DICT-6, HOT-28..HOT-30, DICT-23) ---
 
     fn model_ready(&self) -> bool {
         !self.load_in_flight() && self.model_state == ModelState::Ready
     }
 
-    fn request_start(&mut self, kind: StartKind) {
-        if self.restarting {
-            tracing::info!("no dictation while Onda restarts to update");
-            return;
-        }
-        if !self.model_ready() {
-            // guidance shares the notice's 1.5 s rate limit (DICT-2)
-            if self.notify(match self.declined() {
-                true => UserMessage::ModelNotDownloaded,
-                false => UserMessage::ModelNotReady,
-            }) {
-                self.setup_guidance();
-            }
-            return;
-        }
-        match self.phase {
-            Phase::Transcribing(_) => {
-                self.notify(UserMessage::StillTranscribing);
-                return;
-            }
-            Phase::Starting(_) | Phase::Recording(_) => return,
-            Phase::Aborting(_) => {
-                self.resume_start(kind);
-                return;
-            }
-            Phase::Idle => {}
-        }
-        if kind == StartKind::Retry && self.failed_audio.is_none() {
-            return;
-        }
+    fn begin_check(&mut self, kind: StartKind) {
         // the new session owns the output (DICT-26, DICT-27)
         self.redelivery = None;
         let id = self.next_session();
@@ -896,20 +854,13 @@ impl Actor {
     // over when the start kind matches. dropped, it would leave the user
     // holding the key and speaking into nothing once the old start ends.
     fn resume_start(&mut self, kind: StartKind) {
-        let current_settings = self.settings.clone();
-        self.phase = match std::mem::replace(&mut self.phase, Phase::Idle) {
-            Phase::Aborting(mut starting) => match (starting.kind, kind) {
-                (StartKind::Record { .. }, StartKind::Record { provisional }) => {
-                    starting.kind = StartKind::Record { provisional };
-                    starting.settings = current_settings;
-                    Phase::Starting(starting)
-                }
-                (StartKind::Retry, StartKind::Retry) => {
-                    starting.settings = current_settings;
-                    Phase::Starting(starting)
-                }
-                _ => Phase::Aborting(starting),
-            },
+        let old = std::mem::replace(&mut self.phase, Phase::Idle);
+        self.phase = match old {
+            Phase::Aborting(mut starting) => {
+                starting.kind = kind;
+                starting.settings = self.settings.clone();
+                Phase::Starting(starting)
+            }
             other => other,
         };
     }
@@ -939,20 +890,27 @@ impl Actor {
             Phase::Aborting(starting) => (starting, true),
             _ => return,
         };
-        if let StartKind::Record { .. } = starting.kind
-            && report.microphone != MicrophonePermission::Granted
-        {
-            if self.notify(UserMessage::MicrophonePermissionRequired) {
-                self.setup_guidance();
+        let decision = blood::onda_checked(
+            starting.kind == StartKind::Retry,
+            report.microphone == MicrophonePermission::Granted,
+            aborted,
+            requires_accessibility(starting.settings.output_mode),
+            report.accessibility,
+        );
+        match decision {
+            1 | 2 => {
+                let message = if decision == 1 {
+                    UserMessage::MicrophonePermissionRequired
+                } else {
+                    UserMessage::AccessibilityPermissionRequired
+                };
+                if self.notify(message) {
+                    self.setup_guidance();
+                }
+                return;
             }
-            return;
-        }
-        // released while the prompt was up: stop silently (DICT-1 step 4)
-        if aborted {
-            return;
-        }
-        if !self.output_ready(&starting.settings, report.accessibility) {
-            return;
+            3 => {}
+            _ => return,
         }
         match starting.kind {
             StartKind::Retry => {
@@ -1249,8 +1207,7 @@ impl Actor {
     }
 
     fn end_tail(&mut self, id: SessionId) {
-        if !matches!(&self.phase, Phase::Transcribing(t) if t.head.id == id && matches!(t.stage, Stage::Tail { .. }))
-        {
+        if !self.accepts(id, Active::Tail) {
             return;
         }
         let Phase::Transcribing(transcribing) = std::mem::replace(&mut self.phase, Phase::Idle)
@@ -1370,12 +1327,12 @@ impl Actor {
     }
 
     fn decoded(&mut self, id: SessionId, result: Decoded, asr: (Instant, Instant)) {
-        let Some((head, audio, step)) = self.pipeline_mut(id) else {
-            return;
-        };
-        if !matches!(step, Step::Decoding { .. }) {
+        if !self.accepts(id, Active::Decoding) {
             return;
         }
+        let Some((head, audio, _)) = self.pipeline_mut(id) else {
+            return;
+        };
         head.timings.asr = Some(asr);
         let audio = audio.clone();
         match result {
@@ -1408,10 +1365,12 @@ impl Actor {
         // read before the cleanup await and used for delivery (DICT-16)
         let app_name = head.target.as_ref().and_then(|t| t.name.clone());
         let Some(provider) = settings.cleanup_provider.filter(|provider| {
-            settings.cleanup_enabled
-                && !raw.trim().is_empty()
-                && self.settings.cleanup_enabled
-                && self.settings.cleanup_provider == Some(*provider)
+            blood::onda_should_clean(
+                settings.cleanup_enabled,
+                self.settings.cleanup_enabled,
+                self.settings.cleanup_provider == Some(*provider),
+                raw.trim().is_empty(),
+            )
         }) else {
             self.cleaned_with(id, raw, CleanupOutcome::NotRun);
             return;
@@ -1437,6 +1396,9 @@ impl Actor {
     }
 
     fn cleaned(&mut self, id: SessionId, outcome: CleanupOutcome) {
+        if !self.accepts(id, Active::Cleaning) {
+            return;
+        }
         let Some((head, _, step)) = self.pipeline_mut(id) else {
             return;
         };
@@ -1513,6 +1475,9 @@ impl Actor {
         if saved {
             self.history_changed();
         }
+        if !self.accepts(id, Active::Saving) {
+            return;
+        }
         let Some((head, _, step)) = self.pipeline_mut(id) else {
             return;
         };
@@ -1531,11 +1496,10 @@ impl Actor {
             // a successful retry drops the kept audio (DICT-23)
             self.failed_audio = None;
         }
-        if text.is_empty() {
+        let decision = blood::onda_after_save(text.is_empty(), was_cleaned);
+        if decision != 1 {
             self.finish_logged();
-            // empty after a successful cleanup is a deliberate "scratch
-            // that" (DICT-17)
-            if !was_cleaned {
+            if decision == 2 {
                 self.notify(UserMessage::NoSpeechDetected);
             }
             return;
@@ -1567,8 +1531,7 @@ impl Actor {
 
     fn delivered(&mut self, id: Option<SessionId>, notices: Vec<UserMessage>) {
         if let Some(id) = id {
-            let delivering = matches!(self.pipeline_mut(id), Some((_, _, Step::Delivering { .. })));
-            if !delivering {
+            if !self.accepts(id, Active::Delivering) {
                 return;
             }
             self.finish_logged();
@@ -1884,22 +1847,14 @@ impl Actor {
                     "cannot select a model that is not downloaded"
                 );
             }
-            SelectOutcome::AlreadySelected if self.override_model.is_some() => {
-                // choosing the selection again ends the temporary override
-                // (ASR-8, DL-14)
+            SelectOutcome::AlreadySelected if self.override_model.is_none() => {}
+            outcome => {
                 self.override_model = None;
-                if explicit {
-                    self.cancel();
+                if outcome == SelectOutcome::Selected {
+                    self.ports.settings.set_selected_model(model);
+                    self.refresh_settings();
+                    self.end_declined();
                 }
-                self.start_load(true);
-            }
-            SelectOutcome::AlreadySelected => {}
-            SelectOutcome::Selected => {
-                self.ports.settings.set_selected_model(model);
-                self.refresh_settings();
-                self.override_model = None;
-                self.end_declined();
-                // an explicit change cancels a running session (ASR-8)
                 if explicit {
                     self.cancel();
                 }
@@ -1910,18 +1865,23 @@ impl Actor {
 
     // ASR-9: clear the temporary override, then load the selection
     fn reload_after_download(&mut self, model: ModelId) {
-        let target = if model == self.settings.selected_model {
-            self.settings.selected_model
-        } else {
-            self.desired_model()
-        };
-        if reload_after_download(model, target.as_str(), self.load_in_flight()) {
-            if model == self.settings.selected_model {
-                self.override_model = None;
+        match reload_plan(
+            model,
+            self.settings.selected_model,
+            self.desired_model(),
+            matches!(self.phase, Phase::Idle),
+            self.load_in_flight(),
+        ) {
+            Reload::Ignore => return,
+            Reload::Defer => {
+                self.reload_when_idle = Some(model);
+                return;
             }
-            self.loads.announce();
-            self.start_load(false);
+            Reload::Selected => self.override_model = None,
+            Reload::Fallback => {}
         }
+        self.loads.announce();
+        self.start_load(false);
     }
 
     fn download_finished(&mut self, model: ModelId) {
@@ -1930,19 +1890,7 @@ impl Actor {
             self.downloaded.push(model);
         }
         self.loads.download_ended(model);
-        match self.phase {
-            // the engine is in use, or about to be; the reload waits for the
-            // session to end, as a "Download & Use" does (DICT-29)
-            Phase::Starting(_)
-            | Phase::Aborting(_)
-            | Phase::Recording(_)
-            | Phase::Transcribing(_) => {
-                if model == self.settings.selected_model || model == self.desired_model() {
-                    self.reload_when_idle = Some(model);
-                }
-            }
-            Phase::Idle => self.reload_after_download(model),
-        }
+        self.reload_after_download(model);
         let idle = matches!(self.phase, Phase::Idle);
         if let Some(selected) = self.pending.download_finished(model, idle) {
             self.switch_model(selected, false);

@@ -1,0 +1,174 @@
+namespace dictation
+
+// Model handles are catalog positions plus one. Zero means no model.
+@repr(C)
+@derive(Copy)
+pub struct Loads {
+    running: u64
+    waiting: u8
+    announced: bool
+}
+
+@export("onda_load_announce")
+pub fn announce_load(mut state: Loads) {
+    state.waiting = 0
+    state.announced = true
+}
+
+@export("onda_load_start")
+pub fn start_load(mut state: Loads) {
+    state.waiting = 0
+    if state.running < std.u64.MAX { state.running += 1 }
+}
+
+@export("onda_load_finish")
+pub fn finish_load(mut state: Loads) {
+    if state.running == 0 { return }
+    state.running -= 1
+    if state.running == 0 { state.announced = false }
+}
+
+@export("onda_load_wait")
+pub fn wait_for_download(mut state: Loads, model: u8) {
+    state = Loads { running: 0, waiting: model, announced: false }
+}
+
+@export("onda_load_resume")
+pub fn resume_load(mut state: Loads, model: u8) -> bool {
+    if state.waiting == 0 || (model != 0 && state.waiting != model) { return false }
+    state.waiting = 0
+    true
+}
+
+// Ignore completions for superseded downloads. A completion during a
+// session stays pending until the idle transition confirms availability.
+@export("onda_select_completed")
+pub fn select_completed(mut pending: u8, finished: u8, idle: bool, cancelled: bool) -> u8 {
+    if finished != pending || (!idle && !cancelled) { return 0 }
+    pending = 0
+    if cancelled { 0 } else { finished }
+}
+
+@export("onda_progress")
+pub fn progress(published: f64, incoming: f64, elapsed: u64, interval: u64) -> f64 {
+    if incoming != incoming { return -1.0 }
+    let next = std.num.clamp(incoming, 0.0, 1.0)
+    if next < published || (next < 1.0 && elapsed < interval) { return -1.0 }
+    next
+}
+
+priv const ENGLISH: u8 = 1
+priv const ULTRA: u8 = 2
+priv const JAPANESE: u8 = 3
+priv const UNIFIED: u8 = 4
+priv const COHERE: u8 = 5
+priv const SYSTEM: u8 = 6
+
+priv fn route_order(auto: bool, greek: bool) -> [u8; 6] {
+    // Auto uses the system locale first, and omits Japanese-only TDT.
+    if auto {
+        [SYSTEM, ULTRA, ENGLISH, UNIFIED, COHERE, 0]
+    } else if greek {
+        [COHERE, ENGLISH, ULTRA, JAPANESE, UNIFIED, SYSTEM]
+    } else { [ENGLISH, ULTRA, JAPANESE, UNIFIED, COHERE, SYSTEM] }
+}
+
+@export("onda_model_routes")
+pub fn model_routes(auto: bool, greek: bool, available: u8, mut out: [u8]) -> u64 {
+    let count: u64 = 0
+    for model in route_order(auto, greek) {
+        if model != 0 && available & (1u8 << model) != 0 && count < out.len() {
+            out[count] = model
+            count += 1
+        }
+    }
+    count
+}
+
+// Retain a working model on a menu language switch, even when
+// another installed engine ranks higher in the recommendation list.
+@export("onda_menu_model")
+pub fn menu_model(auto: bool, greek: bool, current: u8, installed: u8, supported: u8) -> u8 {
+    let candidates = installed & supported
+    if current != 0 && candidates & (1u8 << current) != 0 { return current }
+    for model in route_order(auto, greek) {
+        if model != 0 && candidates & (1u8 << model) != 0 { return model }
+    }
+    0
+}
+
+// A selected model may be removed only when a replacement is installed.
+// Prefer a language match, then use the first model in download order.
+@export("onda_delete_model")
+pub fn delete_plan(model: u8, selected: bool, built_in: bool, installed: [u8], compatible: u8) -> u8 {
+    let found = false
+    let first: u8 = 0
+    let preferred: u8 = 0
+    for candidate in installed {
+        if candidate == model {
+            found = true
+            continue
+        }
+        if first == 0 { first = candidate }
+        if preferred == 0 && compatible & (1u8 << candidate) != 0 { preferred = candidate }
+    }
+    if built_in || !found { return 255 }
+    if !selected { return 0 }
+    if preferred != 0 { return preferred }
+    if first == 0 { 254 } else { first }
+}
+
+test "overlapping loads and unrelated completions cannot consume a download wait" {
+    let state = Loads { running: 0, waiting: 0, announced: false }
+    announce_load(mut state)
+    start_load(mut state)
+    start_load(mut state)
+    finish_load(mut state)
+    assert state.running == 1 && state.announced
+    wait_for_download(mut state, 2)
+    finish_load(mut state)
+    assert !resume_load(mut state, 1)
+    assert resume_load(mut state, 2)
+    assert !resume_load(mut state, 2)
+}
+
+@export("onda_select_model")
+pub fn select_model(installed: bool, selected: bool) -> u8 {
+    if !installed { return 0 }
+    if selected { 1 } else { 2 }
+}
+
+// A selected model takes precedence over a temporary fallback. A
+// completion during a session is re-evaluated against the selection
+// when the session releases the engine.
+@export("onda_reload")
+pub fn reload(finished: u8, selected: u8, desired: u8, idle: bool, busy: bool) -> u8 {
+    if finished != selected && finished != desired { return 0 }
+    if !idle { return 1 }
+    if busy { return 0 }
+    if finished == selected { 2 } else { 3 }
+}
+
+@export("onda_launch_model")
+pub fn launch_model(setup: bool, notice: bool, declined: bool, fallback: u8) -> u8 {
+    if setup { return 0 }
+    if notice { return 1 }
+    if !declined { return 2 }
+    if fallback == 0 { 3 } else { 4 }
+}
+
+// DL-4: retry transient failures three times. The host owns the
+// cancellable timer and the initial delay.
+@export("onda_retry_multiplier")
+pub fn retry_multiplier(retries: u32) -> u32 {
+    match retries { 0 => 1, 1 => 2, 2 => 4, _ => 0 }
+}
+
+test "a download cannot replace a busy engine or a newer selection" {
+    assert reload(ULTRA, ULTRA, SYSTEM, false, false) == 1
+    assert reload(ULTRA, COHERE, SYSTEM, true, false) == 0
+    assert reload(ULTRA, ULTRA, SYSTEM, true, true) == 0
+    assert reload(ULTRA, ULTRA, SYSTEM, true, false) == 2
+    assert reload(SYSTEM, ULTRA, SYSTEM, true, false) == 3
+    assert retry_multiplier(2) == 4 && retry_multiplier(3) == 0
+}

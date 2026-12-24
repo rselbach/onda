@@ -16,6 +16,7 @@ use onda_domain::types::HistoryRetention;
 use tokio::task::spawn_blocking;
 use uuid::Uuid;
 
+use super::blood;
 use super::{Actor, Msg, Task, UiMsg, blocking_send};
 use crate::events::Event;
 use crate::ports::{CopyOutcome, Delivery};
@@ -62,14 +63,7 @@ struct ViewKey {
 pub(super) struct HistoryState {
     entries: Vec<HistoryEntry>,
     entries_version: u64,
-    // bumped when a mutation starts or finishes, so a read begun earlier
-    // cannot overwrite the page or the menu with what it removed
-    pub(super) generation: u64,
-    pub(super) recent_read: u64,
-    // the latest page read; an earlier one landing after it is dropped
-    page_read: u64,
-    // only the latest successful read can authorize a retention change
-    entries_read: Option<(u64, u64)>,
+    reads: Reads,
     pub(super) query: String,
     pub(super) dialog: Option<HistoryDialog>,
     pub(super) error: Option<String>,
@@ -79,9 +73,20 @@ pub(super) struct HistoryState {
     built: Option<(ViewKey, HistoryPage)>,
 }
 
+// Shared with history.blood. The actor alone owns the state, worker
+// messages carry a generation and a read number, never a reference.
+#[derive(Default)]
+#[repr(C)]
+pub(super) struct Reads {
+    generation: u64,
+    recent: u64,
+    page: u64,
+    current: bool,
+}
+
 impl HistoryState {
-    fn entries_current(&self) -> bool {
-        self.entries_read == Some((self.generation, self.page_read))
+    pub(super) fn accepts_recent(&mut self, generation: u64, read: u64) -> bool {
+        blood::onda_history_recent(&mut self.reads, generation, read)
     }
 
     pub(super) fn cancel_retention_dialog(&mut self) {
@@ -95,7 +100,7 @@ impl Actor {
     /// Every history change: the menu and a visible History page re-read
     /// (HIS-10).
     pub(super) fn history_changed(&mut self) {
-        self.ui.history.generation += 1;
+        blood::onda_history_changed(&mut self.ui.history.reads);
         self.events.emit(Event::HistoryChanged);
         self.refresh_recent();
         if self.ui.is_visible(MainWindowSection::History) {
@@ -122,9 +127,8 @@ impl Actor {
 
     fn fetch_recent(&mut self, prune: Option<RetentionRequest>) {
         let history = self.ports.history.clone();
-        let generation = self.ui.history.generation;
-        self.ui.history.recent_read += 1;
-        let read = self.ui.history.recent_read;
+        let generation = self.ui.history.reads.generation;
+        let read = blood::onda_history_read(&mut self.ui.history.reads, true);
         tokio::spawn(blocking_send(self.messages.clone(), move || {
             if let Some(request) = prune {
                 match history.apply_retention(request, Timestamp::now()) {
@@ -145,10 +149,9 @@ impl Actor {
     pub(super) fn reload_history(&mut self, apply_retention: bool) {
         let history = self.ports.history.clone();
         let messages = self.messages.clone();
-        let generation = self.ui.history.generation;
-        self.ui.history.page_read += 1;
+        let generation = self.ui.history.reads.generation;
+        let read = blood::onda_history_read(&mut self.ui.history.reads, false);
         self.ui.history.cancel_retention_dialog();
-        let read = self.ui.history.page_read;
         tokio::spawn(async move {
             let loaded = spawn_blocking(move || {
                 let retained = match apply_retention {
@@ -178,14 +181,17 @@ impl Actor {
         retained: Result<bool, String>,
         result: Result<Vec<HistoryEntry>, String>,
     ) {
-        let stale = generation != self.ui.history.generation || read != self.ui.history.page_read;
+        let stale = !blood::onda_history_loaded(
+            &mut self.ui.history.reads,
+            generation,
+            read,
+            matches!(retained, Ok(true)),
+            result.is_ok(),
+        );
         match retained {
             Ok(false) => {}
-            // HIS-10: what retention removed leaves the menu too; bump
-            // generation so older menu/page reads cannot resurrect it,
-            // while keeping the post-retention entries read right after it.
+            // The menu must reflect a completed prune even for an old read.
             Ok(true) => {
-                self.ui.history.generation += 1;
                 self.events.emit(Event::HistoryChanged);
                 self.refresh_recent();
                 if stale && self.ui.is_visible(MainWindowSection::History) {
@@ -206,11 +212,9 @@ impl Actor {
             Ok(entries) => {
                 self.ui.history.entries = entries;
                 self.ui.history.entries_version += 1;
-                self.ui.history.entries_read = Some((self.ui.history.generation, read));
             }
             Err(error) => {
                 tracing::error!(%error, "could not read history");
-                self.ui.history.entries_read = None;
                 self.ui.history.error = Some(error);
             }
         }
@@ -220,7 +224,7 @@ impl Actor {
         &mut self,
         op: impl FnOnce(&dyn HistorySink) -> Result<(), String> + Send + 'static,
     ) {
-        self.ui.history.generation += 1;
+        blood::onda_history_changed(&mut self.ui.history.reads);
         self.ui.history.cancel_retention_dialog();
         let history = self.ports.history.clone();
         let messages = self.messages.clone();
@@ -243,10 +247,7 @@ impl Actor {
 
     // HIS-17: ask before a shorter retention deletes entries
     pub(super) fn set_history_retention(&mut self, retention: HistoryRetention) {
-        if !self.settings.history_enabled
-            || !self.ui.history.entries_current()
-            || retention == self.settings.history_retention
-        {
+        if !self.can_change_retention(retention) {
             return;
         }
         match retention_change_confirmation(&self.ui.history.entries, retention, Timestamp::now()) {
@@ -255,6 +256,14 @@ impl Actor {
             }
             None => self.apply_retention_setting(retention),
         }
+    }
+
+    fn can_change_retention(&self, retention: HistoryRetention) -> bool {
+        blood::onda_change_retention(
+            self.ui.history.reads.current,
+            self.settings.history_enabled,
+            retention == self.settings.history_retention,
+        )
     }
 
     fn apply_retention_setting(&mut self, retention: HistoryRetention) {
@@ -286,10 +295,7 @@ impl Actor {
     pub(super) fn confirm_history_dialog(&mut self) {
         match self.ui.history.dialog.take() {
             Some(HistoryDialog::Retention(retention, _)) => {
-                if self.settings.history_enabled
-                    && self.ui.history.entries_current()
-                    && retention != self.settings.history_retention
-                {
+                if self.can_change_retention(retention) {
                     self.apply_retention_setting(retention);
                 }
             }
@@ -392,7 +398,7 @@ impl Actor {
         let history = &self.ui.history;
         let key = ViewKey {
             entries: history.entries_version,
-            entries_current: history.entries_current(),
+            entries_current: history.reads.current,
             query: history.query.clone(),
             enabled: self.settings.history_enabled,
             keep_audio: self.settings.keep_audio,
@@ -411,7 +417,7 @@ impl Actor {
         }
         let view = history_page(HistoryInputs {
             entries: &history.entries,
-            entries_current: history.entries_current(),
+            entries_current: history.reads.current,
             query: &history.query,
             history_enabled: self.settings.history_enabled,
             keep_audio: self.settings.keep_audio,

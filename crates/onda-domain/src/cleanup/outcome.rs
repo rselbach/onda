@@ -137,15 +137,16 @@ pub fn start(
     raw: &str,
     stored_key: Option<&str>,
 ) -> CleanupStart {
-    if !enabled || raw.trim().is_empty() {
-        return CleanupStart::Skip(CleanupOutcome::NotRun);
-    }
-    if !provider.uses_key() {
-        return CleanupStart::Request(None);
-    }
-    match stored_key.map(ApiKey::new) {
-        Some(Ok(key)) => CleanupStart::Request(Some(key)),
-        Some(Err(_)) | None => CleanupStart::Skip(unavailable(provider)),
+    match crate::blood::onda_cleanup_start(
+        enabled,
+        raw.trim().is_empty(),
+        provider.uses_key(),
+        stored_key.is_some_and(|key| !key.trim().is_empty()),
+    ) {
+        0 => CleanupStart::Skip(CleanupOutcome::NotRun),
+        1 => CleanupStart::Request(None),
+        2 => CleanupStart::Request(stored_key.and_then(|key| ApiKey::new(key).ok())),
+        _ => CleanupStart::Skip(unavailable(provider)),
     }
 }
 
@@ -213,20 +214,36 @@ pub fn after_first_attempt(
             });
         }
     };
-    if prompt.custom().is_some() {
-        if cleaned.is_empty()
-            && let Err(violation) = check_guardrails(raw, &cleaned)
-        {
-            return CleanupStep::Done(CleanupOutcome::FellBack {
-                error: violation.to_string(),
-                notice: Some(CleanupNotice::UsedRawTranscript),
-            });
-        }
+    evaluate(raw, cleaned, prompt.custom().is_some(), false)
+}
+
+fn evaluate(raw: &str, cleaned: String, custom: bool, retry: bool) -> CleanupStep {
+    // An empty second answer is always reported using the original
+    // whitespace count, including for languages without word separators.
+    let violation = if retry && cleaned.is_empty() || custom && !cleaned.is_empty() {
+        None
+    } else {
+        check_guardrails(raw, &cleaned).err()
+    };
+    let action =
+        crate::blood::onda_cleanup_reply(custom, retry, cleaned.is_empty(), violation.is_none());
+    if action == 0 {
         return CleanupStep::Done(CleanupOutcome::Cleaned { text: cleaned });
     }
-    match check_guardrails(raw, &cleaned) {
-        Ok(()) => CleanupStep::Done(CleanupOutcome::Cleaned { text: cleaned }),
-        Err(violation) => CleanupStep::Retry(violation),
+    let reason = violation.unwrap_or_else(|| GuardrailViolation::Shrinkage {
+        raw_words: raw.split_whitespace().count(),
+        cleaned_words: 0,
+    });
+    if action == 1 {
+        return CleanupStep::Retry(reason);
+    }
+    CleanupStep::Done(fallback(reason.to_string()))
+}
+
+fn fallback(error: String) -> CleanupOutcome {
+    CleanupOutcome::FellBack {
+        error,
+        notice: Some(CleanupNotice::UsedRawTranscript),
     }
 }
 
@@ -241,24 +258,13 @@ pub fn after_retry(
     raw: &str,
     result: Result<String, CleanupError>,
 ) -> CleanupOutcome {
-    let fell_back = |error: String| CleanupOutcome::FellBack {
-        error,
-        notice: Some(CleanupNotice::UsedRawTranscript),
-    };
     let cleaned = match result {
         Ok(cleaned) => cleaned.trim().to_owned(),
-        Err(error) => return fell_back(error.describe(provider)),
+        Err(error) => return fallback(error.describe(provider)),
     };
-    if cleaned.is_empty() {
-        let violation = GuardrailViolation::Shrinkage {
-            raw_words: raw.split_whitespace().count(),
-            cleaned_words: 0,
-        };
-        return fell_back(violation.to_string());
-    }
-    match check_guardrails(raw, &cleaned) {
-        Ok(()) => CleanupOutcome::Cleaned { text: cleaned },
-        Err(violation) => fell_back(violation.to_string()),
+    match evaluate(raw, cleaned, false, true) {
+        CleanupStep::Done(outcome) => outcome,
+        CleanupStep::Retry(reason) => fallback(reason.to_string()),
     }
 }
 

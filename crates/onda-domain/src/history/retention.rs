@@ -55,36 +55,25 @@ pub fn plan_retention(
     exempt: Option<Uuid>,
 ) -> RetentionPlan {
     let cutoff = cutoff(now, retention);
-    let is_exempt = |entry: &HistoryEntry| Some(entry.id) == exempt;
+    let mut room = crate::blood::Retention::new(MAX_ENTRIES, MAX_AUDIO_RECORDINGS, MAX_AUDIO_BYTES);
     let mut plan = RetentionPlan::default();
-
     for entry in entries {
-        let expired = cutoff.is_some_and(|cutoff| entry.timestamp < cutoff);
-        let over_cap = plan.kept.len() >= MAX_ENTRIES;
-        match !is_exempt(entry) && (expired || over_cap) {
-            true => plan.delete.push(entry.clone()),
-            false => plan.kept.push(entry.clone()),
-        }
-    }
-
-    let mut recordings = 0usize;
-    let mut bytes = 0u64;
-    let mut budget_spent = false;
-    for entry in plan.kept.iter_mut().filter(|entry| entry.has_audio()) {
-        if !is_exempt(entry) {
-            budget_spent = budget_spent
-                || recordings >= MAX_AUDIO_RECORDINGS
-                || bytes.saturating_add(entry.audio_byte_count()) > MAX_AUDIO_BYTES;
-            if budget_spent {
+        let expired = cutoff.is_some_and(|limit| entry.timestamp < limit);
+        match crate::blood::onda_retain(
+            &mut room,
+            expired,
+            Some(entry.id) == exempt,
+            entry.has_audio(),
+            entry.audio_byte_count(),
+        ) {
+            2 => plan.delete.push(entry.clone()),
+            1 => {
                 plan.strip_audio.push(entry.clone());
-                *entry = entry.without_audio();
-                continue;
+                plan.kept.push(entry.without_audio());
             }
+            _ => plan.kept.push(entry.clone()),
         }
-        recordings += 1;
-        bytes = bytes.saturating_add(entry.audio_byte_count());
     }
-
     plan
 }
 

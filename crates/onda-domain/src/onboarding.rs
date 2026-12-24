@@ -174,13 +174,19 @@ pub struct CloseOutcome {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Onboarding {
     origin: OnboardingOrigin,
-    previously_completed: bool,
-    steps: Vec<OnboardingStep>,
-    // always indexes `steps`: it starts at 0 and moves one step at a time
-    position: usize,
-    navigating_forward: bool,
+    wizard: Wizard,
     language: Option<String>,
-    skipped_accessibility: bool,
+}
+
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
+#[repr(C)]
+pub(crate) struct Wizard {
+    step: u8,
+    position: u8,
+    last: u8,
+    forward: bool,
+    skipped: bool,
+    restore: bool,
 }
 
 impl Onboarding {
@@ -194,31 +200,23 @@ impl Onboarding {
         platform: Platform,
         catalog: &Catalog,
     ) -> Self {
-        let previously_completed = match origin {
-            OnboardingOrigin::Automatic => false,
-            OnboardingOrigin::RunSetupAgain => {
-                flags.onboarding_completed || flags.did_show_first_run_setup
-            }
-            OnboardingOrigin::TypingAccessLost => flags.onboarding_completed,
-        };
-        let steps = match origin {
-            OnboardingOrigin::TypingAccessLost => vec![OnboardingStep::Permissions],
-            OnboardingOrigin::Automatic | OnboardingOrigin::RunSetupAgain => {
-                OnboardingStep::on_platform(platform)
-            }
-        };
+        let mut wizard = Wizard::default();
+        crate::blood::onda_open_setup(
+            &mut wizard,
+            origin == OnboardingOrigin::TypingAccessLost,
+            origin == OnboardingOrigin::RunSetupAgain,
+            flags.onboarding_completed,
+            flags.did_show_first_run_setup,
+            platform.microphone_permission || platform.typing_permission.is_some(),
+        );
         Self {
             origin,
-            previously_completed,
-            steps,
-            position: 0,
-            navigating_forward: true,
+            wizard,
             language: stored_language.filter(|code| {
                 Language::from_code(code).is_some_and(|lang| {
                     !routes(catalog, LanguageSetting::Specific(lang)).is_empty()
                 })
             }),
-            skipped_accessibility: false,
         }
     }
 
@@ -229,7 +227,7 @@ impl Onboarding {
 
     /// Current step.
     pub fn step(&self) -> OnboardingStep {
-        self.steps[self.position]
+        OnboardingStep::ALL[usize::from(self.wizard.step)]
     }
 
     /// The selected language, if any.
@@ -245,71 +243,58 @@ impl Onboarding {
 
     /// The user chose "Use the clipboard instead".
     pub fn skipped_accessibility(&self) -> bool {
-        self.skipped_accessibility
+        self.wizard.skipped
     }
 
     /// Continue is enabled (ONB-4, ONB-6, ONB-7).
     pub fn can_continue(&self, env: &OnboardingEnv<'_>) -> bool {
-        self.continue_hint(env).is_none()
+        self.hint(env) == 0
     }
 
     /// Why Continue is disabled, or `None` when it is enabled.
     pub fn continue_hint(&self, env: &OnboardingEnv<'_>) -> Option<String> {
-        match self.step() {
-            OnboardingStep::Welcome | OnboardingStep::Ready => None,
-            OnboardingStep::Language => self
-                .language
-                .is_none()
-                .then(|| "Select a language to continue".to_owned()),
-            OnboardingStep::Permissions if self.permissions_only() => None,
-            OnboardingStep::Permissions => {
-                if env.microphone != MicrophonePermission::Granted {
-                    return Some("Microphone access is required for dictation".to_owned());
-                }
-                (!env.accessibility_granted && !self.skipped_accessibility)
-                    .then(|| env.privacy_naming.onboarding_hint().to_owned())
-            }
-            OnboardingStep::Hotkey => {
-                (env.hotkey_needs_accessibility && !env.accessibility_granted).then(|| {
-                    format!(
-                        "{} needs Typing Access — pick another hotkey",
-                        env.hotkey_display
-                    )
-                })
-            }
+        match self.hint(env) {
+            0 => None,
+            1 => Some("Select a language to continue".to_owned()),
+            2 => Some("Microphone access is required for dictation".to_owned()),
+            3 => Some(env.privacy_naming.onboarding_hint().to_owned()),
+            4 => Some(format!(
+                "{} needs Typing Access — pick another hotkey",
+                env.hotkey_display
+            )),
+            _ => unreachable!("unknown onboarding hint"),
         }
+    }
+
+    fn hint(&self, env: &OnboardingEnv<'_>) -> u8 {
+        crate::blood::onda_setup_hint(
+            self.wizard.step,
+            self.permissions_only(),
+            self.language.is_some(),
+            env.microphone == MicrophonePermission::Granted,
+            env.accessibility_granted,
+            self.wizard.skipped,
+            env.hotkey_needs_accessibility,
+        )
     }
 
     /// The primary button (ONB-1). Moves forward when allowed and returns
     /// what the caller must do.
     pub fn advance(&mut self, env: &OnboardingEnv<'_>) -> Option<OnboardingEffect> {
-        if !self.can_continue(env) {
-            return None;
-        }
-        let Some(next) = self.steps.get(self.position + 1).copied() else {
-            return Some(match self.permissions_only() {
-                true => OnboardingEffect::Close,
-                false => OnboardingEffect::Finish,
-            });
-        };
-        let leaving = self.step();
-        self.position += 1;
-        self.navigating_forward = true;
-        match (leaving, next) {
-            (OnboardingStep::Language, _) => Some(OnboardingEffect::PrepareModel),
-            (_, OnboardingStep::Ready) => Some(OnboardingEffect::ReachedReady),
-            _ => None,
+        let blocked = !self.can_continue(env);
+        match crate::blood::onda_navigate(&mut self.wizard, true, blocked) {
+            0 => None,
+            1 => Some(OnboardingEffect::PrepareModel),
+            2 => Some(OnboardingEffect::ReachedReady),
+            3 => Some(OnboardingEffect::Finish),
+            4 => Some(OnboardingEffect::Close),
+            _ => unreachable!("unknown setup action"),
         }
     }
 
     /// "Back" (ONB-1). Returns whether the step changed.
     pub fn go_back(&mut self) -> bool {
-        let Some(previous) = self.position.checked_sub(1) else {
-            return false;
-        };
-        self.position = previous;
-        self.navigating_forward = false;
-        true
+        crate::blood::onda_navigate(&mut self.wizard, false, false) != 0
     }
 
     /// Returns whether the language changed.
@@ -324,7 +309,7 @@ impl Onboarding {
     /// "Use the clipboard instead" (ONB-6): counts as resolved. Returns the
     /// output mode to save.
     pub fn use_clipboard_instead(&mut self) -> OutputMode {
-        self.skipped_accessibility = true;
+        self.wizard.skipped = true;
         OutputMode::Clipboard
     }
 
@@ -341,20 +326,17 @@ impl Onboarding {
         model_loaded: bool,
         load_in_flight: bool,
     ) -> CloseOutcome {
-        if flags.onboarding_completed {
-            return CloseOutcome {
-                flags,
-                load_model: false,
-                request_notifications: true,
-            };
-        }
-        let flags = OnboardingFlags {
-            onboarding_completed: self.previously_completed,
-            ..flags
-        };
+        let mut flags = flags;
+        let load_model = crate::blood::onda_close_setup(
+            &mut flags.onboarding_completed,
+            self.wizard.restore,
+            selected_model_downloaded,
+            model_loaded,
+            load_in_flight,
+        );
         CloseOutcome {
             flags,
-            load_model: selected_model_downloaded && !model_loaded && !load_in_flight,
+            load_model,
             request_notifications: true,
         }
     }
@@ -363,15 +345,15 @@ impl Onboarding {
     pub fn frame(&self, env: &OnboardingEnv<'_>) -> OnboardingFrame {
         let hint = self.continue_hint(env);
         let step = self.step();
-        let progress = (self.position > 0).then(|| ProgressSegments {
-            total: self.steps.len() - 1,
-            filled: self.position,
+        let progress = (self.wizard.position > 0).then(|| ProgressSegments {
+            total: usize::from(self.wizard.last),
+            filled: usize::from(self.wizard.position),
         });
         OnboardingFrame {
             step,
-            navigating_forward: self.navigating_forward,
+            navigating_forward: self.wizard.forward,
             progress,
-            back_visible: self.position > 0,
+            back_visible: self.wizard.position > 0,
             primary_title: match step {
                 OnboardingStep::Welcome => "Get Started",
                 OnboardingStep::Ready => "Finish Setup",
@@ -391,11 +373,11 @@ impl Onboarding {
             microphone: microphone_card(env.microphone),
             typing_access: typing_access_card(
                 env.accessibility_granted,
-                self.skipped_accessibility,
+                self.wizard.skipped,
                 env.privacy_naming,
             ),
             clipboard_link: (!env.accessibility_granted
-                && !self.skipped_accessibility
+                && !self.wizard.skipped
                 && !self.permissions_only())
             .then_some("Use the clipboard instead"),
         }

@@ -17,24 +17,20 @@ use crate::platform::Platform;
 /// transcript, raw transcript, or app name, ignoring case and diacritics. A
 /// blank query matches everything.
 pub fn filter_entries<'a>(entries: &'a [HistoryEntry], query: &str) -> Vec<&'a HistoryEntry> {
-    let words: Vec<String> = query.split_whitespace().map(fold).collect();
+    if query.trim().is_empty() {
+        return entries.iter().collect();
+    }
+    // Keep canonical decomposition alongside the host Unicode tables.
+    let terms = fold(query);
     entries
         .iter()
         .filter(|entry| {
-            if words.is_empty() {
-                return true;
-            }
-            let haystack = [
-                Some(entry.transcript.as_str()),
-                entry.raw_transcript.as_deref(),
-                entry.app_name.as_deref(),
-            ]
-            .into_iter()
-            .flatten()
-            .map(fold)
-            .collect::<Vec<_>>()
-            .join(" ");
-            words.iter().all(|word| haystack.contains(word.as_str()))
+            crate::blood::history_search(
+                &terms,
+                &fold(&entry.transcript),
+                &fold(entry.raw_transcript.as_deref().unwrap_or_default()),
+                &fold(entry.app_name.as_deref().unwrap_or_default()),
+            )
         })
         .collect()
 }
@@ -210,17 +206,25 @@ impl ContextMenuItem {
 /// when an original exists, the recording items when audio exists, a
 /// divider, and "Delete".
 pub fn context_menu(entry: &HistoryEntry) -> Vec<ContextMenuItem> {
-    let mut items = vec![ContextMenuItem::Copy];
-    if original_transcript(entry).is_some() {
-        items.push(ContextMenuItem::CopyOriginal);
-    }
-    if entry.has_audio() {
-        items.push(ContextMenuItem::PlayRecording);
-        items.push(ContextMenuItem::ShowRecording);
-    }
-    items.push(ContextMenuItem::Divider);
-    items.push(ContextMenuItem::Delete);
-    items
+    use ContextMenuItem::*;
+    let actions = [
+        Copy,
+        CopyOriginal,
+        PlayRecording,
+        ShowRecording,
+        Divider,
+        Delete,
+    ];
+    let mut items = [0; 6];
+    let n = crate::blood::history_menu(
+        original_transcript(entry).is_some(),
+        entry.has_audio(),
+        &mut items,
+    );
+    items[..n]
+        .iter()
+        .map(|&index| actions[index as usize])
+        .collect()
 }
 
 /// Why the History page shows no list (HIS-26).
@@ -285,17 +289,14 @@ pub fn page_content<'a>(
     now: Timestamp,
     tz: &TimeZone,
 ) -> PageContent<'a> {
-    if entries.is_empty() {
-        return match history_enabled {
-            true => PageContent::Empty(EmptyState::NoDictations),
-            false => PageContent::Empty(EmptyState::HistoryOff),
-        };
-    }
     let matches = filter_entries(entries, query);
-    if matches.is_empty() {
-        return PageContent::Empty(EmptyState::NoSearchResults);
+    match crate::blood::onda_history_page(!entries.is_empty(), !matches.is_empty(), history_enabled)
+    {
+        1 => PageContent::Empty(EmptyState::NoDictations),
+        2 => PageContent::Empty(EmptyState::HistoryOff),
+        3 => PageContent::Empty(EmptyState::NoSearchResults),
+        _ => PageContent::Sections(day_sections(matches, now, tz)),
     }
-    PageContent::Sections(day_sections(matches, now, tz))
 }
 
 #[cfg(test)]

@@ -4,10 +4,10 @@
 use crate::languages::LanguageSetting;
 use crate::messages::UserMessage;
 use crate::migration::{
-    DeclinedLoad, Migration, SelectionResolution, declined_load, pending_notice,
+    Migration, SelectionResolution, declined_fallback, is_declined, pending_notice,
 };
 use crate::models::{Catalog, ModelError, ModelId};
-use crate::routing::{default_model, supports};
+use crate::routing::supported_mask;
 
 /// Result of a selection attempt (DL-7).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -30,67 +30,65 @@ pub fn select_model(
     stored_selected: &str,
     downloaded: &[ModelId],
 ) -> SelectOutcome {
-    if !downloaded.contains(&requested) {
-        return SelectOutcome::NotDownloaded;
+    match crate::blood::onda_select_model(
+        downloaded.contains(&requested),
+        requested.as_str() == stored_selected,
+    ) {
+        1 => SelectOutcome::AlreadySelected,
+        2 => SelectOutcome::Selected,
+        _ => SelectOutcome::NotDownloaded,
     }
-    if requested.as_str() == stored_selected {
-        return SelectOutcome::AlreadySelected;
-    }
-    SelectOutcome::Selected
 }
 
 /// The "Download & Use" model waiting for its download (DL-8).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
-pub struct PendingSelection(Option<ModelId>);
+pub struct PendingSelection(u8);
 
 impl PendingSelection {
     /// No pending selection.
     pub fn new() -> PendingSelection {
-        PendingSelection(None)
+        Self::default()
     }
 
     /// The model waiting for its download, if any.
     pub fn model(self) -> Option<ModelId> {
-        self.0
+        ModelId::from_handle(self.0)
     }
 
     /// "Download & Use" started for `model`; the caller also starts the
     /// download.
     pub fn download_and_use(&mut self, model: ModelId) {
-        self.0 = Some(model);
+        self.0 = model.handle();
     }
 
     /// Any explicit selection attempt, including the tray language switch
     /// even when it keeps the current model.
     pub fn clear(&mut self) {
-        self.0 = None;
+        self.0 = 0;
     }
 
     /// `model`'s download failed or was cancelled.
     pub fn download_stopped(&mut self, model: ModelId) {
-        if self.0 == Some(model) {
-            self.0 = None;
-        }
+        crate::blood::onda_select_completed(&mut self.0, model.handle(), false, true);
     }
 
     /// `model`'s download finished. Returns the model to select now when the
     /// session is idle; otherwise it keeps waiting for [`Self::session_idle`]
     /// (DICT-29).
     pub fn download_finished(&mut self, model: ModelId, session_idle: bool) -> Option<ModelId> {
-        if self.0 != Some(model) || !session_idle {
-            return None;
-        }
-        self.0.take()
+        ModelId::from_handle(crate::blood::onda_select_completed(
+            &mut self.0,
+            model.handle(),
+            session_idle,
+            false,
+        ))
     }
 
     /// The session returned to idle. Returns the model to select if its
     /// download has finished.
     pub fn session_idle(&mut self, downloaded: &[ModelId]) -> Option<ModelId> {
-        let model = self.0?;
-        if !downloaded.contains(&model) {
-            return None;
-        }
-        self.0.take()
+        let model = self.model()?;
+        self.download_finished(model, downloaded.contains(&model))
     }
 }
 
@@ -116,11 +114,6 @@ pub fn delete_model(
     current_language: LanguageSetting,
     default_language: LanguageSetting,
 ) -> Result<DeletePlan, ModelError> {
-    if catalog.is_built_in(model) || !downloaded.contains(&model) {
-        return Err(ModelError::NotFound {
-            model_id: model.as_str().to_string(),
-        });
-    }
     let resolved_selected = match crate::migration::resolve_selection(
         catalog,
         stored_selected,
@@ -133,22 +126,23 @@ pub fn delete_model(
             Some(m.to)
         }
     };
-    if model.as_str() != stored_selected && resolved_selected != Some(model) {
-        return Ok(DeletePlan { reselect: None });
+    let selected = model.as_str() == stored_selected || resolved_selected == Some(model);
+    let installed: Vec<_> = downloaded.iter().map(|id| id.handle()).collect();
+    match crate::blood::delete_model(
+        model.handle(),
+        selected,
+        catalog.is_built_in(model),
+        &installed,
+        supported_mask(catalog, current_language),
+    ) {
+        255 => Err(ModelError::NotFound {
+            model_id: model.to_string(),
+        }),
+        254 => Err(ModelError::CannotDeleteActiveModel),
+        id => Ok(DeletePlan {
+            reselect: ModelId::from_handle(id),
+        }),
     }
-    let others: Vec<ModelId> = downloaded.iter().copied().filter(|m| *m != model).collect();
-    if others.is_empty() {
-        return Err(ModelError::CannotDeleteActiveModel);
-    }
-    let reselect = others
-        .iter()
-        .copied()
-        .find(|m| supports(catalog, current_language, *m))
-        .or_else(|| others.first().copied())
-        .unwrap_or_else(|| default_model(catalog, default_language));
-    Ok(DeletePlan {
-        reselect: Some(reselect),
-    })
 }
 
 /// Whether a model row shows a delete control (DL-9): never for built-in
@@ -253,22 +247,58 @@ pub fn launch_load(
     resolution: &SelectionResolution,
     state: &LaunchState<'_>,
 ) -> LaunchLoad {
-    if state.onboarding_pending {
-        return LaunchLoad::Nothing;
-    }
-    if let Some(migration) = pending_notice(resolution, false, state.last_notice_key) {
-        return LaunchLoad::ShowNotice(migration.clone());
-    }
-    match declined_load(
-        catalog,
-        resolution,
-        state.declined_notice_key,
-        state.selected_language,
-        state.downloaded,
+    let notice = pending_notice(resolution, false, state.last_notice_key);
+    let declined = is_declined(resolution, state.declined_notice_key);
+    let fallback = declined
+        .then(|| declined_fallback(catalog, state.selected_language, state.downloaded))
+        .flatten();
+    match crate::blood::onda_launch_model(
+        state.onboarding_pending,
+        notice.is_some(),
+        declined,
+        fallback.map_or(0, ModelId::handle),
     ) {
-        Some(DeclinedLoad::LoadFallback(model)) => LaunchLoad::LoadFallback(model),
-        Some(DeclinedLoad::OpenSpeechSettings) => LaunchLoad::OpenSpeechSettings,
-        None => LaunchLoad::LoadSelected,
+        0 => LaunchLoad::Nothing,
+        1 => LaunchLoad::ShowNotice(notice.expect("pending migration").clone()),
+        2 => LaunchLoad::LoadSelected,
+        3 => LaunchLoad::OpenSpeechSettings,
+        4 => LaunchLoad::LoadFallback(fallback.expect("installed fallback")),
+        _ => unreachable!("unknown launch action"),
+    }
+}
+
+/// Engine action after a download or on return to idle.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Reload {
+    /// Unrelated or already loading.
+    Ignore,
+    /// Recheck after the current dictation.
+    Defer,
+    /// Load the selected model and end a temporary override.
+    Selected,
+    /// Load the requested fallback without changing the selection.
+    Fallback,
+}
+
+/// Resolve a completion against the current engine and selection (ASR-9).
+pub fn reload_plan(
+    finished: ModelId,
+    selected: ModelId,
+    desired: ModelId,
+    idle: bool,
+    busy: bool,
+) -> Reload {
+    match crate::blood::onda_reload(
+        finished.handle(),
+        selected.handle(),
+        desired.handle(),
+        idle,
+        busy,
+    ) {
+        1 => Reload::Defer,
+        2 => Reload::Selected,
+        3 => Reload::Fallback,
+        _ => Reload::Ignore,
     }
 }
 
@@ -280,7 +310,8 @@ pub fn reload_after_download(
     stored_selected: &str,
     load_in_flight: bool,
 ) -> bool {
-    finished.as_str() == stored_selected && !load_in_flight
+    let selected = ModelId::parse(stored_selected).map_or(0, ModelId::handle);
+    crate::blood::onda_reload(finished.handle(), selected, selected, true, load_in_flight) == 2
 }
 
 #[cfg(test)]

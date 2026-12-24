@@ -36,19 +36,21 @@ impl RecordingClock {
     /// Elapsed time rounds down; the countdown rounds up so it reads `0:00`
     /// only at the stop itself.
     pub fn at(recording_started_at: MonoTime, now: MonoTime) -> Self {
-        let elapsed = now.saturating_sub(recording_started_at);
-        let remaining = SESSION_LIMIT.saturating_sub(elapsed);
-        if remaining > CLOCK_WARNING_WINDOW {
-            return Self {
-                text: format_minutes(elapsed.as_secs()),
-                is_warning: false,
-            };
-        }
-        let remaining_secs = remaining.as_secs() + u64::from(remaining.subsec_nanos() > 0);
-        Self {
-            text: format!("Stops in {}", format_minutes(remaining_secs)),
-            is_warning: true,
-        }
+        let elapsed = now.saturating_sub(recording_started_at).min(SESSION_LIMIT);
+        let mut is_warning = false;
+        let seconds = crate::blood::onda_clock(
+            elapsed.as_nanos() as u64,
+            SESSION_LIMIT.as_nanos() as u64,
+            CLOCK_WARNING_WINDOW.as_nanos() as u64,
+            &mut is_warning,
+        );
+        let time = format_minutes(seconds);
+        let text = if is_warning {
+            format!("Stops in {time}")
+        } else {
+            time
+        };
+        Self { text, is_warning }
     }
 }
 

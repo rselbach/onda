@@ -3,6 +3,10 @@ use std::{env, path::PathBuf, process::Command};
 
 fn main() {
     println!("cargo:rerun-if-env-changed=BLOOD");
+    // New exports can live in a newly added Blood file. Watch the bindings
+    // too, without recursively watching Blood's mutable .blood cache.
+    println!("cargo:rerun-if-changed=src/blood.rs");
+    println!("cargo:rerun-if-changed=../onda-app/src/session/blood.rs");
     for file in std::fs::read_dir("blood").unwrap().flatten() {
         let path = file.path();
         if path.extension().is_some_and(|ext| ext == "blood") {

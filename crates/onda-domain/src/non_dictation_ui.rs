@@ -63,21 +63,18 @@ pub fn resolve(
     load_in_flight: bool,
     force_loading: bool,
 ) -> NonDictationState {
-    if let ModelState::Error { .. } = model_state {
-        return NonDictationState::Error;
-    }
-    if force_loading {
-        return loading(model_state);
-    }
-    if let Some(download) = download {
-        return NonDictationState::Downloading(download.clone());
-    }
-    match model_state {
-        ModelState::Ready => NonDictationState::Ready,
-        // do not fake a spinner when nothing is preparing the model
-        ModelState::NotReady if load_in_flight => loading(model_state),
-        ModelState::NotReady | ModelState::Error { .. } => NonDictationState::Error,
-        ModelState::Loading { .. } => loading(model_state),
+    match crate::blood::onda_model_status(
+        matches!(model_state, ModelState::Error { .. }),
+        matches!(model_state, ModelState::Ready),
+        matches!(model_state, ModelState::Loading { .. }),
+        download.is_some(),
+        load_in_flight,
+        force_loading,
+    ) {
+        1 => NonDictationState::Ready,
+        2 => loading(model_state),
+        3 => NonDictationState::Downloading(download.expect("running download").clone()),
+        _ => NonDictationState::Error,
     }
 }
 
@@ -214,11 +211,16 @@ impl DownloadOverlay {
         session_active: bool,
         notice_up: bool,
     ) -> DownloadOverlayView {
-        if matches!(state, NonDictationState::Ready | NonDictationState::Error) {
-            self.dismissed = false;
-            return DownloadOverlayView::Hidden;
-        }
-        if session_active {
+        let preparing = matches!(
+            state,
+            NonDictationState::Loading { .. } | NonDictationState::Downloading(_)
+        );
+        if !crate::blood::onda_show_progress(
+            &mut self.dismissed,
+            preparing,
+            session_active,
+            notice_up,
+        ) {
             return DownloadOverlayView::Hidden;
         }
         let (status, progress) = match state {
@@ -232,9 +234,6 @@ impl DownloadOverlay {
                 progress.map_or(OverlayProgress::Indeterminate, OverlayProgress::Determinate),
             ),
         };
-        if self.dismissed || notice_up {
-            return DownloadOverlayView::Hidden;
-        }
         DownloadOverlayView::Shown { status, progress }
     }
 }

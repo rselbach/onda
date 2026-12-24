@@ -1,0 +1,94 @@
+namespace dictation
+
+// Keys follow MainWindowSection.ALL. Remember appearance order so a
+// window close commits pending edits in the same order as normal exits.
+priv const HOME: u8 = 0
+priv const GENERAL: u8 = 1
+priv const HOTKEY_PAGE: u8 = 2
+priv const SPEECH: u8 = 3
+priv const PROVIDERS: u8 = 4
+priv const REPLACEMENTS: u8 = 5
+priv const HISTORY: u8 = 6
+
+@repr(C)
+@derive(Copy)
+pub struct Pages {
+    order: [u8; 8]
+    count: u8
+    open: bool
+}
+
+@repr(C)
+@derive(Copy)
+pub struct PageEffects {
+    permissions: bool = false
+    downloaded: bool = false
+    login: bool = false
+    devices: bool = false
+    updater: bool = false
+    hotkey: bool = false
+    providers: bool = false
+    replacements: bool = false
+    history: bool = false
+}
+
+@export("onda_page_enter")
+pub fn enter(mut pages: Pages, key: u8, mut effects: PageEffects) {
+    if key >= 8 { return }
+    pages.open = true
+    let present = false
+    for i in 0..pages.count.to_u64() {
+        if pages.order[i] == key { present = true }
+    }
+    if !present && pages.count < 8 {
+        pages.order[pages.count.to_u64()] = key
+        pages.count += 1
+    }
+    // Repeated appearances refresh the page without duplicating exits.
+    effects = PageEffects {
+        permissions: key == HOME || key == GENERAL
+        downloaded: key == HOME || key == SPEECH
+        login: key == GENERAL
+        devices: key == GENERAL
+        updater: key == GENERAL
+        hotkey: key == HOTKEY_PAGE
+        providers: key == PROVIDERS
+        replacements: key == REPLACEMENTS
+        history: key == HISTORY
+    }
+}
+
+@export("onda_page_leave")
+pub fn leave(mut pages: Pages, key: u8) -> u8 {
+    let found = false
+    for i in 0..pages.count.to_u64() {
+        if found { pages.order[i-1] = pages.order[i] }
+        else if pages.order[i] == key { found = true }
+    }
+    if !found { return 0 }
+    pages.count -= 1
+    match key {
+        PROVIDERS => 2
+        REPLACEMENTS => 3
+        HOTKEY_PAGE => 4
+        _ => 1
+    }
+}
+
+@export("onda_presence")
+pub fn presence(main: bool, setup: bool, notice: bool) -> bool {
+    main || setup || notice
+}
+
+test "duplicate page events refresh once per appearance and clean up once per exit" {
+    let pages = Pages { order: [0,0,0,0,0,0,0,0], count: 0, open: false }
+    let effects = PageEffects {}
+    enter(mut pages, HOME, mut effects)
+    assert effects.permissions && effects.downloaded
+    enter(mut pages, PROVIDERS, mut effects)
+    enter(mut pages, PROVIDERS, mut effects)
+    assert effects.providers && !effects.permissions && pages.count == 2
+    assert leave(mut pages, HOME) == 1 && pages.order[0] == PROVIDERS
+    assert leave(mut pages, PROVIDERS) == 2
+    assert leave(mut pages, PROVIDERS) == 0 && pages.count == 0
+}

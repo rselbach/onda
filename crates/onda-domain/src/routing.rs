@@ -7,31 +7,19 @@ use crate::tray::percent;
 
 /// Models in presentation order. The first is the recommendation.
 pub fn routes(catalog: &Catalog, language: LanguageSetting) -> Vec<ModelId> {
-    use ModelId::*;
-    let LanguageSetting::Specific(lang) = language else {
-        // Auto prefers the system locale, then the broadest local coverage.
-        // The Japanese-only model is offered only for explicit Japanese.
-        return [
-            SystemSpeech,
-            ParakeetUltra,
-            ParakeetTdtV2,
-            ParakeetUnified,
-            CohereTranscribe2Nano,
-        ]
-        .into_iter()
-        .filter(|&id| catalog.contains(id))
-        .collect();
-    };
+    let mask = supported_mask(catalog, language);
+    crate::blood::routes(
+        language == LanguageSetting::Auto,
+        language.code() == "el",
+        mask,
+    )
+}
 
-    let mut models: Vec<_> = ModelId::ALL
+pub(crate) fn supported_mask(catalog: &Catalog, language: LanguageSetting) -> u8 {
+    ModelId::ALL
         .into_iter()
-        .filter(|&id| supports(catalog, language, id))
-        .collect();
-    // Greek prefers Nano over Ultra. Other languages follow catalog order.
-    if lang.code() == "el" {
-        models.sort_by_key(|&id| id != CohereTranscribe2Nano);
-    }
-    models
+        .filter(|&model| supports(catalog, language, model))
+        .fold(0, |mask, model| mask | (1 << model.handle()))
 }
 
 /// None when the available engines don't cover this language.

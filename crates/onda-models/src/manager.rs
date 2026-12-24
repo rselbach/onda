@@ -5,7 +5,7 @@ use std::sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError};
 use std::time::{Duration, Instant};
 
 use onda_asr::{ManifestFile, ModelManifest};
-use onda_domain::download_progress::ProgressThrottle;
+use onda_domain::download_progress::{ProgressThrottle, retry_delay};
 use onda_domain::migration::removed_download_folders;
 use onda_domain::models::{FolderValidation, ModelError, ModelId};
 use reqwest::StatusCode;
@@ -20,9 +20,6 @@ use crate::integrity::{mark_verified, sha256_file, verify_folder};
 use crate::remove::remove_descendant;
 use crate::validate::{manifest_file_path, validate_folder};
 
-/// Retries per file after the first attempt (DL-4 "the downloader's own
-/// retries").
-const RETRIES: u32 = 3;
 /// First retry delay; doubles on every retry.
 const RETRY_DELAY: Duration = Duration::from_secs(1);
 const CONNECT_TIMEOUT: Duration = Duration::from_secs(15);
@@ -787,7 +784,7 @@ impl Job<'_> {
                 Err(Attempt::Fatal(error)) => return Err(discard(&part, error).await),
                 Err(Attempt::Retry { message, timed_out }) => (message, timed_out),
             };
-            if retries == RETRIES {
+            let Some(delay) = retry_delay(retries, self.inner.retry_delay) else {
                 return Err(match timed_out {
                     true => ModelError::DownloadTimedOut {
                         model_id: model.as_str().to_string(),
@@ -797,8 +794,7 @@ impl Job<'_> {
                         Error::Download(format!("Could not download {}: {message}", file.path))
                     }
                 });
-            }
-            let delay = self.inner.retry_delay * 2u32.pow(retries);
+            };
             retries += 1;
             tracing::warn!(%model, path = file.path, retry = retries, delay_ms = delay.as_millis() as u64, %message, "retrying file");
             tokio::select! {

@@ -1,0 +1,156 @@
+namespace dictation
+
+priv const UNAVAILABLE: u8 = 0
+priv const AVAILABLE: u8 = 1
+priv const LOADING: u8 = 2
+priv const DOWNLOADING: u8 = 3
+
+// A failed load outranks an unrelated download. Forced preparation
+// hides any stale ready state while the new engine is being scheduled.
+@export("onda_model_status")
+pub fn model_status(failed: bool, ready: bool, loading: bool, downloading: bool, busy: bool, forced: bool) -> u8 {
+    if failed { return UNAVAILABLE }
+    if forced { return LOADING }
+    if downloading { return DOWNLOADING }
+    if ready { return AVAILABLE }
+    if loading || busy { return LOADING }
+    UNAVAILABLE
+}
+
+@export("onda_show_progress")
+pub fn show_progress(mut dismissed: bool, preparing: bool, active: bool, notice: bool) -> bool {
+    if !preparing { dismissed = false }
+    preparing && !active && !dismissed && !notice
+}
+
+@repr(C)
+@derive(Copy)
+pub struct MenuInput {
+    idle: bool
+    transcript: bool
+    failed: bool
+    loading: bool
+    installed: bool
+    saved_audio: bool
+    can_start: bool
+}
+
+@repr(C)
+@derive(Copy)
+pub struct Menu {
+    paste: bool = false
+    retry: bool = false
+    redownload: bool = false
+    recovery: u8 = 0
+}
+
+// Recording includes provisional starts, even when the tray is still idle.
+@export("onda_menu")
+pub fn menu(mut input: MenuInput, mut items: Menu) {
+    items.paste = input.idle && input.transcript
+    items.retry = input.failed && !input.loading
+    items.redownload = items.retry && input.installed
+    items.recovery = if !input.saved_audio { 0 } else if input.can_start { 2 } else { 1 }
+}
+
+test "an overlay yields to the session and stays dismissed until preparation ends" {
+    let hidden = false
+    assert !show_progress(mut hidden, true, true, false)
+    assert !show_progress(mut hidden, true, false, true)
+    hidden = true
+    assert !show_progress(mut hidden, true, false, false) && hidden
+    assert !show_progress(mut hidden, false, false, false) && !hidden
+    assert show_progress(mut hidden, true, false, false)
+    assert model_status(true, false, false, true, true, true) == UNAVAILABLE
+    assert model_status(false, true, false, true, true, true) == LOADING
+}
+
+test "a busy engine disables recovery and hides stale load errors" {
+    let items = Menu {}
+    let facts = MenuInput {
+        idle: false, transcript: true, failed: true, loading: true,
+        installed: true, saved_audio: true, can_start: false
+    }
+    menu(mut facts, mut items)
+    assert items.recovery == 1 && !items.paste && !items.retry && !items.redownload
+    facts.idle = true
+    facts.loading = false
+    facts.can_start = true
+    menu(mut facts, mut items)
+    assert items.recovery == 2 && items.paste && items.retry && items.redownload
+}
+
+priv const HIDDEN: u8 = 0
+priv const CAPTURING: u8 = 1
+priv const TRANSCRIBING: u8 = 2
+priv const REFINING: u8 = 3
+
+// Recording or retry opens a fresh panel. A recording that advances to
+// transcription keeps its preview and any warning already on screen.
+@export("onda_panel")
+pub fn panel(mut stage: u8, next: u8) -> u8 {
+    match next {
+        CAPTURING => {
+            stage = CAPTURING
+            return 1
+        }
+        TRANSCRIBING => {
+            if stage >= TRANSCRIBING { return 0 }
+            let fresh = stage == HIDDEN
+            stage = TRANSCRIBING
+            return if fresh { 1 } else { 2 }
+        }
+        REFINING => if stage != HIDDEN { stage = REFINING }
+        HIDDEN => stage = HIDDEN
+        _ => {}
+    }
+    0
+}
+
+@repr(C)
+@derive(Copy)
+pub struct PanelView {
+    visible: bool = false
+    icon: bool = false
+    controls: bool = false
+    clock: bool = false
+    content: u8 = 0
+}
+
+@export("onda_panel_view")
+pub fn panel_view(stage: u8, notice: bool, silent: bool, preview: bool, mut v: PanelView) {
+    v.icon = stage != HIDDEN
+    v.visible = v.icon || notice
+    v.controls = v.icon && !notice
+    v.clock = v.controls && stage == CAPTURING
+    v.content = if notice { 1 }
+        else if stage == TRANSCRIBING { 2 }
+        else if stage == REFINING { 3 }
+        else if silent { 4 }
+        else if preview { 5 }
+        else { 0 }
+}
+
+// Elapsed time rounds down. In the warning window even a partial
+// remaining second counts, so the clock never reaches zero too soon.
+@export("onda_clock")
+pub fn clock(elapsed: u64, limit: u64, warning: u64, mut countdown: bool) -> u64 {
+    let left = limit - std.num.min(elapsed, limit)
+    countdown = left <= warning
+    if !countdown { return elapsed / 1000000000 }
+    (left + 999999999) / 1000000000
+}
+
+test "a notice covers the controls and survives the end of recording" {
+    let stage = HIDDEN
+    let view = PanelView {}
+    assert panel(mut stage, CAPTURING) == 1
+    assert panel(mut stage, TRANSCRIBING) == 2
+    panel_view(stage, true, true, true, mut view)
+    assert view.content == 1 && view.icon && !view.controls
+    panel(mut stage, HIDDEN)
+    panel_view(stage, true, false, false, mut view)
+    assert view.visible && !view.icon
+    panel_view(stage, false, false, false, mut view)
+    assert !view.visible
+}

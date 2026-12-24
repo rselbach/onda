@@ -17,6 +17,7 @@ use onda_domain::types::{ActivationMode, HistoryRetention, MicrophonePermission,
 use onda_domain::updates::UpdateAction;
 use uuid::Uuid;
 
+use super::blood;
 use super::cleanup::CleanupPageState;
 use super::history::HistoryState;
 use super::onboarding::OnboardingState;
@@ -253,11 +254,39 @@ impl PublishedWindows {
     }
 }
 
+// See windows.blood. All page state stays on the actor thread.
+#[derive(Default)]
+#[repr(C)]
+pub(super) struct Pages {
+    order: [u8; MainWindowSection::ALL.len()],
+    count: u8,
+    open: bool,
+}
+
+impl Pages {
+    fn visible(&self) -> &[u8] {
+        &self.order[..usize::from(self.count)]
+    }
+}
+
+#[derive(Default)]
+#[repr(C)]
+pub(super) struct PageEffects {
+    permissions: bool,
+    downloaded: bool,
+    login: bool,
+    devices: bool,
+    updater: bool,
+    hotkey: bool,
+    providers: bool,
+    replacements: bool,
+    history: bool,
+}
+
 /// Window state the session actor owns.
 #[derive(Default)]
 pub(super) struct Ui {
-    main_window_open: bool,
-    visible: Vec<MainWindowSection>,
+    pages: Pages,
     pub(super) general: GeneralState,
     pub(super) speech: SpeechState,
     pub(super) cleanup: CleanupPageState,
@@ -272,7 +301,7 @@ pub(super) struct Ui {
 
 impl Ui {
     pub(super) fn is_visible(&self, page: MainWindowSection) -> bool {
-        self.visible.contains(&page)
+        self.pages.visible().contains(&(page as u8))
     }
 }
 
@@ -281,12 +310,13 @@ impl Actor {
         match msg {
             UiMsg::PageAppeared(page) => self.page_appeared(page),
             UiMsg::PageDisappeared(page) => self.page_disappeared(page),
-            UiMsg::MainWindowAppeared => self.ui.main_window_open = true,
+            UiMsg::MainWindowAppeared => self.ui.pages.open = true,
             UiMsg::MainWindowClosed => {
-                for page in std::mem::take(&mut self.ui.visible) {
-                    self.leave_page(page);
+                let pages = self.ui.pages.order;
+                for &key in &pages[..usize::from(self.ui.pages.count)] {
+                    self.page_disappeared(MainWindowSection::ALL[usize::from(key)]);
                 }
-                self.ui.main_window_open = false;
+                self.ui.pages.open = false;
             }
             UiMsg::OpenSection(page) => self.open_section(page),
             UiMsg::MenuWillOpen => {
@@ -521,38 +551,56 @@ impl Actor {
     // --- page visibility (WIN-7, WIN-15, HIS-16, CLN-25, REP-12, HOT-8) ---
 
     fn page_appeared(&mut self, page: MainWindowSection) {
-        self.ui.main_window_open = true;
-        if !self.ui.visible.contains(&page) {
-            self.ui.visible.push(page);
-        }
-        // a page that appears always gets a fresh view
+        let mut effects = PageEffects::default();
+        blood::onda_page_enter(&mut self.ui.pages, page as u8, &mut effects);
         self.forget_page(page);
         self.refresh_settings();
-        match page {
-            MainWindowSection::GettingStarted => {
-                self.refresh_permissions();
-                self.refresh_downloaded();
-            }
-            MainWindowSection::General => {
-                self.refresh_permissions();
-                self.refresh_login_item();
-                self.refresh_devices();
-                self.refresh_updater();
-            }
-            MainWindowSection::Hotkey => self.hotkey_app_became_active(),
-            MainWindowSection::Speech => self.refresh_downloaded(),
-            MainWindowSection::PostProcessing => self.post_processing_appeared(),
-            MainWindowSection::Replacements => self.reload_replacements(),
-            MainWindowSection::History => self.reload_history(true),
-            MainWindowSection::About => {}
+        if effects.permissions {
+            self.refresh_permissions();
+        }
+        if effects.downloaded {
+            self.refresh_downloaded();
+        }
+        if effects.login {
+            self.refresh_login_item();
+        }
+        if effects.devices {
+            self.refresh_devices();
+        }
+        if effects.updater {
+            self.refresh_updater();
+        }
+        if effects.hotkey {
+            self.hotkey_app_became_active();
+        }
+        if effects.providers {
+            self.post_processing_appeared();
+        }
+        if effects.replacements {
+            self.reload_replacements();
+        }
+        if effects.history {
+            self.reload_history(true);
         }
     }
 
     fn page_disappeared(&mut self, page: MainWindowSection) {
-        let was_visible = self.ui.visible.contains(&page);
-        self.ui.visible.retain(|p| *p != page);
-        if was_visible {
-            self.leave_page(page);
+        let action = blood::onda_page_leave(&mut self.ui.pages, page as u8);
+        if action == 0 {
+            return;
+        }
+        self.forget_page(page);
+        match action {
+            2 => {
+                // Commit the key field, discard the draft, and cancel any test silently.
+                self.close_providers_dialog();
+                self.cancel_prompt_editor();
+                self.ui.cleanup.prompt_status = None;
+                self.cancel_cleanup_test();
+            }
+            3 => self.flush_replacements(),
+            4 => self.end_recorder_capture(),
+            _ => {}
         }
     }
 
@@ -560,30 +608,6 @@ impl Actor {
         self.ui.published.forget(page);
         if page == MainWindowSection::History {
             self.forget_history_view();
-        }
-    }
-
-    fn leave_page(&mut self, page: MainWindowSection) {
-        self.forget_page(page);
-        match page {
-            MainWindowSection::PostProcessing => {
-                // the sheet goes with the page, saving the key field
-                self.close_providers_dialog();
-                // an unsaved prompt draft goes with it too, and so does the
-                // line the last prompt save left
-                self.cancel_prompt_editor();
-                self.ui.cleanup.prompt_status = None;
-                // leaving cancels a running test silently (CLN-27)
-                self.cancel_cleanup_test();
-            }
-            MainWindowSection::Replacements => self.flush_replacements(),
-            // the recorder disappeared: end its capture (HOT-8)
-            MainWindowSection::Hotkey => self.end_recorder_capture(),
-            MainWindowSection::GettingStarted
-            | MainWindowSection::General
-            | MainWindowSection::Speech
-            | MainWindowSection::History
-            | MainWindowSection::About => {}
         }
     }
 
@@ -763,15 +787,17 @@ impl Actor {
     // --- publishing ---
 
     pub(super) fn publish_windows(&mut self) {
-        let regular = self.ui.main_window_open
-            || self.ui.onboarding.is_some()
-            || self.ui.notice.open.is_some();
+        let regular = blood::onda_presence(
+            self.ui.pages.open,
+            self.ui.onboarding.is_some(),
+            self.ui.notice.open.is_some(),
+        );
         if regular != self.ui.published.regular {
             self.ui.published.regular = regular;
             self.events.emit(Event::AppPresenceChanged { regular });
         }
         for page in MainWindowSection::ALL {
-            if self.ui.visible.contains(&page) {
+            if self.ui.is_visible(page) {
                 self.publish_page(page);
             }
         }

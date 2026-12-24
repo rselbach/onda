@@ -66,16 +66,15 @@ impl fmt::Debug for KeyWrite {
 /// - Skip when the trimmed value equals what was loaded or last saved.
 pub fn key_write(baseline: &KeyBaseline, field: &str) -> Option<KeyWrite> {
     let value = field.trim();
-    let write = match value {
-        "" => KeyWrite::Delete,
-        key => KeyWrite::Save(key.to_owned()),
+    let (loading, known, same) = match baseline {
+        KeyBaseline::Loading => (true, false, false),
+        KeyBaseline::Unknown => (false, false, false),
+        KeyBaseline::Known(key) => (false, true, key.trim() == value),
     };
-    match baseline {
-        KeyBaseline::Loading => None,
-        KeyBaseline::Unknown if value.is_empty() => None,
-        KeyBaseline::Unknown => Some(write),
-        KeyBaseline::Known(known) if known.trim() == value => None,
-        KeyBaseline::Known(_) => Some(write),
+    match crate::blood::onda_key_edit(loading, known, same, value.is_empty()) {
+        1 => Some(KeyWrite::Save(value.to_owned())),
+        2 => Some(KeyWrite::Delete),
+        _ => None,
     }
 }
 

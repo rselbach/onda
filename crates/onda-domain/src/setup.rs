@@ -31,16 +31,16 @@ pub fn missing_permission(
     accessibility_granted: bool,
     accessibility_needed: bool,
 ) -> Option<MissingPermission> {
-    match microphone {
-        MicrophonePermission::Denied | MicrophonePermission::Restricted => {
-            return Some(MissingPermission::Microphone);
-        }
-        MicrophonePermission::Granted | MicrophonePermission::NotDetermined => {}
+    let denied = matches!(
+        microphone,
+        MicrophonePermission::Denied | MicrophonePermission::Restricted
+    );
+    match crate::blood::onda_missing_permission(denied, accessibility_granted, accessibility_needed)
+    {
+        1 => Some(MissingPermission::Microphone),
+        2 => Some(MissingPermission::Accessibility),
+        _ => None,
     }
-    if accessibility_needed && !accessibility_granted {
-        return Some(MissingPermission::Accessibility);
-    }
-    None
 }
 
 /// One row of the setup checklist, in display order (WIN-5).
@@ -499,16 +499,16 @@ pub fn setup_guidance(
     checklist_complete: bool,
     declined_model_download: bool,
 ) -> Option<SetupGuidance> {
-    if declined_model_download {
-        return Some(SetupGuidance::Speech);
+    match crate::blood::onda_setup_guidance(
+        first_run_pending,
+        checklist_complete,
+        declined_model_download,
+    ) {
+        1 => Some(SetupGuidance::Onboarding),
+        2 => Some(SetupGuidance::GettingStarted),
+        3 => Some(SetupGuidance::Speech),
+        _ => None,
     }
-    if first_run_pending {
-        return Some(SetupGuidance::Onboarding);
-    }
-    if checklist_complete {
-        return None;
-    }
-    Some(SetupGuidance::GettingStarted)
 }
 
 #[cfg(test)]

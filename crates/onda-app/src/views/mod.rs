@@ -51,6 +51,7 @@ use onda_domain::setup::{GRANTED_LABEL, PermissionFix, PermissionRow};
 
 /// A main window page (WIN-2), in sidebar order.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize)]
+#[repr(u8)]
 pub enum MainWindowSection {
     /// Getting Started, with the setup checklist.
     GettingStarted,

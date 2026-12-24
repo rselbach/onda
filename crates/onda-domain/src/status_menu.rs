@@ -191,12 +191,25 @@ pub struct StatusMenu {
 impl StatusMenu {
     /// Builds the menu.
     pub fn resolve(input: StatusMenuInput<'_>) -> Self {
+        let mut menu = crate::blood::Menu::default();
         let idle = input.phase == SessionPhase::Idle;
-        let model_load_failed =
-            matches!(input.model_state, ModelState::Error { .. }) && !input.load_in_flight;
-        let failed_dictation = input
-            .has_failed_dictation
-            .then_some(input.can_start_session);
+        crate::blood::onda_menu(
+            &mut crate::blood::MenuInput {
+                idle,
+                transcript: input.last_transcript_preview.is_some(),
+                failed: matches!(input.model_state, ModelState::Error { .. }),
+                loading: input.load_in_flight,
+                installed: input.selected_model_on_disk,
+                saved_audio: input.has_failed_dictation,
+                can_start: input.can_start_session,
+            },
+            &mut menu,
+        );
+        let failed_dictation = match menu.recovery {
+            1 => Some(false),
+            2 => Some(true),
+            _ => None,
+        };
         let recent_transcripts =
             (!input.recent_transcripts.is_empty()).then_some(RecentTranscriptsMenu {
                 title: "Recent Transcripts",
@@ -221,7 +234,7 @@ impl StatusMenu {
                     OutputMode::Type => "Paste Last Transcript",
                     OutputMode::Clipboard => "Copy Last Transcript",
                 },
-                enabled: idle && input.last_transcript_preview.is_some(),
+                enabled: menu.paste,
                 subtitle: input.last_transcript_preview,
             },
             recent_transcripts,
@@ -233,8 +246,9 @@ impl StatusMenu {
                 title: "Discard Failed Recording",
                 enabled,
             }),
-            retry_model_load: model_load_failed.then(|| MenuItem::enabled("Retry Loading Model")),
-            redownload_model: (model_load_failed && input.selected_model_on_disk)
+            retry_model_load: menu.retry.then(|| MenuItem::enabled("Retry Loading Model")),
+            redownload_model: menu
+                .redownload
                 .then(|| MenuItem::enabled("Re-download Model")),
             language: LanguageMenu {
                 title: "Language",

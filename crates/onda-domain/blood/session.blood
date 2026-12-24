@@ -1,0 +1,120 @@
+namespace dictation
+
+// The host supplies a snapshot of its live resources. There is no second
+// mutable phase to synchronize when a task is cancelled or completes late.
+priv const IDLE: u8 = 0
+priv const STARTING: u8 = 1
+priv const ABORTING: u8 = 2
+priv const RECORDING: u8 = 3
+priv const TAIL: u8 = 4
+priv const DECODING: u8 = 5
+priv const CLEANING: u8 = 6
+priv const SAVING: u8 = 7
+priv const DELIVERING: u8 = 8
+
+priv const MENU: u8 = 0
+priv const BEGIN: u8 = 1
+priv const END: u8 = 2
+priv const HOTKEY: u8 = 3
+priv const RETRY: u8 = 4
+priv const RELEASE: u8 = 5
+priv const ABORT: u8 = 6
+priv const ESCAPE: u8 = 7
+priv const SIM_TOGGLE_UP: u8 = 8
+priv const SIM_AUTO_UP: u8 = 9
+priv const PROVISIONAL_DOWN: u8 = 10
+
+priv const IGNORE: u8 = 0
+priv const CHECK_PERMISSIONS: u8 = 1
+priv const RESUME: u8 = 2
+priv const NEED_MODEL: u8 = 3
+priv const BUSY: u8 = 4
+priv const STOP_NOW: u8 = 5
+priv const STOP_AFTER_TAIL: u8 = 6
+priv const ABANDON: u8 = 7
+priv const CANCEL_SESSION: u8 = 8
+
+@export("onda_control")
+pub fn control(phase: u8, event: u8, restarting: bool, ready: bool,
+               failed_audio: bool, retrying: bool) -> u8 {
+    match event {
+        MENU => {
+            if phase == RECORDING { return STOP_NOW }
+            if phase >= TAIL { return CANCEL_SESSION }
+            if phase != IDLE { return IGNORE }
+        }
+        BEGIN => if phase != IDLE { return IGNORE }
+        END | SIM_TOGGLE_UP => {
+            if phase == STARTING { return ABANDON }
+            if phase != RECORDING { return IGNORE }
+            return if event == END { STOP_NOW } else { STOP_AFTER_TAIL }
+        }
+        SIM_AUTO_UP => return if phase == RECORDING { STOP_NOW } else { IGNORE }
+        RELEASE => return if phase == RECORDING { STOP_AFTER_TAIL } else { IGNORE }
+        ABORT => return if phase == STARTING { ABANDON } else { IGNORE }
+        ESCAPE => return CANCEL_SESSION
+        HOTKEY | RETRY | PROVISIONAL_DOWN => {}
+        _ => return IGNORE
+    }
+    if restarting { return IGNORE }
+    if !ready { return NEED_MODEL }
+    if phase >= TAIL { return BUSY }
+    if phase == ABORTING {
+        // Reuse an in-flight permission check only for the same kind of
+        // start. A retry must never inherit a microphone open.
+        return if retrying == (event == RETRY) { RESUME } else { IGNORE }
+    }
+    if phase != IDLE || (event == RETRY && !failed_audio) { return IGNORE }
+    CHECK_PERMISSIONS
+}
+
+@export("onda_checked")
+pub fn checked(retry: bool, microphone: bool, aborted: bool, typing: bool, trusted: bool) -> u8 {
+    if !retry && !microphone { return 1 }
+    if aborted { return 0 }
+    if typing && !trusted { return 2 }
+    3
+}
+
+// Async completions must match both the session id and the outstanding
+// stage. In particular a saved transcript cannot deliver after Escape.
+@export("onda_completion")
+pub fn completion(phase: u8, current: u64, received: u64, expected: u8) -> bool {
+    current == received && phase == expected && phase >= TAIL && phase <= DELIVERING
+}
+
+@export("onda_should_clean")
+pub fn should_clean(enabled_at_start: bool, enabled_now: bool, same_provider: bool, blank: bool) -> bool {
+    enabled_at_start && enabled_now && same_provider && !blank
+}
+
+@export("onda_after_save")
+pub fn after_save(empty: bool, cleaned: bool) -> u8 {
+    if !empty { return 1 }
+    // An intentional deletion by cleanup is a successful empty result.
+    if cleaned { 0 } else { 2 }
+}
+
+@export("onda_delivery")
+pub fn delivery(typing: bool, trusted: bool) -> u8 {
+    if !typing { return 0 }
+    if trusted { 1 } else { 2 }
+}
+
+test "starts cannot consume a stale retry or reopen a busy session" {
+    assert control(ABORTING, HOTKEY, false, true, false, false) == RESUME
+    assert control(ABORTING, RETRY, false, true, true, false) == IGNORE
+    assert control(IDLE, RETRY, false, true, false, false) == IGNORE
+    assert control(IDLE, BEGIN, true, true, false, false) == IGNORE
+    assert control(SAVING, HOTKEY, false, true, true, false) == BUSY
+    assert control(SAVING, MENU, false, true, true, false) == CANCEL_SESSION
+}
+
+test "a delayed save or a provider switch cannot deliver the wrong words" {
+    assert !completion(SAVING, 2, 1, SAVING)
+    assert !completion(DELIVERING, 1, 1, SAVING)
+    assert completion(SAVING, 2, 2, SAVING)
+    assert !should_clean(true, true, false, false)
+    assert !should_clean(true, false, true, false)
+    assert delivery(true, false) == 2
+}

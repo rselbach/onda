@@ -25,6 +25,7 @@ pub mod onboarding;
 pub mod overlay;
 pub mod platform;
 pub mod pre_roll;
+pub mod preferences;
 pub mod preview;
 pub mod preview_text;
 pub mod privacy_naming;

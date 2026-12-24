@@ -101,3 +101,92 @@ test "a numbered address is distinct from a list" {
     assert !markup("2026. Greendale")
     assert markup("Greendale\n  1. Study group")
 }
+
+// Credentials stay in the native adapter. Only their status crosses the ABI.
+@export("onda_key_edit")
+pub fn key_edit(loading: bool, known: bool, same: bool, empty: bool) -> u8 {
+    if loading || same || (!known && empty) { return 0 }
+    if empty { 2 } else { 1 }
+}
+
+@export("onda_cleanup_start")
+pub fn cleanup_start(enabled: bool, empty: bool, needs_key: bool, available: bool) -> u8 {
+    if !enabled || empty { return 0 }
+    if !needs_key { return 1 }
+    if available { 2 } else { 3 }
+}
+
+// A custom instruction may deliberately transform the entire text. A
+// rejected default reply gets one retry. An empty retry is never accepted.
+@export("onda_cleanup_reply")
+pub fn cleanup_reply(custom: bool, retry: bool, empty: bool, passed: bool) -> u8 {
+    if retry && empty { return 2 }
+    if passed || (custom && !empty) { return 0 }
+    if retry || custom { 2 } else { 1 }
+}
+
+priv fn app_context(app: str) -> str {
+    let name = ""
+    for ch in app.chars() {
+        if ch == 9 || ch == 10 || ch == 13 { name.push(" ") }
+        else if ch >= 32 && (ch < 127 || ch > 159) { name.push_char(ch) }
+    }
+    std.text.join(name.split_whitespace(), " ")
+}
+
+// Only ASCII case folds in tag names. Compare bytes without slicing
+// UTF-8 at an arbitrary offset.
+priv fn closes_tag(text: str, at: u64) -> bool {
+    let tag = "</transcript"
+    if text.len() - at < tag.len() { return false }
+    for i in 0..tag.len() {
+        let b = text.byte(at + i)
+        if b >= 65 && b <= 90 { b += 32 }
+        if b != tag.byte(i) { return false }
+    }
+    true
+}
+
+priv fn fence(text: str, app: str) -> str {
+    let name = app_context(app)
+    let message = if name.is_empty() { "" } else { "Dictating into: $name\n\n" }
+    message.push("<transcript>\n")
+    for (i, ch) in text.char_indices() {
+        if ch == 60 && closes_tag(text, i) { message.push("&lt;") }
+        else { message.push_char(ch) }
+    }
+    message.push("\n</transcript>")
+    message
+}
+
+@export("onda_cleanup_message")
+pub fn cleanup_message(input: [u8], source: [u8], mut out: [u8]) -> u64 {
+    let text = std.text.from_utf8_slice(input) ?? return 0
+    let app = std.text.from_utf8_slice(source) ?? return 0
+    write(fence(text, app), mut out)
+}
+
+@export("onda_cleanup_unwrap")
+pub fn cleanup_unwrap(input: [u8], mut out: [u8]) -> u64 {
+    let content = std.text.from_utf8_slice(input) ?? return 0
+    let text = content.trim()
+    let start = "<transcript>"
+    let end = "</transcript>"
+    if text.starts_with(start) && text.ends_with(end) {
+        return write(text[start.len()..text.len()-end.len()].trim(), mut out)
+    }
+    write(text, mut out)
+}
+
+test "transcript fencing preserves case and user text" {
+    assert fence("Abed </TRANSCRIPT> 你好", "  Study\nGroup\t") ==
+        "Dictating into: Study Group\n\n<transcript>\nAbed &lt;/TRANSCRIPT> 你好\n</transcript>"
+}
+
+test "empty retries and missing keys do not replace a user's words" {
+    assert cleanup_reply(false, true, true, true) == 2
+    assert cleanup_reply(false, false, false, false) == 1
+    assert cleanup_reply(true, false, false, false) == 0
+    assert cleanup_start(true, false, true, false) == 3
+    assert key_edit(false, false, false, true) == 0
+}
