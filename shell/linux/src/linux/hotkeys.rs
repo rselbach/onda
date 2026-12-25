@@ -1,8 +1,9 @@
-//! Portal shortcuts on Wayland, X11 grabs elsewhere, and command fallback.
-//! On X11 a session also claims Escape, which cancels it.
+//! Wayland `xx-hotkey-v1` or portal shortcuts, X11 grabs elsewhere, and
+//! command fallback. On X11 a session also claims Escape, which cancels it.
 
 mod escape;
 pub mod keys;
+mod wayland;
 
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
@@ -62,13 +63,16 @@ impl HeldKeys {
 /// Linux copy shows none.
 pub const NO_STATUS: i32 = -1;
 
-/// The X server refused a grab that another client holds.
+/// Another binding or application already holds the shortcut.
 #[derive(Debug)]
-struct Taken;
+struct Taken(Option<String>);
 
 impl std::fmt::Display for Taken {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.write_str("another application already uses it")
+        match self.0.as_deref().filter(|detail| !detail.is_empty()) {
+            Some(detail) => f.write_str(detail),
+            None => f.write_str("another application already uses it"),
+        }
     }
 }
 
@@ -99,7 +103,7 @@ impl Hotkeys {
                 &held,
                 |shortcut, changes| {
                     if super::process::wayland() {
-                        worker_runtime.block_on(portal(shortcut, changes, &worker_events, &held))
+                        wayland_or_portal(&worker_runtime, shortcut, changes, &worker_events, &held)
                     } else {
                         x11(shortcut, changes, &worker_events, &held)
                     }
@@ -348,6 +352,102 @@ fn xkb_key_name(code: &str) -> anyhow::Result<String> {
     Ok(mapped.to_owned())
 }
 
+pub(super) fn xkb_keysym(code: &str) -> anyhow::Result<u32> {
+    if let Some(letter) = code.strip_prefix("Key")
+        && letter.len() == 1
+        && letter.bytes().all(|b| b.is_ascii_uppercase())
+    {
+        return Ok(u32::from(letter.as_bytes()[0].to_ascii_lowercase()));
+    }
+    if let Some(digit) = code.strip_prefix("Digit")
+        && digit.len() == 1
+        && digit.bytes().all(|b| b.is_ascii_digit())
+    {
+        return Ok(u32::from(digit.as_bytes()[0]));
+    }
+    if let Some(digit) = code.strip_prefix("Numpad")
+        && digit.len() == 1
+        && digit.bytes().all(|b| b.is_ascii_digit())
+    {
+        return Ok(0xffb0 + u32::from(digit.as_bytes()[0] - b'0'));
+    }
+    if let Some(num) = code.strip_prefix('F')
+        && let Ok(n) = num.parse::<u8>()
+        && (1..=24).contains(&n)
+        && !num.starts_with('0')
+    {
+        return Ok(0xffbe + u32::from(n - 1));
+    }
+    let mapped = match code {
+        "Space" => 0x0020,
+        "Enter" => 0xff0d,
+        "Backspace" => 0xff08,
+        "Tab" => 0xff09,
+        "Escape" => 0xff1b,
+        "Delete" => 0xffff,
+        "Insert" => 0xff63,
+        "Home" => 0xff50,
+        "End" => 0xff57,
+        "PageUp" => 0xff55,
+        "PageDown" => 0xff56,
+        "ArrowLeft" => 0xff51,
+        "ArrowRight" => 0xff53,
+        "ArrowUp" => 0xff52,
+        "ArrowDown" => 0xff54,
+        "PrintScreen" => 0xff61,
+        "ContextMenu" => 0xff67,
+        "Pause" => 0xff13,
+        "CapsLock" => 0xffe5,
+        "NumLock" => 0xff7f,
+        "ScrollLock" => 0xff14,
+        "Minus" => 0x002d,
+        "Equal" => 0x003d,
+        "BracketLeft" => 0x005b,
+        "BracketRight" => 0x005d,
+        "Semicolon" => 0x003b,
+        "Quote" => 0x0027,
+        "Backquote" => 0x0060,
+        "Backslash" => 0x005c,
+        "Comma" => 0x002c,
+        "Period" => 0x002e,
+        "Slash" => 0x002f,
+        "IntlBackslash" => 0x003c,
+        "IntlRo" => 0x04db,
+        "IntlYen" => 0x00a5,
+        "NumpadAdd" => 0xffab,
+        "NumpadSubtract" => 0xffad,
+        "NumpadMultiply" => 0xffaa,
+        "NumpadDivide" => 0xffaf,
+        "NumpadDecimal" => 0xffae,
+        "NumpadEnter" => 0xff8d,
+        "NumpadEqual" => 0xffbd,
+        "NumpadComma" => 0xffac,
+        "ControlLeft" => 0xffe3,
+        "ControlRight" => 0xffe4,
+        "ShiftLeft" => 0xffe1,
+        "ShiftRight" => 0xffe2,
+        "AltLeft" => 0xffe9,
+        "AltRight" => 0xffea,
+        "MetaLeft" => 0xffeb,
+        "MetaRight" => 0xffec,
+        other => anyhow::bail!("{other} has no desktop shortcut keysym"),
+    };
+    Ok(mapped)
+}
+
+fn wayland_or_portal(
+    runtime: &tokio::runtime::Handle,
+    shortcut: &Shortcut,
+    changes: &mut watch::Receiver<Option<Shortcut>>,
+    events: &async_channel::Sender<Message>,
+    held: &HeldKeys,
+) -> anyhow::Result<()> {
+    match wayland::run(runtime, shortcut, changes, events, held)? {
+        wayland::Outcome::Done => Ok(()),
+        wayland::Outcome::Unsupported => runtime.block_on(portal(shortcut, changes, events, held)),
+    }
+}
+
 pub fn trigger(shortcut: &Shortcut) -> anyhow::Result<String> {
     anyhow::ensure!(
         !shortcut.is_lone_modifier(),
@@ -543,7 +643,7 @@ fn x11(
             .check()
             .map_err(|error| match error {
                 ReplyError::X11Error(refusal) if refusal.error_kind == ErrorKind::Access => {
-                    anyhow::Error::new(Taken)
+                    anyhow::Error::new(Taken(None))
                 }
                 other => other.into(),
             })?;
@@ -608,7 +708,7 @@ mod tests {
     use onda_domain::hotkey::{KeyCode, Modifier, ModifierSet, Shortcut};
     use onda_domain::platform::Platform;
 
-    use super::{HeldKeys, keys, run_worker, trigger, xkb_key_name};
+    use super::{HeldKeys, keys, run_worker, trigger, xkb_key_name, xkb_keysym};
 
     #[test]
     fn every_preset_linux_offers_has_a_trigger() {
@@ -624,8 +724,21 @@ mod tests {
     fn every_known_w3c_code_maps_to_an_xkb_keysym() {
         for code in keys::codes() {
             assert!(xkb_key_name(code).is_ok(), "{code} missing XKB mapping");
+            assert_ne!(
+                xkb_keysym(code).unwrap_or_else(|e| panic!("{code} missing XKB keysym: {e}")),
+                0,
+                "{code} must map to a non-zero XKB keysym"
+            );
         }
         assert!(xkb_key_name("Unidentified").is_err());
+        assert!(xkb_keysym("Unidentified").is_err());
+        assert_eq!(xkb_keysym("KeyA").unwrap(), 0x0061);
+        assert_eq!(xkb_keysym("Digit9").unwrap(), 0x0039);
+        assert_eq!(xkb_keysym("Space").unwrap(), 0x0020);
+        assert_eq!(xkb_keysym("F1").unwrap(), 0xffbe);
+        assert_eq!(xkb_keysym("F24").unwrap(), 0xffd5);
+        assert_eq!(xkb_keysym("Numpad0").unwrap(), 0xffb0);
+        assert_eq!(xkb_keysym("NumpadEnter").unwrap(), 0xff8d);
 
         let modifiers = ModifierSet::EMPTY.with(Modifier::Control);
         let cases = [
