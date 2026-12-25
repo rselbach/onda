@@ -58,21 +58,28 @@ background checks whenever `ONDA_DATA_DIR` is set.
 
 ## Launch
 
-Run from the repository root with a new run ID per attempt:
+Choose the launch mode before building. For a normal window or menu check
+in a checkout without staged models, use `--model system-speech`. It skips
+setup and needs no model files. Reserve `--fresh` for the setup wizard.
+For recognition with a specific engine, stage that exact model under
+`target/dev-models` or report it missing. Never substitute speech engines
+as proof.
+
+Run from the repository root with a new run ID per attempt. For UI checks:
 
 ```bash
 VERIFY=".agents/skills/verify-onda/scripts/verify-onda"
-RUN_ID="dictation-$(date +%H%M%S)"
-"${VERIFY}" launch "${RUN_ID}"
-"${VERIFY}" wait-ready "${RUN_ID}"
+RUN_ID="window-$(date +%H%M%S)"
+"${VERIFY}" launch "${RUN_ID}" --model system-speech &&
+  "${VERIFY}" doctor "${RUN_ID}"
 ```
 
 `launch` runs `scripts/bundle-app.sh debug` and `cargo build -p onda-cli`
 (log in `<evidence>/build.log`; SwiftPM waits if another agent holds its
 lock), copies the bundle to `/tmp/onda-verify-runs/<run-id>/Onda.app` so a
 concurrent rebuild cannot swap it, creates the data directory, completes
-onboarding with `onda-cli`, clones `parakeet-tdt-v2` from
-`target/dev-models` with `cp -c -R` (instant), applies settings, launches
+onboarding with `onda-cli`, stages any local models (default
+`parakeet-tdt-v2` when no model was specified), applies settings, launches
 with `open -n --env ONDA_DATA_DIR=...`, and records the PID and executable.
 
 Options:
@@ -92,7 +99,12 @@ Options:
   `hotkey={"key":"AltRight","modifiers":[]}`, `hotkeyActivationMode="toggle"`,
   `outputMode="clipboard"`, `inputDeviceUID="BuiltInMicrophoneDevice"`.
 
-Ready means the tray label is `Onda, ready to dictate`; `wait-ready` polls it
+Check launch's own exit status. A pipe to `tail` can hide failure. If launch
+failed, clean up only a runtime created by that attempt, correct the cause
+and use a new ID. Never drive a rejected run or clean up another run.
+
+Before dictation, use `wait-ready`. Ready means the tray label is
+`Onda, ready to dictate`; `wait-ready` polls it
 (default 90 s). A fresh binary compiles the CoreML encoder on first load for
 about 12 s; the log line `model loaded` marks the end. With `--fresh` the
 label stays `Onda, finish setup to dictate`, so skip `wait-ready`.
@@ -156,6 +168,9 @@ Status menu, read and pressed through accessibility (no coordinates):
 
 `press` handles top-level items only. For Language and Recent Transcripts
 submenus, use `llama-cu` on the open menu.
+The helper waits briefly for the status item before acting. If it stays
+absent, check `doctor` and Accessibility. Record the menu as unverified.
+Opening Settings another way proves only that other route.
 
 Windows (main window, onboarding): load the `llama-cu` skill and select the
 running app by bundle id, never by path (a path can launch a second copy):
@@ -163,14 +178,18 @@ running app by bundle id, never by path (a path can launch a second copy):
 ```bash
 export LLAMA_CU_SESSION="verify-onda-${RUN_ID}"
 llama-cu get-app com.rselbach.onda
-llama-cu get-ax-state                    # sidebar rows: outline row > text "History"
-llama-cu click --element <id of the outline row>
+llama-cu get-ax-state
+llama-cu click --element <current-id-of-the-History-button>
 ```
 
 Sidebar rows, toggles (`check box "Save transcripts"`), pop-ups, buttons
 (`button "Get Started"`, `button "Run Setup Again"`), and the search field
 (`search field ... placeholder="Search transcripts"`) all expose names. Take a
-fresh `get-ax-state` before each action; ids change with the UI.
+fresh `get-ax-state` before each action. Each tree replaces all IDs, even
+if a previous number still exists. Match the name and `actions=press` in
+the latest tree. Use the sidebar button or enclosing actionable outline
+row. A text child with only `showMenu` cannot be pressed. If the match is
+empty, stale or ambiguous, refresh and resolve it again before clicking.
 
 ## Evidence
 
@@ -179,7 +198,8 @@ Everything lands in `/tmp/onda-verify-evidence/<run-id>/` (also printed by
 
 - `screenshot RUN_ID NAME [--window main|onboarding|overlay|menu|screen]`
   writes `NAME.png` of that Onda window (default `main`), or the whole
-  screen. The overlay only exists mid-session; take it while the hotkey
+  screen. Repeated names get `-2`, `-3`, etc. Use the printed path for this
+  take. The overlay only exists mid-session; take it while the hotkey
   helper runs in the background.
 - `log RUN_ID [--since 5m]` prints this PID's `com.rselbach.onda` unified
   log and saves `log-HHMMSS.txt`. (`log` is a zsh builtin; the helper calls
@@ -201,7 +221,7 @@ proved through another.
 
 ## Cleanup
 
-After every success and every failed attempt:
+After every attempt that created its own runtime:
 
 ```bash
 "${VERIFY}" cleanup "${RUN_ID}"

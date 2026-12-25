@@ -29,6 +29,7 @@ DerivedData/
 .serena/
 CLAUDE.md
 AGENTS.md
+!/AGENTS.md
 
 # macOS
 .DS_Store

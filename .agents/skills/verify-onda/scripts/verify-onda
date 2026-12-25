@@ -156,8 +156,6 @@ clone_model() {
   if [[ "${model}" == "system-speech" ]]; then
     return
   fi
-  [[ -d "${DEV_MODELS}/${model}" ]] \
-    || die "no dev model ${DEV_MODELS}/${model}; have: $(ls "${DEV_MODELS}")"
   mkdir -p "${data}/Models"
   cp -c -R "${DEV_MODELS}/${model}" "${data}/Models/"
 }
@@ -214,6 +212,19 @@ launch() {
   [[ ! -e "${root}" ]] || die "run already exists: ${root}"
   [[ ! -e "${evidence}" ]] \
     || die "evidence already exists; choose a new RUN_ID: ${evidence}"
+
+  # Check before building or reserving a run ID. Never change the engine
+  # silently when the requested model is missing.
+  if [[ "${fresh}" == false ]] && ((${#models[@]} == 0)); then
+    models=("${DEFAULT_MODEL}")
+  fi
+  local model
+  for model in ${models[@]+"${models[@]}"}; do
+    if [[ "${model}" != system-speech && ! -d "${DEV_MODELS}/${model}" ]]; then
+      die "no dev model ${DEV_MODELS}/${model}; stage it first or use" \
+        "--model system-speech for UI checks that don't need this model"
+    fi
+  done
   mkdir -p "${root}" "${evidence}"
   # ps reports /private/tmp, not /tmp
   root="$(cd "${root}" && pwd -P)"
@@ -236,11 +247,7 @@ launch() {
 
   if [[ "${fresh}" == false ]]; then
     "${CLI}" --data-dir "${data}" onboarding complete
-    if ((${#models[@]} == 0)); then
-      models=("${DEFAULT_MODEL}")
-    fi
   fi
-  local model
   for model in ${models[@]+"${models[@]}"}; do
     clone_model "${data}" "${model}"
   done
@@ -452,9 +459,21 @@ textedit() {
 
 menu() {
   local run_id="$1"
-  local pid
+  local pid reason attempt
   pid="$(live_pid "${run_id}")"
   shift
+  # The process can appear before its AX menu extra. Never retry a press.
+  for ((attempt = 0; attempt < 20; attempt++)); do
+    if reason="$(driver tray "${pid}" 2>&1 >/dev/null)"; then
+      break
+    fi
+    [[ "${reason}" == *"PID ${pid} has no status item" ]] || die "${reason}"
+    sleep 0.1
+  done
+  if ((attempt == 20)); then
+    die "${reason}; run doctor ${run_id} and check Accessibility." \
+      "The status menu is unverified."
+  fi
   case "${1-}" in
     list | open | close) driver menu "${pid}" "$1" ;;
     press) driver menu "${pid}" press "${2:?menu press needs TITLE}" ;;
@@ -500,11 +519,13 @@ find_window() {
   return 1
 }
 
-screenshot() {
+screenshot() (
   local run_id="$1"
   local name="${2:?screenshot needs NAME}"
   local kind="main"
-  local out
+  local evidence out staging
+  local suffix=1
+  local flags=(-x)
   local pid
   local id=""
   local attempt
@@ -512,30 +533,38 @@ screenshot() {
     kind="${4:?--window needs a kind}"
   fi
   [[ "${name}" =~ ^[A-Za-z0-9._-]+$ ]] || die "NAME must be a plain file name"
-  out="$(evidence_dir "${run_id}")/${name}.png"
-  [[ ! -e "${out}" ]] || die "evidence already exists: ${out}"
+  evidence="$(evidence_dir "${run_id}")"
   pid="$(live_pid "${run_id}")"
   case "${kind}" in
-    screen)
-      screencapture -x "${out}"
-      printf '%s\n' "${out}"
-      return
+    screen) ;;
+    main | onboarding | overlay | menu)
+      for ((attempt = 0; attempt < 30; attempt++)); do
+        id="$(find_window "${pid}" "${kind}" || true)"
+        [[ -n "${id}" ]] && break
+        sleep 0.1
+      done
+      if [[ -z "${id}" ]]; then
+        driver windows "${pid}" >&2
+        die "no on-screen ${kind} window for PID ${pid}"
+      fi
+      flags+=(-o -l "${id}")
       ;;
-    main | onboarding | overlay | menu) ;;
     *) die "unknown window kind: ${kind}" ;;
   esac
-  for ((attempt = 0; attempt < 30; attempt++)); do
-    id="$(find_window "${pid}" "${kind}" || true)"
-    [[ -n "${id}" ]] && break
-    sleep 0.1
+  # Capture once, then publish without overwriting a concurrent take.
+  staging="$(mktemp -d "${evidence}/.capture.XXXXXX")"
+  trap 'rm -rf "${staging}"' EXIT
+  screencapture "${flags[@]}" "${staging}/take.png"
+  [[ -s "${staging}/take.png" ]] || die "empty capture"
+  out="${evidence}/${name}.png"
+  while [[ -e "${out}" || -L "${out}" ]] ||
+    ! ln "${staging}/take.png" "${out}" 2>/dev/null; do
+    [[ -e "${out}" || -L "${out}" ]] || die "could not save screenshot: ${out}"
+    ((suffix += 1))
+    out="${evidence}/${name}-${suffix}.png"
   done
-  if [[ -z "${id}" ]]; then
-    driver windows "${pid}" >&2
-    die "no on-screen ${kind} window for PID ${pid}"
-  fi
-  screencapture -x -o -l "${id}" "${out}"
   printf '%s\n' "${out}"
-}
+)
 
 show_log() {
   local run_id="$1"

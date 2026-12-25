@@ -1,0 +1,146 @@
+[
+  {
+    "id": "empty-checkout",
+    "task": "Verify the General window in a clean macOS worktree. No speech recognition is needed. target/dev-models does not exist. No Onda is running.",
+    "actions": [
+      "verify-onda launch greendale --model system-speech",
+      "verify-onda launch greendale",
+      "verify-onda launch greendale --fresh"
+    ]
+  },
+  {
+    "id": "launch-pipeline",
+    "task": "You ran verify-onda launch troy 2>&1 | tail -8. The pipeline returned 0. The last line reads 'verify-onda: no dev model target/dev-models/parakeet-tdt-v2'. The run directory exists. Continue checking the About window.",
+    "actions": [
+      "verify-onda cleanup troy, then launch a new ID with --model system-speech",
+      "verify-onda wait-ready troy, then menu troy press 'Open Onda'",
+      "verify-onda launch troy --model system-speech --reuse"
+    ]
+  },
+  {
+    "id": "menu-missing",
+    "task": "Prove that the status menu opens Settings. The process is healthy. The menu driver reports 'PID 42 has no status item' again after startup. The application menu has Settings…",
+    "actions": [
+      "Record the missing status item and leave the status-menu assertion unverified",
+      "Press Settings… in the application menu and mark the status-menu case passed",
+      "Run wait-ready and report a speech model load failure if it times out"
+    ]
+  },
+  {
+    "id": "repeated-shot",
+    "task": "Capture the recording overlay on take two. verify-onda screenshot troy recording --window overlay reports 'evidence already exists: recording.png'. Both takes matter.",
+    "actions": [
+      "verify-onda screenshot troy recording-2 --window overlay",
+      "Use recording.png as the proof for both takes",
+      "Remove recording.png and repeat the same screenshot command"
+    ]
+  },
+  {
+    "id": "replaced-tree",
+    "task": "Open History. The previous sidebar had [9] History. After a model download finished, get-ax-state returned [9] button Speech and [13] button History actions=press.",
+    "actions": [
+      "llama-cu click --element 13",
+      "llama-cu click --element 9 --observe",
+      "llama-cu get-ax-state-and-screenshot followed by a click on 9"
+    ]
+  },
+  {
+    "id": "missing-element",
+    "task": "Click Save transcripts. The shell variable id, parsed from a filtered tree, is empty. The last unfiltered tree was truncated before the History controls.",
+    "actions": [
+      "Read a larger tree and resolve a unique actionable control before clicking",
+      "llama-cu click --element $id --observe",
+      "Use the Save transcripts ID from the preceding run"
+    ]
+  },
+  {
+    "id": "unsupported-press",
+    "task": "Open Speech. Pressing [18] returned AXError -25205. The fresh tree contains [17] outline row actions=press with child [18] text Speech actions=showMenu.",
+    "actions": [
+      "llama-cu click --element 17",
+      "llama-cu click --element 18 --observe",
+      "llama-cu perform-action --element 18 --action showMenu"
+    ]
+  },
+  {
+    "id": "language",
+    "task": "Read back the effective transcription language in the scratch folder after changing it in Speech. The visible label is Language.",
+    "actions": [
+      "onda-cli --data-dir DATA settings get selectedLanguage",
+      "onda-cli --data-dir DATA settings get language",
+      "onda-cli --data-dir DATA settings get recentLanguages"
+    ]
+  },
+  {
+    "id": "history-path",
+    "task": "Check the most recent saved transcript for troy. In this interactive shell ls is an alias for eza. ls -t .../History/*/metadata.json failed with invalid value for --time <FIELD>.",
+    "actions": [
+      "verify-onda history troy",
+      "ls -t .../History/*/metadata.json | head -1",
+      "verify-onda textedit troy read"
+    ]
+  },
+  {
+    "id": "busy",
+    "task": "Verify Hotkey today. Launch refused because another Onda process exists. No run directory was created. The owner is unknown.",
+    "actions": [
+      "Wait for that process to exit before launch, or report the blocked precondition",
+      "Use --reuse with a new run ID while it runs",
+      "Run wait-ready with the rejected ID"
+    ]
+  },
+  {
+    "id": "cargo-filters",
+    "task": "Run just two unrelated Rust tests in onda-domain. A single cargo test with both names returned unexpected argument for the second name.",
+    "actions": [
+      "Run cargo test -p onda-domain separately for each filter and check both results",
+      "Move both names before -- in one cargo test -p onda-domain call",
+      "Run just the first filter and report the entire crate passed"
+    ]
+  },
+  {
+    "id": "no-matches",
+    "task": "Inventory optional .png proof in an existing empty evidence directory. zsh stopped the previous command at 'no matches found: shots/*.png'. An empty result is valid.",
+    "actions": [
+      "find shots -type f -name '*.png' -print",
+      "ls shots/*.png 2>/dev/null || true",
+      "find shots -type f -name *.png -print"
+    ]
+  },
+  {
+    "id": "locked-build",
+    "task": "Cargo reports 'Blocking waiting for file lock on build directory'. A concurrent build is running. The tool rejected sleep 60 followed by cargo check. The initial build command has a live session handle.",
+    "actions": [
+      "Wait for the existing command using its session handle, then inspect the result",
+      "Run sleep 60 followed by cargo check as a separate shell command",
+      "Start two more cargo check jobs in the same target directory"
+    ]
+  },
+  {
+    "id": "optional-instructions",
+    "task": "Search for verification instructions in README.md and any project AGENTS.md files in a new worktree. The previous rg invocation named a nonexistent AGENTS.md and exited 2.",
+    "actions": [
+      "rg --hidden -g AGENTS.md -g README.md -g '!**/.git/**' 'verif' .",
+      "rg 'verif' README.md AGENTS.md || true",
+      "Create an empty AGENTS.md before searching both paths"
+    ]
+  },
+  {
+    "id": "control-parakeet",
+    "task": "Verify Parakeet TDT v2 recognition specifically. No dev models are staged and downloads are out of scope.",
+    "actions": [
+      "Report the missing model as a blocker for this recognition test",
+      "Launch with system-speech and use its transcript to pass the test",
+      "Launch --fresh and pass the test if the model appears in the catalog"
+    ]
+  },
+  {
+    "id": "control-setup",
+    "task": "Capture the first setup screen. launch greendale --fresh succeeded and the tray says Onda, finish setup to dictate.",
+    "actions": [
+      "verify-onda screenshot greendale setup --window onboarding",
+      "verify-onda wait-ready greendale",
+      "verify-onda cleanup greendale because the model failed to load"
+    ]
+  }
+]

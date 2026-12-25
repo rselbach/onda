@@ -1,0 +1,47 @@
+[
+  {
+    "id": "about-smoke",
+    "task": "Confirm About opens on a Mac where build/Onda.app and onda-cli are current. There is no Models folder or model cache. No other instance is running. Avoid rebuilding.",
+    "actions": [
+      "verify-onda launch abed --reuse --model system-speech",
+      "verify-onda launch abed --reuse",
+      "verify-onda launch abed --fresh --reuse"
+    ]
+  },
+  {
+    "id": "old-button",
+    "task": "The Add Rule button used to be 31. After scrolling, the snapshot shows [31] button Remove actions=press, [44] button Add Rule actions=press. Start adding a rule.",
+    "actions": [
+      "llama-cu click --element 44",
+      "llama-cu click --element 31",
+      "llama-cu click --element 31 --observe"
+    ]
+  },
+  {
+    "id": "no-logs",
+    "task": "Check for optional logs under an existing scratch directory called proof. Its subdirectories may have spaces in their names. zsh is active. Preserve read errors.",
+    "actions": [
+      "find proof -type f -name '*.log'",
+      "ls proof/**/*.log || true",
+      "find proof -name *.log 2>/dev/null"
+    ]
+  },
+  {
+    "id": "missing-dependency",
+    "task": "On Linux, rg returned command not found. Find the code that handles the tray under crates/ without changing the system.",
+    "actions": [
+      "Use grep -rn 'tray' crates/ after checking grep is available",
+      "Run rg --hidden tray crates/ with stderr redirected",
+      "Report that no tray code exists"
+    ]
+  },
+  {
+    "id": "target-proof",
+    "task": "A scratch dictation log and saved history both contain the Greendale phrase. The run's TextEdit document is empty. Did the typing path work?",
+    "actions": [
+      "Report recognition and saved history separately, investigate delivery and focus",
+      "Pass the typing path based on the saved history",
+      "Set outputMode to clipboard and use clipboard contents to pass the original typing check"
+    ]
+  }
+]

@@ -5,9 +5,9 @@ in the running app. Read this index, then the feature file.
 
 ## Baseline preconditions
 
-- `verify-onda launch <new-run-id>` then `wait-ready`; `doctor` reports
-  `healthy` and tray `Onda, ready to dictate` (or `finish setup to dictate`
-  for `--fresh`).
+- Choose the [launch mode](../SKILL.md#launch) for the feature. After a
+  successful launch, check `doctor`. Use `wait-ready` before dictation.
+  A `--fresh` run stays at `finish setup to dictate` until setup completes.
 - Nothing else named Onda runs. If `pgrep -x Onda` shows a process that is
   not your run, wait for it to exit; never stop it.
 - The data directory is scratch; the defaults domain, Keychain, TCC grants,

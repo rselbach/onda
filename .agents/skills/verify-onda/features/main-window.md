@@ -37,8 +37,9 @@ Permissions…" lands on General.
    `screenshot RUN_ID main-getting-started --window main`.
 2. `export LLAMA_CU_SESSION="verify-onda-${RUN_ID}"`,
    `llama-cu get-app com.rselbach.onda`, `llama-cu get-ax-state`. Sidebar
-   rows are `outline row` elements containing `text "General"` etc.; click
-   the row's id. The window title follows the page.
+   entries can be buttons or outline rows with text children. Click the
+   current ID of the matching control with `actions=press`. Verify the page
+   content after navigation.
 3. Per page, capture `screenshot RUN_ID <page> --window main` and save the
    tree as `<page>.ax.txt`.
 4. Changing a setting: act on the control by name (`check box`,
