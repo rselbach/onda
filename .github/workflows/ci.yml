@@ -43,8 +43,19 @@ jobs:
         env:
           EVENT_NAME: ${{ github.event_name }}
           BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          BEFORE_SHA: ${{ github.event.before }}
         run: |
-          if [[ "${EVENT_NAME}" != "pull_request" ]]; then
+          base=""
+          if [[ "${EVENT_NAME}" == "pull_request" && -n "${BASE_SHA}" ]]; then
+            base="${BASE_SHA}"
+          elif [[ "${EVENT_NAME}" == "push" \
+            && -n "${BEFORE_SHA}" \
+            && "${BEFORE_SHA}" != "0000000000000000000000000000000000000000" ]] \
+            && git merge-base --is-ancestor "${BEFORE_SHA}" HEAD; then
+            base="${BEFORE_SHA}"
+          fi
+
+          if [[ -z "${base}" ]]; then
             {
               echo "run_macos=true"
               echo "run_linux=true"
@@ -57,7 +68,7 @@ jobs:
           run_linux=false
           run_linux_packages=false
 
-          changed="$(git diff --name-only "${BASE_SHA}...HEAD")"
+          changed="$(git diff --name-only "${base}...HEAD")"
 
           while IFS= read -r path; do
             [[ -n "${path}" ]] || continue
@@ -77,8 +88,11 @@ jobs:
               crates/*)
                 run_macos=true
                 run_linux=true
+                if [[ "${EVENT_NAME}" == "push" ]]; then
+                  run_linux_packages=true
+                fi
                 ;;
-              site/* | LICENSE | *.md | .agents/* | scripts/deploy-site.sh | scripts/site-nginx.conf | scripts/verify-published-feeds.py | scripts/gen-model-manifest.py | .github/workflows/republish-feeds.yml | .github/actionlint.yaml)
+              site/* | LICENSE | *.md | .agents/* | evals/* | scripts/deploy-site.sh | scripts/site-nginx.conf | scripts/verify-published-feeds.py | scripts/gen-model-manifest.py | .github/workflows/republish-feeds.yml | .github/actionlint.yaml)
                 ;;
               *)
                 run_macos=true
@@ -253,8 +267,48 @@ jobs:
       - name: Swift tests
         run: swift test --package-path shell/macos --arch arm64
 
+  macos-release:
+    needs: lint
+    if: github.event_name == 'push' && needs.lint.outputs.run_macos == 'true'
+    runs-on: xcode-27
+    timeout-minutes: 20
+    steps:
+      - name: Checkout
+        uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+
+      - uses: ./.github/actions/setup-blood
+
+      - name: Restore git mtimes
+        run: python3 scripts/restore-git-mtimes.py
+
+      - name: Set deployment target
+        run: |
+          target="$(/usr/libexec/PlistBuddy -c 'Print :LSMinimumSystemVersion' shell/macos/Info.plist)"
+          sdk_build="$(xcrun --sdk macosx --show-sdk-build-version)"
+          {
+            echo "MACOSX_DEPLOYMENT_TARGET=${target}"
+            echo "MACOSX_SDK_BUILD=${sdk_build}"
+          } >> "${GITHUB_ENV}"
+
+      - name: Ensure Rust toolchain
+        id: rust
+        run: |
+          if ! command -v rustc >/dev/null 2>&1 || ! python3 -c '
+          import subprocess, sys
+          ver = subprocess.check_output(["rustc", "--version"], text=True).split()[1].split("-")[0]
+          parts = tuple(map(int, ver.split(".")[:2]))
+          sys.exit(0 if parts >= (1, 99) else 1)
+          '; then
+            rustup toolchain install stable --profile minimal
+            rustup default stable
+          fi
+          rustc_hash="$(rustc -vV | shasum -a 256 | cut -c1-16)"
+          echo "rustc_hash=${rustc_hash}" >> "${GITHUB_OUTPUT}"
+
       - name: Cache release Rust
-        if: github.event_name == 'push'
         id: release-rust-cache
         uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
         with:
@@ -263,12 +317,12 @@ jobs:
             ~/.cargo/registry/cache
             ~/.cargo/git/db
             build/macos-release-target/release
-          key: macos-release-rust-v1-${{ steps.rust.outputs.rustc_hash }}-${{ env.MACOSX_DEPLOYMENT_TARGET }}-${{ hashFiles('Cargo.lock') }}-${{ hashFiles('Cargo.toml', 'crates/**/Cargo.toml', 'crates/**/src/**') }}
+          key: macos-release-rust-v1-${{ steps.rust.outputs.rustc_hash }}-${{ env.MACOSX_DEPLOYMENT_TARGET }}-${{ hashFiles('Cargo.lock') }}-${{ hashFiles('Cargo.toml', 'crates/**/Cargo.toml', 'crates/**/src/**', 'crates/onda-domain/blood/**') }}
           restore-keys: |
             macos-release-rust-v1-${{ steps.rust.outputs.rustc_hash }}-${{ env.MACOSX_DEPLOYMENT_TARGET }}-${{ hashFiles('Cargo.lock') }}-
+            macos-release-rust-v1-${{ steps.rust.outputs.rustc_hash }}-${{ env.MACOSX_DEPLOYMENT_TARGET }}-
 
       - name: Cache uniffi-bindgen
-        if: github.event_name == 'push'
         id: uniffi-bindgen-cache
         uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
         with:
@@ -276,16 +330,15 @@ jobs:
           key: uniffi-bindgen-v1-${{ runner.os }}-${{ runner.arch }}-${{ steps.rust.outputs.rustc_hash }}-${{ hashFiles('Cargo.lock', 'crates/uniffi-bindgen/**') }}
 
       - name: Build uniffi-bindgen
-        if: github.event_name == 'push' && steps.uniffi-bindgen-cache.outputs.cache-hit != 'true'
+        if: steps.uniffi-bindgen-cache.outputs.cache-hit != 'true'
         run: |
           CARGO_TARGET_DIR="${GITHUB_WORKSPACE}/build/macos-release-target" \
             CARGO_INCREMENTAL=0 \
-            cargo build --locked --release -p uniffi-bindgen
+            cargo build --locked -p uniffi-bindgen
           mkdir -p build/tools
-          cp build/macos-release-target/release/uniffi-bindgen build/tools/uniffi-bindgen
+          cp build/macos-release-target/debug/uniffi-bindgen build/tools/uniffi-bindgen
 
       - name: Cache release SwiftPM
-        if: github.event_name == 'push'
         id: swiftpm-release-cache
         uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
         with:
@@ -298,7 +351,6 @@ jobs:
             swiftpm-release-v1-${{ runner.os }}-${{ runner.arch }}-${{ env.MACOSX_DEPLOYMENT_TARGET }}-${{ env.MACOSX_SDK_BUILD }}-
 
       - name: App bundle (release)
-        if: github.event_name == 'push'
         env:
           SIGNING_IDENTITY: '-'
           CARGO_TARGET_DIR: ${{ github.workspace }}/build/macos-release-target
