@@ -85,6 +85,12 @@ build_shell() {
 
 shell_bin_dir() {
   local configuration="$1"
+  local scratch="${SWIFTPM_SCRATCH_PATH:-${SHELL_DIR}/.build}"
+  local candidate="${scratch}/arm64-apple-macosx/${configuration}"
+  if [[ -x "${candidate}/Onda" ]]; then
+    printf '%s\n' "${candidate}"
+    return
+  fi
   local sdk_path
   local swift_flags=()
   sdk_path="$(xcrun --sdk macosx --show-sdk-path)"
@@ -92,13 +98,86 @@ shell_bin_dir() {
   SDKROOT="${sdk_path}" swift build "${swift_flags[@]}" --show-bin-path
 }
 
+hash_files() {
+  shasum -a 256 "$@" | shasum -a 256 | awk '{ print $1 }'
+}
+
+build_desktop() {
+  local profile="$1"
+  local cache_dir="${BUILD_DIR}/blood-cache/${profile}"
+  local cached_lib="${cache_dir}/libOndaDesktop.dylib"
+  local stamp_file="${cache_dir}/inputs.sha256"
+  local fetch_stamp="${ROOT}/desktop/.blood/package.lock.sha256"
+  local lock_sum
+  local blood_version
+  local inputs_sum
+  local flags=()
+  local tmp_lib
+
+  export PATH="${PATH}:${HOME}/.blood/bin"
+  lock_sum="$(hash_files "${ROOT}/desktop/package.lock")"
+  if [[ ! -d "${ROOT}/desktop/.blood/pkgs" \
+    || ! -f "${fetch_stamp}" \
+    || "$(<"${fetch_stamp}")" != "${lock_sum}" ]]; then
+    (cd "${ROOT}/desktop" && blood pkg fetch)
+    mkdir -p "${ROOT}/desktop/.blood"
+    printf '%s\n' "${lock_sum}" >"${fetch_stamp}"
+  fi
+
+  blood_version="$(blood --version)"
+  inputs_sum="$(
+    {
+      printf '%s\n%s\n' "${profile}" "${blood_version}"
+      shasum -a 256 "${ROOT}/desktop/package.blood" \
+        "${ROOT}/desktop/package.lock" \
+        "${ROOT}/desktop/host.c" \
+        "${ROOT}"/desktop/*.blood
+    } | shasum -a 256 | awk '{ print $1 }'
+  )"
+
+  if [[ -f "${cached_lib}" \
+    && -f "${stamp_file}" \
+    && "$(<"${stamp_file}")" == "${inputs_sum}" ]]; then
+    cp "${cached_lib}" "${STAGING}/libOndaDesktop.dylib"
+    echo "${cached_lib} up to date (${profile})"
+    return
+  fi
+
+  if [[ "${profile}" == debug ]]; then
+    flags+=(--dev)
+  fi
+  mkdir -p "${cache_dir}"
+  tmp_lib="${cache_dir}/libOndaDesktop.dylib.tmp.$$"
+  (
+    cd "${ROOT}/desktop"
+    blood build onda ${flags[@]+"${flags[@]}"} --emit cdylib -o "${tmp_lib}"
+  )
+  mv "${tmp_lib}" "${cached_lib}"
+  printf '%s\n' "${inputs_sum}" >"${stamp_file}"
+  cp "${cached_lib}" "${STAGING}/libOndaDesktop.dylib"
+}
+
 compile_icon() {
   local resources="$1"
+  local cache_dir="${BUILD_DIR}/icon-cache"
+  local cached_icns="${cache_dir}/AppIcon.icns"
+  local stamp_file="${cache_dir}/inputs.sha256"
+  local inputs_sum
+  inputs_sum="$(hash_files "${ROOT}"/assets/AppIcon.appiconset/icon_*.png)"
+  if [[ -f "${cached_icns}" \
+    && -f "${stamp_file}" \
+    && "$(<"${stamp_file}")" == "${inputs_sum}" ]]; then
+    cp "${cached_icns}" "${resources}/AppIcon.icns"
+    return
+  fi
   local iconset="${STAGING}/AppIcon.iconset"
-  mkdir -p "${iconset}"
+  mkdir -p "${iconset}" "${cache_dir}"
   # the asset catalog's file names already follow the iconset convention
   cp "${ROOT}"/assets/AppIcon.appiconset/icon_*.png "${iconset}/"
-  iconutil -c icns "${iconset}" -o "${resources}/AppIcon.icns"
+  iconutil -c icns "${iconset}" -o "${cache_dir}/AppIcon.tmp.$$.icns"
+  mv "${cache_dir}/AppIcon.tmp.$$.icns" "${cached_icns}"
+  printf '%s\n' "${inputs_sum}" >"${stamp_file}"
+  cp "${cached_icns}" "${resources}/AppIcon.icns"
 }
 
 # the media helper's dylib and script (MEDIA-1); the executable finds the
@@ -197,17 +276,7 @@ main() {
   STAGING="$(mktemp -d)"
   trap cleanup EXIT
 
-  export PATH="${PATH}:${HOME}/.blood/bin"
-  local flags=()
-  if [[ "${profile}" == debug ]]; then
-    flags+=(--dev)
-  fi
-  (
-    cd "${ROOT}/desktop"
-    blood pkg fetch
-    blood build onda ${flags[@]+"${flags[@]}"} --emit cdylib \
-      -o "${STAGING}/libOndaDesktop.dylib"
-  )
+  build_desktop "${profile}"
   "${ROOT}/scripts/build-ffi.sh" "${profile}"
   build_shell "${profile}"
   local bin_dir

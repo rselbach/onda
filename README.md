@@ -66,3 +66,15 @@ swiftformat --lint .
 scripts/build-ffi.sh debug && swift build --package-path shell/macos --arch arm64
 SIGNING_IDENTITY=- scripts/bundle-app.sh release
 ```
+
+### Faster local iteration
+
+- Scope Rust test runs to the crate under edit (`cargo test -p <crate>`)
+  during iteration, and pass `--lib --tests --bins` to skip empty doctest
+  targets when running `--workspace`.
+- Keep one shared Cargo target/build directory instead of setting per-task
+  `CARGO_TARGET_DIR` paths, which trigger cold workspace rebuilds and CPU/RAM
+  contention across concurrent sessions.
+- Once `shell/macos/.build/checkouts` exists, pass
+  `--disable-automatic-resolution --skip-update` to `swift test` to avoid
+  package-resolution overhead on every run.
