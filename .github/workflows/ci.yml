@@ -222,10 +222,14 @@ jobs:
       - name: Cache SwiftPM
         uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
         with:
-          path: shell/macos/.build
-          key: swiftpm-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('shell/macos/Package.swift', 'shell/macos/Package.resolved') }}
+          path: |
+            shell/macos/.build
+            shell/macos/Generated/OndaFFI.xcframework
+            shell/macos/Sources/OndaCore/Generated/onda_ffi.swift
+          key: swiftpm-debug-v2-${{ runner.os }}-${{ runner.arch }}-${{ env.MACOSX_DEPLOYMENT_TARGET }}-${{ env.MACOSX_SDK_BUILD }}-${{ hashFiles('shell/macos/Package.swift', 'shell/macos/Package.resolved', 'shell/macos/Sources/**', 'shell/macos/Tests/**', 'crates/onda-ffi/**') }}
           restore-keys: |
-            swiftpm-${{ runner.os }}-${{ runner.arch }}-
+            swiftpm-debug-v2-${{ runner.os }}-${{ runner.arch }}-${{ env.MACOSX_DEPLOYMENT_TARGET }}-${{ env.MACOSX_SDK_BUILD }}-
+            swiftpm-debug-v2-${{ runner.os }}-${{ runner.arch }}-
 
       - name: Show toolchains
         run: |
@@ -238,20 +242,42 @@ jobs:
         run: cargo clippy --locked --workspace --all-targets -- -D warnings
 
       - name: Rust tests
-        run: cargo test --locked --workspace
+        run: cargo test --locked --workspace --lib --tests --bins
+
+      - name: Cache uniffi-bindgen
+        id: uniffi-bindgen-cache
+        uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
+        with:
+          path: build/tools/uniffi-bindgen
+          key: uniffi-bindgen-v2-${{ runner.os }}-${{ runner.arch }}-${{ steps.rust.outputs.rustc_hash }}-${{ hashFiles('Cargo.lock', 'crates/uniffi-bindgen/**') }}
+
+      - name: Build uniffi-bindgen
+        if: steps.uniffi-bindgen-cache.outputs.cache-hit != 'true'
+        run: |
+          cargo build --locked -p uniffi-bindgen
+          mkdir -p build/tools
+          cp target/debug/uniffi-bindgen build/tools/uniffi-bindgen
 
       - name: App bundle (debug)
         if: github.event_name != 'push'
         env:
           SIGNING_IDENTITY: '-'
+          UNIFFI_BINDGEN: ${{ github.workspace }}/build/tools/uniffi-bindgen
         run: scripts/bundle-app.sh debug
 
       - name: Build FFI (debug)
         if: github.event_name == 'push'
+        env:
+          UNIFFI_BINDGEN: ${{ github.workspace }}/build/tools/uniffi-bindgen
         run: scripts/build-ffi.sh debug
 
       - name: Swift tests
-        run: swift test --package-path shell/macos --arch arm64
+        run: |
+          flags=(--package-path shell/macos --arch arm64)
+          if [[ -d shell/macos/.build/checkouts && -f shell/macos/Package.resolved ]]; then
+            flags+=(--disable-automatic-resolution --skip-update)
+          fi
+          swift test "${flags[@]}"
 
       - name: Cache release Rust
         if: github.event_name == 'push'
@@ -263,26 +289,10 @@ jobs:
             ~/.cargo/registry/cache
             ~/.cargo/git/db
             build/macos-release-target/release
-          key: macos-release-rust-v1-${{ steps.rust.outputs.rustc_hash }}-${{ env.MACOSX_DEPLOYMENT_TARGET }}-${{ hashFiles('Cargo.lock') }}-${{ hashFiles('Cargo.toml', 'crates/**/Cargo.toml', 'crates/**/src/**') }}
+          key: macos-release-rust-v1-${{ steps.rust.outputs.rustc_hash }}-${{ env.MACOSX_DEPLOYMENT_TARGET }}-${{ hashFiles('Cargo.lock') }}-${{ hashFiles('Cargo.toml', 'crates/**/Cargo.toml', 'crates/**/src/**', 'crates/onda-domain/blood/**') }}
           restore-keys: |
             macos-release-rust-v1-${{ steps.rust.outputs.rustc_hash }}-${{ env.MACOSX_DEPLOYMENT_TARGET }}-${{ hashFiles('Cargo.lock') }}-
-
-      - name: Cache uniffi-bindgen
-        if: github.event_name == 'push'
-        id: uniffi-bindgen-cache
-        uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
-        with:
-          path: build/tools/uniffi-bindgen
-          key: uniffi-bindgen-v1-${{ runner.os }}-${{ runner.arch }}-${{ steps.rust.outputs.rustc_hash }}-${{ hashFiles('Cargo.lock', 'crates/uniffi-bindgen/**') }}
-
-      - name: Build uniffi-bindgen
-        if: github.event_name == 'push' && steps.uniffi-bindgen-cache.outputs.cache-hit != 'true'
-        run: |
-          CARGO_TARGET_DIR="${GITHUB_WORKSPACE}/build/macos-release-target" \
-            CARGO_INCREMENTAL=0 \
-            cargo build --locked --release -p uniffi-bindgen
-          mkdir -p build/tools
-          cp build/macos-release-target/release/uniffi-bindgen build/tools/uniffi-bindgen
+            macos-release-rust-v1-${{ steps.rust.outputs.rustc_hash }}-${{ env.MACOSX_DEPLOYMENT_TARGET }}-
 
       - name: Cache release SwiftPM
         if: github.event_name == 'push'

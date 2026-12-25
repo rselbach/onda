@@ -61,8 +61,10 @@ main() {
     "${UNIFFI_BINDGEN}" generate --library "${lib_path}" \
       --language swift --out-dir "${STAGING}"
   else
+    # Host codegen tool: runs in milliseconds, so never compile it in --release
+    # or with a cross-compile --target flag.
     cargo run --locked --quiet --manifest-path "${ROOT}/Cargo.toml" \
-      -p uniffi-bindgen ${cargo_flags[@]+"${cargo_flags[@]}"} -- \
+      -p uniffi-bindgen -- \
       generate --library "${lib_path}" \
       --language swift --out-dir "${STAGING}"
   fi

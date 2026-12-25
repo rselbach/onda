@@ -1,9 +1,16 @@
 name: Set up Blood
 description: Install the pinned Blood compiler and fetch the locked Onda UI dependencies
+inputs:
+  fetch-desktop:
+    description: Whether to run blood pkg fetch in desktop/
+    required: false
+    default: 'true'
 runs:
   using: composite
   steps:
     - shell: bash
+      env:
+        FETCH_DESKTOP: ${{ inputs.fetch-desktop }}
       run: |
         set -euo pipefail
         case "$(uname -s)-$(uname -m)" in
@@ -33,5 +40,7 @@ runs:
         tar -xzf "$archive" -C "$prefix"
         echo "$prefix" >> "$GITHUB_PATH"
         "$prefix/blood" --version
-        cd desktop
-        "$prefix/blood" pkg fetch
+        if [[ "${FETCH_DESKTOP}" == "true" ]]; then
+          cd desktop
+          "$prefix/blood" pkg fetch
+        fi

@@ -147,6 +147,8 @@ jobs:
           persist-credentials: false
 
       - uses: ./.github/actions/setup-blood
+        with:
+          fetch-desktop: 'false'
 
       - name: Restore git mtimes
         run: python3 scripts/restore-git-mtimes.py
@@ -166,8 +168,8 @@ jobs:
           rustc_hash="$(rustc -vV | sha256sum | cut -c1-16)"
           echo "rustc_hash=${rustc_hash}" >> "${GITHUB_OUTPUT}"
 
-      - name: Restore Rust cache
-        uses: actions/cache/restore@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
+      - name: Cache Rust
+        uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
         with:
           path: |
             ~/.cargo/registry/index
@@ -177,6 +179,7 @@ jobs:
           key: update-tool-rust-v1-${{ steps.rust.outputs.rustc_hash }}-${{ hashFiles('Cargo.lock') }}-${{ hashFiles('Cargo.toml', 'crates/onda-domain/**', 'crates/onda-update/**') }}
           restore-keys: |
             update-tool-rust-v1-${{ steps.rust.outputs.rustc_hash }}-${{ hashFiles('Cargo.lock') }}-
+            update-tool-rust-v1-${{ steps.rust.outputs.rustc_hash }}-
 
       # the feed signer shares the app's verifier (crates/onda-update), and
       # signs Sparkle's format too, so no Sparkle tooling is needed
@@ -247,15 +250,16 @@ jobs:
             ~/.cargo/registry/cache
             ~/.cargo/git/db
             build/macos-release-target/release
-          key: macos-release-rust-v1-${{ steps.rust.outputs.rustc_hash }}-${{ env.MACOSX_DEPLOYMENT_TARGET }}-${{ hashFiles('Cargo.lock') }}-${{ hashFiles('Cargo.toml', 'crates/**/Cargo.toml', 'crates/**/src/**') }}
+          key: macos-release-rust-v1-${{ steps.rust.outputs.rustc_hash }}-${{ env.MACOSX_DEPLOYMENT_TARGET }}-${{ hashFiles('Cargo.lock') }}-${{ hashFiles('Cargo.toml', 'crates/**/Cargo.toml', 'crates/**/src/**', 'crates/onda-domain/blood/**') }}
           restore-keys: |
             macos-release-rust-v1-${{ steps.rust.outputs.rustc_hash }}-${{ env.MACOSX_DEPLOYMENT_TARGET }}-${{ hashFiles('Cargo.lock') }}-
+            macos-release-rust-v1-${{ steps.rust.outputs.rustc_hash }}-${{ env.MACOSX_DEPLOYMENT_TARGET }}-
 
       - name: Restore uniffi-bindgen cache
         uses: actions/cache/restore@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
         with:
           path: build/tools/uniffi-bindgen
-          key: uniffi-bindgen-v1-${{ runner.os }}-${{ runner.arch }}-${{ steps.rust.outputs.rustc_hash }}-${{ hashFiles('Cargo.lock', 'crates/uniffi-bindgen/**') }}
+          key: uniffi-bindgen-v2-${{ runner.os }}-${{ runner.arch }}-${{ steps.rust.outputs.rustc_hash }}-${{ hashFiles('Cargo.lock', 'crates/uniffi-bindgen/**') }}
 
       - name: Restore SwiftPM cache
         uses: actions/cache/restore@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
