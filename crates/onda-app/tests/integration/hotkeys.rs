@@ -3,7 +3,7 @@
 //! while held, registration failures and the Accessibility retry episode,
 //! the recorder's capture, Escape, and the Fn warning (HOT-8..HOT-35).
 
-mod common;
+use super::common;
 
 use std::sync::atomic::Ordering;
 

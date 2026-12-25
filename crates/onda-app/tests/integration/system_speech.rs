@@ -1,7 +1,7 @@
 //! The system speech engine end to end against a fake `SystemSpeech` port
 //! (MOD-4, LANG-5, LANG-10, SYS-1..SYS-7, DL-10).
 
-mod common;
+use super::common;
 
 use std::collections::VecDeque;
 use std::sync::{Arc, Mutex};

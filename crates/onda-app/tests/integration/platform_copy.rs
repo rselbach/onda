@@ -1,7 +1,7 @@
 //! Copy on a system that is not a Mac: nothing the Linux platform value
 //! produces names macOS or its parts. Paused clock, fake ports.
 
-mod common;
+use super::common;
 
 use std::collections::BTreeSet;
 

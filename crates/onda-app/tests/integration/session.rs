@@ -1,7 +1,7 @@
 //! The session engine end to end against fakes, including the cases of
 //! Jabber's DictationCoordinatorTests.
 
-mod common;
+use super::common;
 
 use std::sync::Arc;
 use std::sync::atomic::Ordering;

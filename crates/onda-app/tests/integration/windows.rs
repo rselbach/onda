@@ -1,7 +1,7 @@
 //! Window flows: onboarding, the update notice, the main window pages, and
 //! the status menu items that open them (M7, M8). Paused clock, fake ports.
 
-mod common;
+use super::common;
 
 use std::sync::Arc;
 use std::sync::atomic::Ordering;

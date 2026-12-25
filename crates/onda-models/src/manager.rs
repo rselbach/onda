@@ -844,7 +844,18 @@ impl Job<'_> {
         let response = tokio::select! {
             biased;
             () = self.token.cancelled() => return Err(Attempt::Cancelled),
-            response = request.send() => response.map_err(|e| Attempt::retry(&e))?,
+            response = request.send() => response.map_err(|e| {
+                // Request-builder errors (such as a non-HTTPS URL rejected by
+                // `https_only(true)`) are permanent and cannot succeed on retry.
+                if e.is_builder() {
+                    Attempt::Fatal(Error::Download(format!(
+                        "Could not download {}: {e}",
+                        file.path
+                    )))
+                } else {
+                    Attempt::retry(&e)
+                }
+            })?,
         };
         let status = response.status();
         match status {

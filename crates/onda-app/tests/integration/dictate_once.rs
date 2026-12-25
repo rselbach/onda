@@ -1,6 +1,6 @@
 //! One-shot hotkey dictation against the real session actor and fake ports.
 
-mod common;
+use super::common;
 
 use std::sync::atomic::Ordering;
 use std::time::Duration;
@@ -46,7 +46,7 @@ async fn a_provisional_one_shot_finishes_without_a_tray_change() {
     );
     drop(press);
     assert_eq!(h.audio.starts.load(Ordering::SeqCst), 1);
-    assert!(!h.audio.is_open());
+    eventually("capture closed", || !h.audio.is_open()).await;
     assert!(h.typed().is_empty());
     assert!(h.history.entries().is_empty());
     assert_eq!(h.count(|event| matches!(event, Event::TrayChanged(_))), 0);

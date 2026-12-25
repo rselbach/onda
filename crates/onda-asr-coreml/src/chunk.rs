@@ -820,7 +820,7 @@ where
     let window_samples =
         ((MAX_MODEL_SAMPLES - MEL_HOP_SAMPLES) / FRAME_SAMPLES * FRAME_SAMPLES) as i64;
     let min_gap_frames = ((MIN_GAP_SECONDS / FRAME_SECONDS) as i64).max(2);
-    let threshold = adaptive_speech_threshold(samples);
+    let mut threshold: Option<f32> = None;
 
     let mut working = tokens;
     let mut probes = 0;
@@ -842,6 +842,7 @@ where
             if gap_end_sample <= gap_start_sample {
                 continue;
             }
+            let threshold = *threshold.get_or_insert_with(|| adaptive_speech_threshold(samples));
             let speech = speech_seconds(
                 samples,
                 gap_start_sample as usize,
@@ -993,16 +994,26 @@ fn adaptive_speech_threshold(samples: &[f32]) -> f32 {
         .as_chunks::<FRAME_SAMPLES>()
         .0
         .iter()
-        .filter(|frame| frame.iter().any(|&s| finite_sample(s) != 0.0))
-        .map(|frame| frame_rms(frame))
+        .filter_map(|frame| {
+            let mut sum = 0.0f32;
+            let mut nonzero = false;
+            for &sample in frame {
+                let s = finite_sample(sample);
+                if s != 0.0 {
+                    nonzero = true;
+                    sum += s * s;
+                }
+            }
+            nonzero.then(|| (sum / frame.len() as f32).sqrt())
+        })
         .collect();
     if levels.is_empty() {
         return SPEECH_RMS_CEILING;
     }
-    levels.sort_by(f32::total_cmp);
     let index =
         ((levels.len() as f64 * SPEECH_RMS_REFERENCE_PERCENTILE) as usize).min(levels.len() - 1);
-    (levels[index] * SPEECH_RMS_REFERENCE_SCALE).clamp(SPEECH_RMS_FLOOR, SPEECH_RMS_CEILING)
+    let (_, &mut percentile, _) = levels.select_nth_unstable_by(index, f32::total_cmp);
+    (percentile * SPEECH_RMS_REFERENCE_SCALE).clamp(SPEECH_RMS_FLOOR, SPEECH_RMS_CEILING)
 }
 
 /// Seconds of frames louder than `threshold` between two sample offsets.

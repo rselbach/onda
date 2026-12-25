@@ -1,7 +1,7 @@
 //! Key names per platform: nothing the core shows a Linux user writes a
 //! shortcut the macOS way (HOT-6).
 
-mod common;
+use super::common;
 
 use common::{Harness, lock, sleep};
 use onda_app::{Event, MainWindowSection};

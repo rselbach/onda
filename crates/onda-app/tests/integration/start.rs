@@ -1,6 +1,6 @@
 //! Lifecycle tests for the core.
 
-mod common;
+use super::common;
 
 use common::{Harness, sleep};
 use onda_app::Event;
