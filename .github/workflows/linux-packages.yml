@@ -89,9 +89,10 @@ jobs:
             ~/.cargo/registry/cache
             ~/.cargo/git/db
             build/linux-target/release
-          key: linux-release-rust-v1-x86_64-${{ steps.rust.outputs.rustc_hash }}-${{ hashFiles('Cargo.lock') }}-${{ hashFiles('Cargo.toml', 'crates/**/Cargo.toml', 'crates/**/src/**', 'shell/linux/Cargo.toml', 'shell/linux/src/**', 'scripts/package-linux.py') }}
+          key: linux-release-rust-v1-x86_64-${{ steps.rust.outputs.rustc_hash }}-${{ hashFiles('Cargo.lock') }}-${{ hashFiles('Cargo.toml', 'crates/**/Cargo.toml', 'crates/**/src/**', 'crates/onda-domain/blood/**', 'desktop/**', 'shell/linux/Cargo.toml', 'shell/linux/src/**', 'scripts/package-linux.py') }}
           restore-keys: |
             linux-release-rust-v1-x86_64-${{ steps.rust.outputs.rustc_hash }}-${{ hashFiles('Cargo.lock') }}-
+            linux-release-rust-v1-x86_64-${{ steps.rust.outputs.rustc_hash }}-
       - name: Restore Rust release build cache
         if: github.ref != 'refs/heads/main'
         uses: actions/cache/restore@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
@@ -101,9 +102,10 @@ jobs:
             ~/.cargo/registry/cache
             ~/.cargo/git/db
             build/linux-target/release
-          key: linux-release-rust-v1-x86_64-${{ steps.rust.outputs.rustc_hash }}-${{ hashFiles('Cargo.lock') }}-${{ hashFiles('Cargo.toml', 'crates/**/Cargo.toml', 'crates/**/src/**', 'shell/linux/Cargo.toml', 'shell/linux/src/**', 'scripts/package-linux.py') }}
+          key: linux-release-rust-v1-x86_64-${{ steps.rust.outputs.rustc_hash }}-${{ hashFiles('Cargo.lock') }}-${{ hashFiles('Cargo.toml', 'crates/**/Cargo.toml', 'crates/**/src/**', 'crates/onda-domain/blood/**', 'desktop/**', 'shell/linux/Cargo.toml', 'shell/linux/src/**', 'scripts/package-linux.py') }}
           restore-keys: |
             linux-release-rust-v1-x86_64-${{ steps.rust.outputs.rustc_hash }}-${{ hashFiles('Cargo.lock') }}-
+            linux-release-rust-v1-x86_64-${{ steps.rust.outputs.rustc_hash }}-
       - name: Build private GTK4 Layer Shell
         run: scripts/build-linux-layer-shell.sh
       - name: Check packaging scripts
@@ -209,9 +211,10 @@ jobs:
             ~/.cargo/registry/cache
             ~/.cargo/git/db
             build/linux-target/release
-          key: linux-release-rust-v1-arm64-${{ steps.rust.outputs.rustc_hash }}-${{ hashFiles('Cargo.lock') }}-${{ hashFiles('Cargo.toml', 'crates/**/Cargo.toml', 'crates/**/src/**', 'shell/linux/Cargo.toml', 'shell/linux/src/**', 'scripts/package-linux.py') }}
+          key: linux-release-rust-v1-arm64-${{ steps.rust.outputs.rustc_hash }}-${{ hashFiles('Cargo.lock') }}-${{ hashFiles('Cargo.toml', 'crates/**/Cargo.toml', 'crates/**/src/**', 'crates/onda-domain/blood/**', 'desktop/**', 'shell/linux/Cargo.toml', 'shell/linux/src/**', 'scripts/package-linux.py') }}
           restore-keys: |
             linux-release-rust-v1-arm64-${{ steps.rust.outputs.rustc_hash }}-${{ hashFiles('Cargo.lock') }}-
+            linux-release-rust-v1-arm64-${{ steps.rust.outputs.rustc_hash }}-
       - name: Restore Rust release build cache
         if: github.ref != 'refs/heads/main'
         uses: actions/cache/restore@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
@@ -221,9 +224,10 @@ jobs:
             ~/.cargo/registry/cache
             ~/.cargo/git/db
             build/linux-target/release
-          key: linux-release-rust-v1-arm64-${{ steps.rust.outputs.rustc_hash }}-${{ hashFiles('Cargo.lock') }}-${{ hashFiles('Cargo.toml', 'crates/**/Cargo.toml', 'crates/**/src/**', 'shell/linux/Cargo.toml', 'shell/linux/src/**', 'scripts/package-linux.py') }}
+          key: linux-release-rust-v1-arm64-${{ steps.rust.outputs.rustc_hash }}-${{ hashFiles('Cargo.lock') }}-${{ hashFiles('Cargo.toml', 'crates/**/Cargo.toml', 'crates/**/src/**', 'crates/onda-domain/blood/**', 'desktop/**', 'shell/linux/Cargo.toml', 'shell/linux/src/**', 'scripts/package-linux.py') }}
           restore-keys: |
             linux-release-rust-v1-arm64-${{ steps.rust.outputs.rustc_hash }}-${{ hashFiles('Cargo.lock') }}-
+            linux-release-rust-v1-arm64-${{ steps.rust.outputs.rustc_hash }}-
       - name: Build private GTK4 Layer Shell
         run: scripts/build-linux-layer-shell.sh
       - name: Check packaging scripts

@@ -128,16 +128,20 @@ jobs:
       - name: Checkout
         uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
         with:
+          fetch-depth: 0
           persist-credentials: false
 
       - name: Install Linux dependencies
         run: |
-          dnf install -y rust cargo clippy gcc-c++ cmake clang clang-devel git tar gzip unzip libxcb-devel dbus-devel mesa-vulkan-drivers \
+          dnf install -y rust cargo clippy gcc-c++ cmake clang clang-devel git tar gzip unzip zstd libxcb-devel dbus-devel mesa-vulkan-drivers \
             pkgconf-pkg-config gtk4-devel libadwaita-devel gtk4-layer-shell-devel \
             alsa-lib-devel openssl-devel libX11-devel libXtst-devel \
             libxkbcommon-devel wayland-devel xorg-x11-server-Xvfb \
             dbus-daemon dbus-tools gnome-keyring libsecret xclip xdotool \
             python3
+
+      - name: Restore git mtimes
+        run: python3 scripts/restore-git-mtimes.py
 
       - uses: ./.github/actions/setup-blood
       - name: Install the Linux renderer
@@ -153,9 +157,7 @@ jobs:
         run: cargo clippy --locked -p onda-linux -p onda-settings --all-targets -- -D warnings
 
       - name: Linux tests
-        run: |
-          cargo test --locked -p onda-settings
-          cargo test --locked -p onda-linux -- --test-threads=1
+        run: cargo test --locked -p onda-settings -p onda-linux --lib --tests --bins -- --test-threads=1
 
       - name: Linux real-GUI tests
         run: scripts/test-linux-gui.sh
