@@ -350,11 +350,18 @@ async fn read_bounded_line(
 mod tests {
     use super::*;
 
+    /// Serializes tests that write and immediately exec temporary shell scripts
+    /// to prevent Linux `ETXTBSY` when another thread forks while a script FD
+    /// is still open for writing.
+    #[cfg(unix)]
+    static SCRIPT_EXEC_LOCK: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
+
     #[cfg(unix)]
     #[tokio::test]
     async fn client_exchanges_json_and_unloads_cleanly() {
         use std::os::unix::fs::PermissionsExt;
 
+        let _guard = SCRIPT_EXEC_LOCK.lock().await;
         let dir = tempfile::tempdir().expect("temp dir");
         let helper = dir.path().join("fake-helper");
         let script = r#"#!/bin/sh
@@ -385,6 +392,7 @@ done
     async fn client_times_out_and_recovers_on_next_request() {
         use std::os::unix::fs::PermissionsExt;
 
+        let _guard = SCRIPT_EXEC_LOCK.lock().await;
         let dir = tempfile::tempdir().expect("temp dir");
         let helper = dir.path().join("slow-helper");
         let script = r#"#!/bin/sh
@@ -416,6 +424,7 @@ sleep 5
     async fn client_surfaces_stderr_when_helper_exits_unexpectedly() {
         use std::os::unix::fs::PermissionsExt;
 
+        let _guard = SCRIPT_EXEC_LOCK.lock().await;
         let dir = tempfile::tempdir().expect("temp dir");
         let helper = dir.path().join("failing-helper");
         let script = "#!/bin/sh\necho 'failed to load model: test reason' >&2\nexit 1\n";
