@@ -34,7 +34,7 @@ impl Migration {
     /// The `old->new` key stored in `lastModelMigrationNoticeKey` and
     /// `declinedModelMigrationNoticeKey`.
     pub fn notice_key(&self) -> String {
-        format!("{}->{}", self.from, self.to.as_str())
+        crate::blood::notice_key(&self.from, self.to)
     }
 }
 
@@ -63,6 +63,14 @@ impl SelectionResolution {
     }
 }
 
+fn resolution_parts(resolution: &SelectionResolution) -> (u8, &str, u8) {
+    match resolution {
+        SelectionResolution::Current(_) => (0, "", 0),
+        SelectionResolution::SwitchSilently(m) => (1, &m.from, m.to.handle()),
+        SelectionResolution::NeedsDownload(m) => (2, &m.from, m.to.handle()),
+    }
+}
+
 /// Resolves the stored `selectedModel` (DL-12, DL-13). A removed or unknown
 /// id is replaced by its mapped id from `removed` (normally
 /// [`REMOVED_MODEL_IDS`]) if that model is in the catalog, else by the
@@ -75,23 +83,29 @@ pub fn resolve_selection(
     default_language: LanguageSetting,
     downloaded: &[ModelId],
 ) -> SelectionResolution {
-    if let Some(id) = catalog.resolve(stored) {
-        return SelectionResolution::Current(id);
+    let fallback = default_model(catalog, default_language);
+    let out = crate::blood::resolve_selection(
+        catalog.has_system_speech(),
+        stored,
+        removed,
+        fallback,
+        downloaded,
+    );
+    let to = ModelId::from_handle(out.model).unwrap_or(fallback);
+    match out.kind {
+        0 => match ModelId::from_handle(out.model) {
+            Some(id) => SelectionResolution::Current(id),
+            None => SelectionResolution::Current(fallback),
+        },
+        1 => SelectionResolution::SwitchSilently(Migration {
+            from: stored.to_string(),
+            to,
+        }),
+        _ => SelectionResolution::NeedsDownload(Migration {
+            from: stored.to_string(),
+            to,
+        }),
     }
-    let to = removed
-        .iter()
-        .find(|(old, _)| *old == stored)
-        .map(|(_, new)| *new)
-        .filter(|new| catalog.contains(*new))
-        .unwrap_or_else(|| default_model(catalog, default_language));
-    let migration = Migration {
-        from: stored.to_string(),
-        to,
-    };
-    if downloaded.contains(&to) {
-        return SelectionResolution::SwitchSilently(migration);
-    }
-    SelectionResolution::NeedsDownload(migration)
 }
 
 /// The migration whose update notice should show at launch (DL-14): one that
@@ -102,26 +116,25 @@ pub fn pending_notice<'a>(
     onboarding_pending: bool,
     last_shown_key: &str,
 ) -> Option<&'a Migration> {
-    match resolution {
-        SelectionResolution::NeedsDownload(m)
-            if !onboarding_pending && m.notice_key() != last_shown_key =>
-        {
-            Some(m)
-        }
-        _ => None,
+    let (kind, from, to) = resolution_parts(resolution);
+    if crate::blood::pending_notice(kind, from, to, onboarding_pending, last_shown_key) {
+        resolution.migration()
+    } else {
+        None
     }
 }
 
 /// Whether the delayed notice should still appear (DL-14): skipped silently
 /// if onboarding or another notice window opened meanwhile.
 pub fn should_present_notice(onboarding_open: bool, notice_open: bool) -> bool {
-    !onboarding_open && !notice_open
+    crate::blood::onda_should_present_notice(onboarding_open, notice_open)
 }
 
 /// Whether the user declined this migration's download (DL-14). False once
 /// the replacement is downloaded.
 pub fn is_declined(resolution: &SelectionResolution, declined_key: &str) -> bool {
-    matches!(resolution, SelectionResolution::NeedsDownload(m) if m.notice_key() == declined_key)
+    let (kind, from, to) = resolution_parts(resolution);
+    crate::blood::is_declined(kind, from, to, declined_key)
 }
 
 /// The temporary override to load while declined (DL-14): the recommended
@@ -132,9 +145,7 @@ pub fn declined_fallback(
     selected_language: LanguageSetting,
     downloaded: &[ModelId],
 ) -> Option<ModelId> {
-    recommended_model(catalog, selected_language)
-        .filter(|r| downloaded.contains(r))
-        .or_else(|| downloaded.first().copied())
+    crate::blood::declined_fallback(recommended_model(catalog, selected_language), downloaded)
 }
 
 /// What to load while the migration download is declined (DL-14).
@@ -155,13 +166,20 @@ pub fn declined_load(
     selected_language: LanguageSetting,
     downloaded: &[ModelId],
 ) -> Option<DeclinedLoad> {
-    if !is_declined(resolution, declined_key) {
-        return None;
+    let (kind, from, to) = resolution_parts(resolution);
+    let out = crate::blood::declined_load(
+        kind,
+        from,
+        to,
+        declined_key,
+        recommended_model(catalog, selected_language),
+        downloaded,
+    );
+    match out.kind {
+        1 => ModelId::from_handle(out.model).map(DeclinedLoad::LoadFallback),
+        2 => Some(DeclinedLoad::OpenSpeechSettings),
+        _ => None,
     }
-    Some(
-        declined_fallback(catalog, selected_language, downloaded)
-            .map_or(DeclinedLoad::OpenSpeechSettings, DeclinedLoad::LoadFallback),
-    )
 }
 
 /// A button the user can press on the update notice. Closing the window
@@ -209,29 +227,23 @@ pub struct NoticeCopy {
 
 /// Builds the update notice copy for `migration`.
 pub fn notice_copy(catalog: &Catalog, migration: &Migration) -> NoticeCopy {
+    let buttons = crate::blood::notice_buttons().map(|button| NoticeButton {
+        label: crate::blood::notice_label(button.label),
+        choice: match button.choice {
+            0 => NoticeChoice::Download,
+            1 => NoticeChoice::ChooseAnother,
+            _ => NoticeChoice::NotNow,
+        },
+        shortcut: match button.shortcut {
+            1 => Some(NoticeShortcut::Escape),
+            2 => Some(NoticeShortcut::Return),
+            _ => None,
+        },
+    });
     NoticeCopy {
-        title: "Onda was updated".to_string(),
-        body: format!(
-            "Your previous speech model is no longer available, so we've switched you to **{}**.",
-            catalog.name(migration.to)
-        ),
-        buttons: [
-            NoticeButton {
-                label: "Not Now",
-                choice: NoticeChoice::NotNow,
-                shortcut: Some(NoticeShortcut::Escape),
-            },
-            NoticeButton {
-                label: "Choose Another",
-                choice: NoticeChoice::ChooseAnother,
-                shortcut: None,
-            },
-            NoticeButton {
-                label: "Download",
-                choice: NoticeChoice::Download,
-                shortcut: Some(NoticeShortcut::Return),
-            },
-        ],
+        title: crate::blood::notice_title(),
+        body: crate::blood::notice_body(catalog.name(migration.to)),
+        buttons,
     }
 }
 
@@ -260,15 +272,21 @@ pub struct NoticeResponse {
 
 /// Responds to the user's notice choice.
 pub fn respond_to_notice(migration: &Migration, choice: NoticeChoice) -> NoticeResponse {
+    let choice_code = match choice {
+        NoticeChoice::Download => 0,
+        NoticeChoice::ChooseAnother => 1,
+        NoticeChoice::NotNow => 2,
+    };
+    let response = crate::blood::notice_response(choice_code);
     let key = migration.notice_key();
-    let (declined_key, action) = match choice {
-        NoticeChoice::Download => (None, NoticeAction::DownloadReplacement(migration.to)),
-        NoticeChoice::ChooseAnother => (None, NoticeAction::OpenSpeechSettings),
-        NoticeChoice::NotNow => (Some(key.clone()), NoticeAction::LoadDeclinedFallback),
+    let action = match response.action {
+        0 => NoticeAction::DownloadReplacement(migration.to),
+        1 => NoticeAction::OpenSpeechSettings,
+        _ => NoticeAction::LoadDeclinedFallback,
     };
     NoticeResponse {
-        last_shown_key: key,
-        declined_key,
+        last_shown_key: key.clone(),
+        declined_key: response.declined.then_some(key),
         action,
     }
 }
@@ -280,11 +298,9 @@ pub fn removed_download_folders<'a>(
     folder_names: &[&'a str],
     removed: &[(&str, ModelId)],
 ) -> Vec<&'a str> {
-    folder_names
-        .iter()
-        .copied()
-        .filter(|name| ModelId::parse(name).is_none())
-        .filter(|name| removed.iter().any(|(old, _)| old == name))
+    crate::blood::removed_download_folders(folder_names, removed)
+        .into_iter()
+        .filter_map(|index| folder_names.get(index).copied())
         .collect()
 }
 
@@ -304,15 +320,11 @@ pub fn load_target(
     stored: &str,
     default_language: LanguageSetting,
 ) -> LoadTarget {
-    match catalog.resolve(stored) {
-        Some(model) => LoadTarget {
-            model,
-            save_selection: false,
-        },
-        None => LoadTarget {
-            model: default_model(catalog, default_language),
-            save_selection: true,
-        },
+    let fallback = default_model(catalog, default_language);
+    let out = crate::blood::load_target(catalog.has_system_speech(), stored, fallback);
+    LoadTarget {
+        model: ModelId::from_handle(out.model).unwrap_or(fallback),
+        save_selection: out.save,
     }
 }
 

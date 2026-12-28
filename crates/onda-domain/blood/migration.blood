@@ -1,0 +1,569 @@
+namespace dictation
+
+// Model handles are catalog positions plus one. Zero means no model.
+priv const MODEL_TDT_V2: u8 = 1
+priv const MODEL_ULTRA: u8 = 2
+priv const MODEL_JAPANESE: u8 = 3
+priv const MODEL_UNIFIED: u8 = 4
+priv const MODEL_COHERE: u8 = 5
+priv const MODEL_SYSTEM: u8 = 6
+
+priv const CURRENT: u8 = 0
+priv const SWITCH_SILENTLY: u8 = 1
+priv const NEEDS_DOWNLOAD: u8 = 2
+
+priv const LOAD_NONE: u8 = 0
+priv const LOAD_FALLBACK: u8 = 1
+priv const LOAD_SPEECH_SETTINGS: u8 = 2
+
+priv const CHOICE_DOWNLOAD: u8 = 0
+priv const CHOICE_CHOOSE_ANOTHER: u8 = 1
+priv const CHOICE_NOT_NOW: u8 = 2
+
+priv const ACTION_DOWNLOAD: u8 = 0
+priv const ACTION_SPEECH_SETTINGS: u8 = 1
+priv const ACTION_FALLBACK: u8 = 2
+
+priv const SHORTCUT_NONE: u8 = 0
+priv const SHORTCUT_ESCAPE: u8 = 1
+priv const SHORTCUT_RETURN: u8 = 2
+
+priv const LABEL_NOT_NOW: u8 = 0
+priv const LABEL_CHOOSE_ANOTHER: u8 = 1
+priv const LABEL_DOWNLOAD: u8 = 2
+
+@repr(C)
+@derive(Copy)
+pub struct Resolution {
+    kind: u8 = CURRENT
+    model: u8 = 0
+}
+
+@repr(C)
+@derive(Copy)
+pub struct DeclinedLoad {
+    kind: u8 = LOAD_NONE
+    model: u8 = 0
+}
+
+@repr(C)
+@derive(Copy)
+pub struct LoadTarget {
+    model: u8 = 0
+    save: bool = false
+}
+
+@repr(C)
+@derive(Copy)
+pub struct NoticeResponse {
+    action: u8 = ACTION_DOWNLOAD
+    declined: bool = false
+}
+
+@repr(C)
+@derive(Copy)
+pub struct NoticeButton {
+    label: u8 = LABEL_NOT_NOW
+    choice: u8 = CHOICE_NOT_NOW
+    shortcut: u8 = SHORTCUT_NONE
+}
+
+priv fn model_id(handle: u8) -> str {
+    match handle {
+        MODEL_TDT_V2 => "parakeet-tdt-v2"
+        MODEL_ULTRA => "parakeet-ultra"
+        MODEL_JAPANESE => "parakeet-ja"
+        MODEL_UNIFIED => "parakeet-unified"
+        MODEL_COHERE => "cohere-transcribe-2-nano"
+        MODEL_SYSTEM => "system-speech"
+        _ => ""
+    }
+}
+
+priv fn model_handle(id: [u8]) -> u8 {
+    if std.bytes.eq(id, "parakeet-tdt-v2") { return MODEL_TDT_V2 }
+    if std.bytes.eq(id, "parakeet-ultra") { return MODEL_ULTRA }
+    if std.bytes.eq(id, "parakeet-ja") { return MODEL_JAPANESE }
+    if std.bytes.eq(id, "parakeet-unified") { return MODEL_UNIFIED }
+    if std.bytes.eq(id, "cohere-transcribe-2-nano") { return MODEL_COHERE }
+    if std.bytes.eq(id, "system-speech") { return MODEL_SYSTEM }
+    0
+}
+
+priv fn model_present(has_system: bool, handle: u8) -> bool {
+    (handle >= MODEL_TDT_V2 && handle <= MODEL_COHERE) || (handle == MODEL_SYSTEM && has_system)
+}
+
+priv fn names_from_bytes(bytes: [u8]) -> Vec<str> {
+    let names = Vec.new<str>()
+    let r = std.bytes.Reader.new(bytes)
+    while r.remaining() > 0 {
+        let len = r.u32_le() ?? break
+        let part = r.take(len.to_u64()) ?? break
+        names.push(std.text.from_utf8_slice(part) ?? break)
+    }
+    names
+}
+
+priv fn notice_key_text(from: str, to: u8) -> str {
+    let key = from.clone()
+    key.push("->")
+    key.push(model_id(to))
+    key
+}
+
+priv fn decide_selection(has_system: bool, stored: str, removed_old: [str],
+                         removed_new: [u8], default_model: u8, downloaded: [u8]) -> Resolution {
+    let handle = model_handle(stored)
+    if model_present(has_system, handle) {
+        return Resolution { kind: CURRENT, model: handle }
+    }
+    let target: u8 = 0
+    let found = false
+    let index: u64 = 0
+    for old in removed_old {
+        if !found && old == stored {
+            found = true
+            if index < removed_new.len() { target = removed_new[index] }
+        }
+        index += 1
+    }
+    let to = if model_present(has_system, target) { target } else { default_model }
+    let ready = false
+    for item in downloaded {
+        if item == to { ready = true }
+    }
+    Resolution { kind: if ready { SWITCH_SILENTLY } else { NEEDS_DOWNLOAD }, model: to }
+}
+
+@export("onda_resolve_selection")
+pub fn resolve_selection(has_system: bool, stored: [u8], removed: [u8], removed_new: [u8],
+                         default_model: u8, downloaded: [u8], mut out: Resolution) {
+    let stored_text = std.text.from_utf8_slice(stored) ?? return
+    let names = names_from_bytes(removed)
+    out = decide_selection(has_system, stored_text, names.view_of(), removed_new, default_model, downloaded)
+}
+
+priv fn notice_pending(kind: u8, from: str, to: u8, onboarding_pending: bool,
+                       last_shown_key: str) -> bool {
+    kind == NEEDS_DOWNLOAD && !onboarding_pending && notice_key_text(from, to) != last_shown_key
+}
+
+@export("onda_pending_notice")
+pub fn pending_notice(kind: u8, from: [u8], to: u8, onboarding_pending: bool,
+                      last_shown_key: [u8]) -> bool {
+    let from_text = std.text.from_utf8_slice(from) ?? return false
+    let last_text = std.text.from_utf8_slice(last_shown_key) ?? return false
+    notice_pending(kind, from_text, to, onboarding_pending, last_text)
+}
+
+@export("onda_should_present_notice")
+pub fn should_present_notice(onboarding_open: bool, notice_open: bool) -> bool {
+    !onboarding_open && !notice_open
+}
+
+priv fn declined_matches(kind: u8, from: str, to: u8, declined_key: str) -> bool {
+    kind == NEEDS_DOWNLOAD && notice_key_text(from, to) == declined_key
+}
+
+@export("onda_is_declined")
+pub fn is_declined(kind: u8, from: [u8], to: u8, declined_key: [u8]) -> bool {
+    let from_text = std.text.from_utf8_slice(from) ?? return false
+    let declined_text = std.text.from_utf8_slice(declined_key) ?? return false
+    declined_matches(kind, from_text, to, declined_text)
+}
+
+priv fn choose_fallback(recommended: u8, downloaded: [u8]) -> u8 {
+    if recommended != 0 {
+        for item in downloaded {
+            if item == recommended { return recommended }
+        }
+    }
+    if downloaded.len() > 0 { return downloaded[0] }
+    0
+}
+
+@export("onda_declined_fallback")
+pub fn declined_fallback(recommended: u8, downloaded: [u8]) -> u8 {
+    choose_fallback(recommended, downloaded)
+}
+
+priv fn decide_declined_load(kind: u8, from: str, to: u8, declined_key: str,
+                             recommended: u8, downloaded: [u8]) -> DeclinedLoad {
+    if !declined_matches(kind, from, to, declined_key) {
+        return DeclinedLoad { kind: LOAD_NONE, model: 0 }
+    }
+    let model = choose_fallback(recommended, downloaded)
+    if model != 0 {
+        DeclinedLoad { kind: LOAD_FALLBACK, model: model }
+    } else {
+        DeclinedLoad { kind: LOAD_SPEECH_SETTINGS, model: 0 }
+    }
+}
+
+@export("onda_declined_load")
+pub fn declined_load(kind: u8, from: [u8], to: u8, declined_key: [u8],
+                     recommended: u8, downloaded: [u8], mut out: DeclinedLoad) {
+    let from_text = std.text.from_utf8_slice(from) ?? return
+    let declined_text = std.text.from_utf8_slice(declined_key) ?? return
+    out = decide_declined_load(kind, from_text, to, declined_text, recommended, downloaded)
+}
+
+priv fn decide_load_target(has_system: bool, stored: str, default_model: u8) -> LoadTarget {
+    let handle = model_handle(stored)
+    if model_present(has_system, handle) {
+        LoadTarget { model: handle, save: false }
+    } else {
+        LoadTarget { model: default_model, save: true }
+    }
+}
+
+@export("onda_load_target")
+pub fn load_target(has_system: bool, stored: [u8], default_model: u8, mut out: LoadTarget) {
+    let stored_text = std.text.from_utf8_slice(stored) ?? return
+    out = decide_load_target(has_system, stored_text, default_model)
+}
+
+@export("onda_notice_key")
+pub fn notice_key(from: [u8], to: u8, mut out: [u8]) -> u64 {
+    let from_text = std.text.from_utf8_slice(from) ?? return 0
+    write(notice_key_text(from_text, to), mut out)
+}
+
+priv fn notice_title_text() -> str {
+    "Onda was updated"
+}
+
+@export("onda_notice_title")
+pub fn notice_title(mut out: [u8]) -> u64 {
+    write(notice_title_text(), mut out)
+}
+
+priv fn notice_body_text(name: str) -> str {
+    let body = "Your previous speech model is no longer available, so we've switched you to **"
+    body.push(name)
+    body.push("**.")
+    body
+}
+
+@export("onda_notice_body")
+pub fn notice_body(model: [u8], mut out: [u8]) -> u64 {
+    let name = std.text.from_utf8_slice(model) ?? return 0
+    write(notice_body_text(name), mut out)
+}
+
+priv fn notice_label_text(label: u8) -> str {
+    match label {
+        LABEL_NOT_NOW => "Not Now"
+        LABEL_CHOOSE_ANOTHER => "Choose Another"
+        LABEL_DOWNLOAD => "Download"
+        _ => ""
+    }
+}
+
+@export("onda_notice_label")
+pub fn notice_label(label: u8, mut out: [u8]) -> u64 {
+    write(notice_label_text(label), mut out)
+}
+
+priv fn button_layout(index: u8) -> NoticeButton {
+    match index {
+        0 => NoticeButton {
+            label: LABEL_NOT_NOW
+            choice: CHOICE_NOT_NOW
+            shortcut: SHORTCUT_ESCAPE
+        }
+        1 => NoticeButton {
+            label: LABEL_CHOOSE_ANOTHER
+            choice: CHOICE_CHOOSE_ANOTHER
+            shortcut: SHORTCUT_NONE
+        }
+        2 => NoticeButton {
+            label: LABEL_DOWNLOAD
+            choice: CHOICE_DOWNLOAD
+            shortcut: SHORTCUT_RETURN
+        }
+        _ => NoticeButton {}
+    }
+}
+
+@export("onda_notice_button")
+pub fn notice_button(index: u8, mut out: NoticeButton) {
+    out = button_layout(index)
+}
+
+priv fn response_rule(choice: u8) -> NoticeResponse {
+    match choice {
+        CHOICE_DOWNLOAD => NoticeResponse { action: ACTION_DOWNLOAD, declined: false }
+        CHOICE_CHOOSE_ANOTHER => NoticeResponse { action: ACTION_SPEECH_SETTINGS, declined: false }
+        _ => NoticeResponse { action: ACTION_FALLBACK, declined: true }
+    }
+}
+
+@export("onda_respond_to_notice")
+pub fn respond_to_notice(choice: u8, mut out: NoticeResponse) {
+    out = response_rule(choice)
+}
+
+priv fn folder_is_removed(name: str, removed_old: [str]) -> bool {
+    if model_handle(name) != 0 { return false }
+    for old in removed_old {
+        if old == name { return true }
+    }
+    false
+}
+
+@export("onda_removed_download_folders")
+pub fn removed_download_folders(folders: [u8], removed: [u8], mut out: [u32]) -> u64 {
+    let names = names_from_bytes(folders)
+    let old = names_from_bytes(removed)
+    let count: u64 = 0
+    for i in 0..names.len() {
+        if folder_is_removed(names[i], old.view_of()) && count < out.len() {
+            out[count] = i.to_u32()
+            count += 1
+        }
+    }
+    count
+}
+
+test "selection maps removed and unknown ids without trusting stale entries" {
+    let removed: [str; 2] = ["parakeet-tdt-v3", "nemotron"]
+    let targets: [u8; 2] = [MODEL_ULTRA, MODEL_UNIFIED]
+    let none: [u8; 0] = []
+    let current = decide_selection(true, "parakeet-unified", removed, targets, MODEL_TDT_V2, none)
+    assert current.kind == CURRENT && current.model == MODEL_UNIFIED
+    let needs = decide_selection(true, "parakeet-tdt-v3", removed, targets, MODEL_TDT_V2, none)
+    assert needs.kind == NEEDS_DOWNLOAD && needs.model == MODEL_ULTRA
+    let ready: [u8; 1] = [MODEL_ULTRA]
+    let silent = decide_selection(true, "parakeet-tdt-v3", removed, targets, MODEL_TDT_V2, ready)
+    assert silent.kind == SWITCH_SILENTLY && silent.model == MODEL_ULTRA
+    let built_in = decide_selection(true, "chang-speech", ["chang-speech"], [MODEL_SYSTEM], MODEL_TDT_V2, [MODEL_SYSTEM])
+    assert built_in.kind == SWITCH_SILENTLY && built_in.model == MODEL_SYSTEM
+    let missing = decide_selection(false, "chang-speech", ["chang-speech"], [MODEL_SYSTEM], MODEL_ULTRA, none)
+    assert missing.kind == NEEDS_DOWNLOAD && missing.model == MODEL_ULTRA
+    let unknown = decide_selection(false, "greendale-human-being", removed, targets, MODEL_ULTRA, none)
+    assert unknown.kind == NEEDS_DOWNLOAD && unknown.model == MODEL_ULTRA
+}
+
+test "notice and decline follow the migration key and onboarding state" {
+    assert notice_pending(NEEDS_DOWNLOAD, "old", MODEL_ULTRA, false, "")
+    assert !notice_pending(NEEDS_DOWNLOAD, "old", MODEL_ULTRA, false, "old->parakeet-ultra")
+    assert !notice_pending(NEEDS_DOWNLOAD, "old", MODEL_ULTRA, true, "")
+    assert !notice_pending(SWITCH_SILENTLY, "old", MODEL_ULTRA, false, "")
+    assert declined_matches(NEEDS_DOWNLOAD, "medium", MODEL_TDT_V2, "medium->parakeet-tdt-v2")
+    assert !declined_matches(SWITCH_SILENTLY, "medium", MODEL_TDT_V2, "medium->parakeet-tdt-v2")
+    assert !declined_matches(NEEDS_DOWNLOAD, "medium", MODEL_TDT_V2, "")
+    let response = response_rule(CHOICE_NOT_NOW)
+    assert response.action == ACTION_FALLBACK && response.declined
+    let download = response_rule(CHOICE_DOWNLOAD)
+    assert download.action == ACTION_DOWNLOAD && !download.declined
+    assert notice_key_text("medium", MODEL_TDT_V2) == "medium->parakeet-tdt-v2"
+}
+
+test "declined loads choose a downloaded recommendation or open speech settings" {
+    let ready: [u8; 1] = [MODEL_TDT_V2]
+    assert choose_fallback(MODEL_TDT_V2, ready) == MODEL_TDT_V2
+    let other: [u8; 1] = [MODEL_UNIFIED]
+    assert choose_fallback(MODEL_TDT_V2, other) == MODEL_UNIFIED
+    assert choose_fallback(0, other) == MODEL_UNIFIED
+    let none: [u8; 0] = []
+    assert choose_fallback(MODEL_TDT_V2, none) == 0
+    let idle = decide_declined_load(NEEDS_DOWNLOAD, "old", MODEL_ULTRA, "", MODEL_TDT_V2, ready)
+    assert idle.kind == LOAD_NONE
+    let fallback = decide_declined_load(NEEDS_DOWNLOAD, "old", MODEL_ULTRA, "old->parakeet-ultra", MODEL_TDT_V2, ready)
+    assert fallback.kind == LOAD_FALLBACK && fallback.model == MODEL_TDT_V2
+    let speech = decide_declined_load(NEEDS_DOWNLOAD, "old", MODEL_ULTRA, "old->parakeet-ultra", MODEL_TDT_V2, none)
+    assert speech.kind == LOAD_SPEECH_SETTINGS
+}
+
+test "load targets save only unknown selections" {
+    let known = decide_load_target(true, "parakeet-ja", MODEL_TDT_V2)
+    assert known.model == MODEL_JAPANESE && !known.save
+    let unknown = decide_load_target(false, "system-speech", MODEL_ULTRA)
+    assert unknown.model == MODEL_ULTRA && unknown.save
+    let current = decide_load_target(false, "system-speech", MODEL_ULTRA)
+    assert current.model == MODEL_ULTRA && current.save
+}
+
+test "removed download folders never delete current or unknown ids" {
+    let removed: [str; 2] = ["parakeet-tdt-v3", "nemotron"]
+    assert folder_is_removed("parakeet-tdt-v3", removed)
+    assert !folder_is_removed("parakeet-ultra", removed)
+    assert !folder_is_removed("parakeet-ultra", ["parakeet-ultra"])
+    assert !folder_is_removed("troy-and-abed", removed)
+    assert !folder_is_removed("parakeet-tdt-v2", removed)
+}
+
+test "notice copy names the replacement and orders buttons" {
+    assert notice_title_text() == "Onda was updated"
+    assert notice_body_text("Parakeet Ultra") == "Your previous speech model is no longer available, so we've switched you to **Parakeet Ultra**."
+    let first = button_layout(0)
+    assert first.label == LABEL_NOT_NOW && first.choice == CHOICE_NOT_NOW && first.shortcut == SHORTCUT_ESCAPE
+    let second = button_layout(1)
+    assert second.label == LABEL_CHOOSE_ANOTHER && second.choice == CHOICE_CHOOSE_ANOTHER && second.shortcut == SHORTCUT_NONE
+    let third = button_layout(2)
+    assert third.label == LABEL_DOWNLOAD && third.choice == CHOICE_DOWNLOAD && third.shortcut == SHORTCUT_RETURN
+    assert notice_label_text(LABEL_DOWNLOAD) == "Download"
+}
+
+// Privacy naming: what copy calls the permission that lets Onda type into other apps.
+
+priv const ACCESSIBILITY: u8 = 0
+priv const DEVICE_CONTROL: u8 = 1
+priv const PROTECTION_OVERRIDE: u8 = 2
+priv const PASTE_ACCESS: u8 = 3
+
+priv const PHRASE_NAME: u8 = 0
+priv const PHRASE_ALLOW: u8 = 1
+priv const PHRASE_REQUIRED_TITLE: u8 = 2
+priv const PHRASE_REQUIRED_BODY: u8 = 3
+priv const PHRASE_COPIED_BODY: u8 = 4
+priv const PHRASE_LONE_MODIFIER: u8 = 5
+priv const PHRASE_ONBOARDING_HINT: u8 = 6
+priv const PHRASE_NEEDED_HEADER: u8 = 7
+priv const PHRASE_NEEDED_LABEL: u8 = 8
+priv const PHRASE_GUIDE_HINT: u8 = 9
+priv const PHRASE_GUIDE_TITLE: u8 = 10
+priv const PHRASE_GUIDE_NOTE: u8 = 11
+
+priv fn privacy_phrase(naming: u8, phrase: u8) -> str {
+    match phrase {
+        PHRASE_NAME => match naming {
+            ACCESSIBILITY => "Accessibility"
+            DEVICE_CONTROL => "Device Control and Data Access"
+            PROTECTION_OVERRIDE => "System & App Protection Override"
+            PASTE_ACCESS => "Paste Access"
+            _ => ""
+        }
+        PHRASE_ALLOW => match naming {
+            ACCESSIBILITY => "Allow Accessibility so Onda can type into other apps."
+            DEVICE_CONTROL => "Allow Device Control and Data Access so Onda can type into other apps."
+            PROTECTION_OVERRIDE => "Allow System & App Protection Override so Onda can type into other apps."
+            PASTE_ACCESS => "Allow paste access so Onda can paste into other apps. Your desktop will show a Remote Desktop prompt."
+            _ => ""
+        }
+        PHRASE_REQUIRED_TITLE => match naming {
+            ACCESSIBILITY => "Accessibility Permission Required"
+            DEVICE_CONTROL => "Device Control and Data Access Required"
+            PROTECTION_OVERRIDE => "System & App Protection Override Required"
+            PASTE_ACCESS => "Paste Access Required"
+            _ => ""
+        }
+        PHRASE_REQUIRED_BODY => match naming {
+            ACCESSIBILITY => "Grant accessibility permission before dictating into the active app, or switch output to Copy to clipboard in Settings."
+            DEVICE_CONTROL => "Grant Device Control and Data Access before dictating into the active app, or switch output to Copy to clipboard in Settings."
+            PROTECTION_OVERRIDE => "Grant System & App Protection Override before dictating into the active app, or switch output to Copy to clipboard in Settings."
+            PASTE_ACCESS => "Allow paste access before dictating into the active app, or switch output to Copy to clipboard in Settings."
+            _ => ""
+        }
+        PHRASE_COPIED_BODY => match naming {
+            ACCESSIBILITY => "Grant Accessibility permission in Privacy & Security to enable direct typing into apps."
+            DEVICE_CONTROL => "Grant Device Control and Data Access in Privacy & Security to enable direct typing into apps."
+            PROTECTION_OVERRIDE => "Grant System & App Protection Override in Privacy & Security to enable direct typing into apps."
+            PASTE_ACCESS => "Allow paste access in General settings to paste directly into apps."
+            _ => ""
+        }
+        PHRASE_LONE_MODIFIER => match naming {
+            ACCESSIBILITY => "Lone modifier keys require Accessibility permission in System Settings."
+            DEVICE_CONTROL => "Lone modifier keys require Device Control and Data Access in System Settings."
+            PROTECTION_OVERRIDE => "Lone modifier keys require System & App Protection Override in System Settings."
+            PASTE_ACCESS => "Lone modifier keys require paste access."
+            _ => ""
+        }
+        PHRASE_ONBOARDING_HINT => match naming {
+            ACCESSIBILITY => "Enable Accessibility or choose clipboard output"
+            DEVICE_CONTROL => "Enable Device Control and Data Access or choose clipboard output"
+            PROTECTION_OVERRIDE => "Enable System & App Protection Override or choose clipboard output"
+            PASTE_ACCESS => "Allow paste access or choose clipboard output"
+            _ => ""
+        }
+        PHRASE_NEEDED_HEADER => match naming {
+            ACCESSIBILITY => "Accessibility Access Needed"
+            DEVICE_CONTROL => "Device Control and Data Access Needed"
+            PROTECTION_OVERRIDE => "System & App Protection Override Needed"
+            PASTE_ACCESS => "Paste Access Needed"
+            _ => ""
+        }
+        PHRASE_NEEDED_LABEL => match naming {
+            ACCESSIBILITY => "Onda, accessibility access needed"
+            DEVICE_CONTROL => "Onda, device control and data access needed"
+            PROTECTION_OVERRIDE => "Onda, system and app protection override needed"
+            PASTE_ACCESS => "Onda, paste access needed"
+            _ => ""
+        }
+        PHRASE_GUIDE_HINT => match naming {
+            ACCESSIBILITY | DEVICE_CONTROL => "Drag the Onda icon into the list in System Settings, or turn on Onda if it's listed."
+            PROTECTION_OVERRIDE => "Click +, choose Onda, and turn on “Control Your Entire Mac and All Apps”."
+            PASTE_ACCESS => ""
+            _ => ""
+        }
+        PHRASE_GUIDE_TITLE => "Typing Access"
+        PHRASE_GUIDE_NOTE => "Onda never reads your data. macOS requires this permission to type into apps and watch hotkeys."
+        _ => ""
+    }
+}
+
+priv fn guide_step_text(step: u8) -> str {
+    match step {
+        0 => "Click **+** below the app list"
+        1 => "Choose **Onda** under **Recently Requested**"
+        2 => "Click **Override System Protections**"
+        3 => "Read and click **OK** for each warning, then click **Allow System & App Protection Override**"
+        4 => "Use **Touch ID**, or click **Use Password…**, enter your password, and click **Modify Settings**"
+        _ => ""
+    }
+}
+
+priv fn guide_step_note(step: u8) -> str {
+    if step == 2 {
+        "Skip “Choose Apps” — full access is needed to type into any app."
+    } else {
+        ""
+    }
+}
+
+@export("onda_privacy_prompts_in_place")
+pub fn prompts_in_place(naming: u8) -> bool {
+    naming == PASTE_ACCESS
+}
+
+@export("onda_privacy_accepts_dropped_app")
+pub fn accepts_dropped_app(naming: u8) -> bool {
+    naming == ACCESSIBILITY || naming == DEVICE_CONTROL
+}
+
+@export("onda_privacy_step_count")
+pub fn step_count(naming: u8) -> u8 {
+    if naming == PROTECTION_OVERRIDE { 5 } else { 0 }
+}
+
+@export("onda_privacy_phrase")
+pub fn phrase_out(naming: u8, phrase: u8, mut out: [u8]) -> u64 {
+    write(privacy_phrase(naming, phrase), mut out)
+}
+
+@export("onda_privacy_step_text")
+pub fn step_text_out(step: u8, mut out: [u8]) -> u64 {
+    write(guide_step_text(step), mut out)
+}
+
+@export("onda_privacy_step_note")
+pub fn step_note_out(step: u8, mut out: [u8]) -> u64 {
+    if step != 2 { return 0 }
+    write(guide_step_note(step), mut out)
+}
+
+test "privacy copy follows the OS naming" {
+    assert privacy_phrase(ACCESSIBILITY, PHRASE_NAME) == "Accessibility"
+    assert privacy_phrase(DEVICE_CONTROL, PHRASE_REQUIRED_TITLE) == "Device Control and Data Access Required"
+    assert privacy_phrase(PROTECTION_OVERRIDE, PHRASE_GUIDE_HINT).contains("Control Your Entire Mac and All Apps")
+    assert privacy_phrase(PASTE_ACCESS, PHRASE_ALLOW).contains("Remote Desktop")
+    assert !privacy_phrase(DEVICE_CONTROL, PHRASE_NEEDED_HEADER).contains("Access Access")
+    assert prompts_in_place(PASTE_ACCESS) && !prompts_in_place(ACCESSIBILITY)
+    assert accepts_dropped_app(ACCESSIBILITY) && accepts_dropped_app(DEVICE_CONTROL)
+    assert !accepts_dropped_app(PROTECTION_OVERRIDE) && !accepts_dropped_app(PASTE_ACCESS)
+    assert step_count(PROTECTION_OVERRIDE) == 5 && step_count(ACCESSIBILITY) == 0
+    assert guide_step_text(2).contains("Override System Protections")
+    assert guide_step_note(2).contains("Choose Apps") && guide_step_note(0).is_empty()
+}

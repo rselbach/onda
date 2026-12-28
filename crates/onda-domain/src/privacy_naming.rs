@@ -26,29 +26,6 @@ pub struct SettingsStepGuide {
     pub privacy_note: &'static str,
 }
 
-const MACOS_27_3_STEPS: &[SettingsGuideStep] = &[
-    SettingsGuideStep {
-        text: "Click **+** below the app list",
-        note: None,
-    },
-    SettingsGuideStep {
-        text: "Choose **Onda** under **Recently Requested**",
-        note: None,
-    },
-    SettingsGuideStep {
-        text: "Click **Override System Protections**",
-        note: Some("Skip “Choose Apps” — full access is needed to type into any app."),
-    },
-    SettingsGuideStep {
-        text: "Read and click **OK** for each warning, then click **Allow System & App Protection Override**",
-        note: None,
-    },
-    SettingsGuideStep {
-        text: "Use **Touch ID**, or click **Use Password…**, enter your password, and click **Modify Settings**",
-        note: None,
-    },
-];
-
 /// The name the running OS gives the typing permission. The shell reports
 /// it at start.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -64,174 +41,110 @@ pub enum PrivacyNaming {
 }
 
 impl PrivacyNaming {
+    fn code(self) -> u8 {
+        match self {
+            Self::Accessibility => 0,
+            Self::DeviceControlAndDataAccess => 1,
+            Self::SystemAndAppProtectionOverride => 2,
+            Self::PasteAccess => 3,
+        }
+    }
+
     /// Whether the OS asks for this permission via an in-place prompt rather
     /// than a settings pane the user toggles separately.
     pub fn prompts_in_place(self) -> bool {
-        matches!(self, Self::PasteAccess)
+        crate::blood::privacy_prompts_in_place(self.code())
     }
 
     /// Whether the pane's app list accepts Onda dragged onto it. macOS 27.3
     /// removed drag-and-drop from System & App Protection Override.
     pub fn accepts_dropped_app(self) -> bool {
-        matches!(self, Self::Accessibility | Self::DeviceControlAndDataAccess)
+        crate::blood::privacy_accepts_dropped_app(self.code())
     }
 
     /// The hint shown beside System Settings while the user grants the
     /// permission there (ONB-6).
     pub fn settings_guide_hint(self) -> &'static str {
-        match self {
-            Self::Accessibility | Self::DeviceControlAndDataAccess => {
-                "Drag the Onda icon into the list in System Settings, or turn on Onda if it's listed."
-            }
-            Self::SystemAndAppProtectionOverride => {
-                "Click +, choose Onda, and turn on “Control Your Entire Mac and All Apps”."
-            }
-            Self::PasteAccess => "",
-        }
+        crate::blood::privacy_phrase(self.code(), 9)
     }
 
     /// Compact floating step-by-step guide beside System Settings. Only
     /// macOS 27.3+ needs a multi-sheet walkthrough.
     pub fn settings_step_guide(self) -> Option<SettingsStepGuide> {
-        match self {
-            Self::SystemAndAppProtectionOverride => Some(SettingsStepGuide {
-                title: "Typing Access",
-                subtitle: self.name(),
-                steps: MACOS_27_3_STEPS,
-                privacy_note: "Onda never reads your data. macOS requires this permission to type into apps and watch hotkeys.",
-            }),
-            Self::Accessibility | Self::DeviceControlAndDataAccess | Self::PasteAccess => None,
+        if crate::blood::privacy_step_count(self.code()) == 0 {
+            return None;
         }
+        Some(SettingsStepGuide {
+            title: crate::blood::privacy_phrase(self.code(), 10),
+            subtitle: self.name(),
+            steps: guide_steps(),
+            privacy_note: crate::blood::privacy_phrase(self.code(), 11),
+        })
     }
 
     /// The permission's name: the setup checklist row and the General page
     /// permission row title (WIN-5, WIN-8).
     pub fn name(self) -> &'static str {
-        match self {
-            Self::Accessibility => "Accessibility",
-            Self::DeviceControlAndDataAccess => "Device Control and Data Access",
-            Self::SystemAndAppProtectionOverride => "System & App Protection Override",
-            Self::PasteAccess => "Paste Access",
-        }
+        crate::blood::privacy_phrase(self.code(), 0)
     }
 
     /// The setup checklist row's message while the permission is missing
     /// (WIN-5).
     pub fn allow_message(self) -> &'static str {
-        match self {
-            Self::Accessibility => "Allow Accessibility so Onda can type into other apps.",
-            Self::DeviceControlAndDataAccess => {
-                "Allow Device Control and Data Access so Onda can type into other apps."
-            }
-            Self::SystemAndAppProtectionOverride => {
-                "Allow System & App Protection Override so Onda can type into other apps."
-            }
-            Self::PasteAccess => {
-                "Allow paste access so Onda can paste into other apps. Your desktop will show a Remote Desktop prompt."
-            }
-        }
+        crate::blood::privacy_phrase(self.code(), 1)
     }
 
     /// Title of the message shown when typing needs the permission.
     pub fn required_title(self) -> &'static str {
-        match self {
-            Self::Accessibility => "Accessibility Permission Required",
-            Self::DeviceControlAndDataAccess => "Device Control and Data Access Required",
-            Self::SystemAndAppProtectionOverride => "System & App Protection Override Required",
-            Self::PasteAccess => "Paste Access Required",
-        }
+        crate::blood::privacy_phrase(self.code(), 2)
     }
 
     /// Body of the message shown when typing needs the permission.
     pub fn required_body(self) -> &'static str {
-        match self {
-            Self::Accessibility => {
-                "Grant accessibility permission before dictating into the active app, or switch output to Copy to clipboard in Settings."
-            }
-            Self::DeviceControlAndDataAccess => {
-                "Grant Device Control and Data Access before dictating into the active app, or switch output to Copy to clipboard in Settings."
-            }
-            Self::SystemAndAppProtectionOverride => {
-                "Grant System & App Protection Override before dictating into the active app, or switch output to Copy to clipboard in Settings."
-            }
-            Self::PasteAccess => {
-                "Allow paste access before dictating into the active app, or switch output to Copy to clipboard in Settings."
-            }
-        }
+        crate::blood::privacy_phrase(self.code(), 3)
     }
 
     /// Body of the notice after a transcript was copied because the
     /// permission is missing (OUT-1).
     pub fn copied_to_clipboard_body(self) -> &'static str {
-        match self {
-            Self::Accessibility => {
-                "Grant Accessibility permission in Privacy & Security to enable direct typing into apps."
-            }
-            Self::DeviceControlAndDataAccess => {
-                "Grant Device Control and Data Access in Privacy & Security to enable direct typing into apps."
-            }
-            Self::SystemAndAppProtectionOverride => {
-                "Grant System & App Protection Override in Privacy & Security to enable direct typing into apps."
-            }
-            Self::PasteAccess => {
-                "Allow paste access in General settings to paste directly into apps."
-            }
-        }
+        crate::blood::privacy_phrase(self.code(), 4)
     }
 
     /// The sentence a lone-modifier registration failure ends with, before
     /// the OS status (HOT-19).
     pub fn lone_modifier_requirement(self) -> &'static str {
-        match self {
-            Self::Accessibility => {
-                "Lone modifier keys require Accessibility permission in System Settings."
-            }
-            Self::DeviceControlAndDataAccess => {
-                "Lone modifier keys require Device Control and Data Access in System Settings."
-            }
-            Self::SystemAndAppProtectionOverride => {
-                "Lone modifier keys require System & App Protection Override in System Settings."
-            }
-            Self::PasteAccess => "Lone modifier keys require paste access.",
-        }
+        crate::blood::privacy_phrase(self.code(), 5)
     }
 
     /// Onboarding's Continue hint while the permission is missing (ONB-6).
     pub fn onboarding_hint(self) -> &'static str {
-        match self {
-            Self::Accessibility => "Enable Accessibility or choose clipboard output",
-            Self::DeviceControlAndDataAccess => {
-                "Enable Device Control and Data Access or choose clipboard output"
-            }
-            Self::SystemAndAppProtectionOverride => {
-                "Enable System & App Protection Override or choose clipboard output"
-            }
-            Self::PasteAccess => "Allow paste access or choose clipboard output",
-        }
+        crate::blood::privacy_phrase(self.code(), 6)
     }
 
     /// The status menu header while the permission is missing (UI-7).
     pub fn needed_header(self) -> &'static str {
-        match self {
-            Self::Accessibility => "Accessibility Access Needed",
-            Self::DeviceControlAndDataAccess => "Device Control and Data Access Needed",
-            Self::SystemAndAppProtectionOverride => "System & App Protection Override Needed",
-            Self::PasteAccess => "Paste Access Needed",
-        }
+        crate::blood::privacy_phrase(self.code(), 7)
     }
 
     /// The tray icon's accessibility label while the permission is missing
     /// (UI-5).
     pub fn needed_label(self) -> &'static str {
-        match self {
-            Self::Accessibility => "Onda, accessibility access needed",
-            Self::DeviceControlAndDataAccess => "Onda, device control and data access needed",
-            Self::SystemAndAppProtectionOverride => {
-                "Onda, system and app protection override needed"
-            }
-            Self::PasteAccess => "Onda, paste access needed",
-        }
+        crate::blood::privacy_phrase(self.code(), 8)
     }
+}
+
+fn guide_steps() -> &'static [SettingsGuideStep] {
+    use std::sync::OnceLock;
+    static STEPS: OnceLock<[SettingsGuideStep; 5]> = OnceLock::new();
+    &STEPS.get_or_init(|| {
+        std::array::from_fn(|index| {
+            let step = u8::try_from(index).unwrap_or_default();
+            SettingsGuideStep {
+                text: crate::blood::privacy_step_text(step),
+                note: crate::blood::privacy_step_note(step),
+            }
+        })
+    })[..]
 }
 
 #[cfg(test)]

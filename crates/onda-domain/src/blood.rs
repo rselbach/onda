@@ -1009,3 +1009,404 @@ pub(crate) fn cancel_modifiers(
     // SAFETY: The output slice is exclusively borrowed with its exact capacity.
     unsafe { onda_cancel_modifiers(lone, lone_family, combo, out.as_mut_ptr(), out.len()) as usize }
 }
+
+#[repr(C)]
+#[derive(Default)]
+pub(crate) struct Resolution {
+    pub kind: u8,
+    pub model: u8,
+}
+
+#[repr(C)]
+#[derive(Default)]
+pub(crate) struct DeclinedLoad {
+    pub kind: u8,
+    pub model: u8,
+}
+
+#[repr(C)]
+#[derive(Default)]
+pub(crate) struct LoadTarget {
+    pub model: u8,
+    pub save: bool,
+}
+
+#[repr(C)]
+#[derive(Default)]
+pub(crate) struct NoticeResponse {
+    pub action: u8,
+    pub declined: bool,
+}
+
+#[repr(C)]
+#[derive(Default)]
+pub(crate) struct NoticeButton {
+    pub label: u8,
+    pub choice: u8,
+    pub shortcut: u8,
+}
+
+unsafe extern "C" {
+    pub(crate) safe fn onda_should_present_notice(onboarding_open: bool, notice_open: bool)
+    -> bool;
+    pub(crate) safe fn onda_notice_button(index: u8, out: &mut NoticeButton);
+    pub(crate) safe fn onda_respond_to_notice(choice: u8, out: &mut NoticeResponse);
+    pub(crate) safe fn onda_privacy_prompts_in_place(naming: u8) -> bool;
+    pub(crate) safe fn onda_privacy_accepts_dropped_app(naming: u8) -> bool;
+    pub(crate) safe fn onda_privacy_step_count(naming: u8) -> u8;
+    fn onda_resolve_selection(
+        has_system: bool,
+        stored: *const u8,
+        stored_len: usize,
+        removed: *const u8,
+        removed_len: usize,
+        removed_new: *const u8,
+        removed_new_len: usize,
+        default_model: u8,
+        downloaded: *const u8,
+        downloaded_len: usize,
+        out: &mut Resolution,
+    );
+    fn onda_pending_notice(
+        kind: u8,
+        from: *const u8,
+        from_len: usize,
+        to: u8,
+        onboarding_pending: bool,
+        last_shown_key: *const u8,
+        last_shown_key_len: usize,
+    ) -> bool;
+    fn onda_is_declined(
+        kind: u8,
+        from: *const u8,
+        from_len: usize,
+        to: u8,
+        declined_key: *const u8,
+        declined_key_len: usize,
+    ) -> bool;
+    fn onda_declined_fallback(recommended: u8, downloaded: *const u8, downloaded_len: usize) -> u8;
+    fn onda_declined_load(
+        kind: u8,
+        from: *const u8,
+        from_len: usize,
+        to: u8,
+        declined_key: *const u8,
+        declined_key_len: usize,
+        recommended: u8,
+        downloaded: *const u8,
+        downloaded_len: usize,
+        out: &mut DeclinedLoad,
+    );
+    fn onda_load_target(
+        has_system: bool,
+        stored: *const u8,
+        stored_len: usize,
+        default_model: u8,
+        out: &mut LoadTarget,
+    );
+    fn onda_removed_download_folders(
+        folders: *const u8,
+        folders_len: usize,
+        removed: *const u8,
+        removed_len: usize,
+        out: *mut u32,
+        out_len: usize,
+    ) -> u64;
+    fn onda_notice_key(
+        from: *const u8,
+        from_len: usize,
+        to: u8,
+        out: *mut u8,
+        out_len: usize,
+    ) -> u64;
+    fn onda_notice_title(out: *mut u8, out_len: usize) -> u64;
+    fn onda_notice_body(model: *const u8, model_len: usize, out: *mut u8, out_len: usize) -> u64;
+    fn onda_notice_label(label: u8, out: *mut u8, out_len: usize) -> u64;
+    fn onda_privacy_phrase(naming: u8, phrase: u8, out: *mut u8, out_len: usize) -> u64;
+    fn onda_privacy_step_text(step: u8, out: *mut u8, out_len: usize) -> u64;
+    fn onda_privacy_step_note(step: u8, out: *mut u8, out_len: usize) -> u64;
+}
+
+fn encode_names<'a>(names: impl Iterator<Item = &'a str>) -> Vec<u8> {
+    let mut out = Vec::new();
+    for name in names {
+        let len = u32::try_from(name.len()).unwrap_or(u32::MAX);
+        out.extend_from_slice(&len.to_le_bytes());
+        out.extend_from_slice(name.as_bytes());
+    }
+    out
+}
+
+fn handles(models: &[ModelId]) -> Vec<u8> {
+    models.iter().map(|model| model.handle()).collect()
+}
+
+pub(crate) fn resolve_selection(
+    has_system: bool,
+    stored: &str,
+    removed: &[(&str, ModelId)],
+    default_model: ModelId,
+    downloaded: &[ModelId],
+) -> Resolution {
+    let removed_old = encode_names(removed.iter().map(|(old, _)| *old));
+    let removed_new: Vec<u8> = removed.iter().map(|(_, model)| model.handle()).collect();
+    let downloaded = handles(downloaded);
+    let mut out = Resolution::default();
+    // SAFETY: Inputs stay live for this call and the output is exclusively borrowed.
+    unsafe {
+        onda_resolve_selection(
+            has_system,
+            stored.as_ptr(),
+            stored.len(),
+            removed_old.as_ptr(),
+            removed_old.len(),
+            removed_new.as_ptr(),
+            removed_new.len(),
+            default_model.handle(),
+            downloaded.as_ptr(),
+            downloaded.len(),
+            &mut out,
+        );
+    }
+    out
+}
+
+pub(crate) fn pending_notice(
+    kind: u8,
+    from: &str,
+    to: u8,
+    onboarding_pending: bool,
+    last_shown_key: &str,
+) -> bool {
+    // SAFETY: Both strings are valid UTF-8 and borrowed for this call only.
+    unsafe {
+        onda_pending_notice(
+            kind,
+            from.as_ptr(),
+            from.len(),
+            to,
+            onboarding_pending,
+            last_shown_key.as_ptr(),
+            last_shown_key.len(),
+        )
+    }
+}
+
+pub(crate) fn is_declined(kind: u8, from: &str, to: u8, declined_key: &str) -> bool {
+    // SAFETY: Both strings are valid UTF-8 and borrowed for this call only.
+    unsafe {
+        onda_is_declined(
+            kind,
+            from.as_ptr(),
+            from.len(),
+            to,
+            declined_key.as_ptr(),
+            declined_key.len(),
+        )
+    }
+}
+
+pub(crate) fn declined_fallback(
+    recommended: Option<ModelId>,
+    downloaded: &[ModelId],
+) -> Option<ModelId> {
+    let downloaded = handles(downloaded);
+    let recommended = recommended.map_or(0, ModelId::handle);
+    // SAFETY: The downloaded handles are borrowed for this call only.
+    let handle =
+        unsafe { onda_declined_fallback(recommended, downloaded.as_ptr(), downloaded.len()) };
+    ModelId::from_handle(handle)
+}
+
+pub(crate) fn declined_load(
+    kind: u8,
+    from: &str,
+    to: u8,
+    declined_key: &str,
+    recommended: Option<ModelId>,
+    downloaded: &[ModelId],
+) -> DeclinedLoad {
+    let downloaded = handles(downloaded);
+    let recommended = recommended.map_or(0, ModelId::handle);
+    let mut out = DeclinedLoad::default();
+    // SAFETY: Strings stay live for this call and the output is exclusively borrowed.
+    unsafe {
+        onda_declined_load(
+            kind,
+            from.as_ptr(),
+            from.len(),
+            to,
+            declined_key.as_ptr(),
+            declined_key.len(),
+            recommended,
+            downloaded.as_ptr(),
+            downloaded.len(),
+            &mut out,
+        );
+    }
+    out
+}
+
+pub(crate) fn load_target(has_system: bool, stored: &str, default_model: ModelId) -> LoadTarget {
+    let mut out = LoadTarget::default();
+    // SAFETY: The stored string stays live for this call and the output is exclusively borrowed.
+    unsafe {
+        onda_load_target(
+            has_system,
+            stored.as_ptr(),
+            stored.len(),
+            default_model.handle(),
+            &mut out,
+        );
+    }
+    out
+}
+
+pub(crate) fn removed_download_folders(
+    folder_names: &[&str],
+    removed: &[(&str, ModelId)],
+) -> Vec<usize> {
+    let folders = encode_names(folder_names.iter().copied());
+    let old = encode_names(removed.iter().map(|(old, _)| *old));
+    let mut indices = vec![0u32; folder_names.len()];
+    // SAFETY: Encoded names stay live for this call and the output is exclusively borrowed.
+    let count = unsafe {
+        onda_removed_download_folders(
+            folders.as_ptr(),
+            folders.len(),
+            old.as_ptr(),
+            old.len(),
+            indices.as_mut_ptr(),
+            indices.len(),
+        )
+    };
+    let count = usize::try_from(count).unwrap_or(0).min(indices.len());
+    indices.truncate(count);
+    indices.into_iter().map(|index| index as usize).collect()
+}
+
+pub(crate) fn notice_key(from: &str, to: ModelId) -> String {
+    render(from.len() + 32, |out| {
+        // SAFETY: The input string and output buffer are disjoint and live for this call.
+        unsafe {
+            onda_notice_key(
+                from.as_ptr(),
+                from.len(),
+                to.handle(),
+                out.as_mut_ptr(),
+                out.len(),
+            )
+        }
+    })
+    .unwrap_or_default()
+}
+
+pub(crate) fn notice_title() -> String {
+    // SAFETY: The output buffer is exclusively borrowed for this call.
+    render(32, |out| unsafe {
+        onda_notice_title(out.as_mut_ptr(), out.len())
+    })
+    .unwrap_or_default()
+}
+
+pub(crate) fn notice_body(model: &str) -> String {
+    render(model.len() + 128, |out| {
+        // SAFETY: The model name and output buffer are disjoint and live for this call.
+        unsafe { onda_notice_body(model.as_ptr(), model.len(), out.as_mut_ptr(), out.len()) }
+    })
+    .unwrap_or_default()
+}
+
+pub(crate) fn notice_label(label: u8) -> &'static str {
+    use std::sync::OnceLock;
+    static LABELS: [OnceLock<String>; 3] = [const { OnceLock::new() }; 3];
+    let Some(cache) = LABELS.get(usize::from(label)) else {
+        return "";
+    };
+    cache
+        .get_or_init(|| {
+            // SAFETY: The output buffer is exclusively borrowed for this call.
+            render(32, |out| unsafe {
+                onda_notice_label(label, out.as_mut_ptr(), out.len())
+            })
+            .unwrap_or_default()
+        })
+        .as_str()
+}
+
+pub(crate) fn notice_buttons() -> [NoticeButton; 3] {
+    std::array::from_fn(|index| {
+        let mut out = NoticeButton::default();
+        onda_notice_button(index as u8, &mut out);
+        out
+    })
+}
+
+pub(crate) fn notice_response(choice: u8) -> NoticeResponse {
+    let mut out = NoticeResponse::default();
+    onda_respond_to_notice(choice, &mut out);
+    out
+}
+
+pub(crate) fn privacy_prompts_in_place(naming: u8) -> bool {
+    onda_privacy_prompts_in_place(naming)
+}
+
+pub(crate) fn privacy_accepts_dropped_app(naming: u8) -> bool {
+    onda_privacy_accepts_dropped_app(naming)
+}
+
+pub(crate) fn privacy_step_count(naming: u8) -> u8 {
+    onda_privacy_step_count(naming)
+}
+
+pub(crate) fn privacy_phrase(naming: u8, phrase: u8) -> &'static str {
+    use std::sync::OnceLock;
+    const PHRASES_PER_NAMING: usize = 12;
+    static PHRASES: [OnceLock<String>; 4 * PHRASES_PER_NAMING] =
+        [const { OnceLock::new() }; 4 * PHRASES_PER_NAMING];
+    let index = usize::from(naming) * PHRASES_PER_NAMING + usize::from(phrase);
+    let Some(cache) = PHRASES.get(index) else {
+        return "";
+    };
+    cache
+        .get_or_init(|| {
+            // SAFETY: The output buffer is exclusively borrowed for this call.
+            render(256, |out| unsafe {
+                onda_privacy_phrase(naming, phrase, out.as_mut_ptr(), out.len())
+            })
+            .unwrap_or_default()
+        })
+        .as_str()
+}
+
+pub(crate) fn privacy_step_text(step: u8) -> &'static str {
+    use std::sync::OnceLock;
+    static TEXTS: [OnceLock<String>; 5] = [const { OnceLock::new() }; 5];
+    let Some(cache) = TEXTS.get(usize::from(step)) else {
+        return "";
+    };
+    cache
+        .get_or_init(|| {
+            // SAFETY: The output buffer is exclusively borrowed for this call.
+            render(256, |out| unsafe {
+                onda_privacy_step_text(step, out.as_mut_ptr(), out.len())
+            })
+            .unwrap_or_default()
+        })
+        .as_str()
+}
+
+pub(crate) fn privacy_step_note(step: u8) -> Option<&'static str> {
+    use std::sync::OnceLock;
+    static NOTES: [OnceLock<Option<String>>; 5] = [const { OnceLock::new() }; 5];
+    let cache = NOTES.get(usize::from(step))?;
+    cache
+        .get_or_init(|| {
+            // SAFETY: The output buffer is exclusively borrowed for this call.
+            render(128, |out| unsafe {
+                onda_privacy_step_note(step, out.as_mut_ptr(), out.len())
+            })
+        })
+        .as_deref()
+}
