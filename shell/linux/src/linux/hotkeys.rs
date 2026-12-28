@@ -81,6 +81,7 @@ impl std::error::Error for Taken {}
 pub struct Hotkeys {
     sender: Mutex<Option<watch::Sender<Option<Shortcut>>>>,
     worker: Mutex<Option<std::thread::JoinHandle<()>>>,
+    portal_ready: watch::Sender<bool>,
     events: async_channel::Sender<Message>,
     // held from a session's start to its end, on X11 only
     escape: Mutex<Option<escape::Claim>>,
@@ -91,7 +92,9 @@ impl Hotkeys {
         runtime: &tokio::runtime::Handle,
         events: async_channel::Sender<Message>,
         held: Arc<HeldKeys>,
+        first_run: bool,
     ) -> Self {
+        let (portal_ready, mut ready) = watch::channel(!first_run);
         let (sender, changes) = watch::channel(None);
         let worker_runtime = runtime.clone();
         let worker_events = events.clone();
@@ -103,7 +106,14 @@ impl Hotkeys {
                 &held,
                 |shortcut, changes| {
                     if super::process::wayland() {
-                        wayland_or_portal(&worker_runtime, shortcut, changes, &worker_events, &held)
+                        wayland_or_portal(
+                            &worker_runtime,
+                            shortcut,
+                            changes,
+                            &worker_events,
+                            &held,
+                            &mut ready,
+                        )
                     } else {
                         x11(shortcut, changes, &worker_events, &held)
                     }
@@ -113,8 +123,26 @@ impl Hotkeys {
         Self {
             sender: Mutex::new(Some(sender)),
             worker: Mutex::new(Some(worker)),
+            portal_ready,
             events,
             escape: Mutex::default(),
+        }
+    }
+
+    /// A first-run consent dialog opened at launch can be hidden by setup.
+    pub fn show_portal_prompt(&self) {
+        self.portal_ready.send_replace(true);
+    }
+
+    pub fn retry(&self) {
+        if let Some(sender) = self
+            .sender
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .as_ref()
+        {
+            // Never resurrect a binding while the recorder owns the keyboard.
+            sender.send_if_modified(|shortcut| shortcut.is_some());
         }
     }
 
@@ -168,18 +196,15 @@ fn run_worker(
                 }
                 Err(error) => {
                     tracing::warn!(%error, "the global shortcut is unavailable");
-                    send(
-                        events,
-                        Message::ShortcutUnavailable(
-                            format!(
-                                "Global shortcut unavailable: {error}. Bind onda --toggle in your desktop keyboard settings."
-                            ),
-                            match error.is::<Taken>() {
-                                true => NO_STATUS,
-                                false => STATUS_NOT_GRANTED,
-                            },
-                        ),
-                    );
+                    let (reason, status) = if error.is::<Taken>() {
+                        (format!("Shortcut unavailable because {error}."), NO_STATUS)
+                    } else {
+                        (
+                            "The desktop didn’t grant the shortcut. Retry or bind onda --toggle in keyboard settings.".into(),
+                            STATUS_NOT_GRANTED,
+                        )
+                    };
+                    send(events, Message::ShortcutUnavailable(reason, status));
                 }
             }
         }
@@ -605,10 +630,27 @@ fn wayland_or_portal(
     changes: &mut watch::Receiver<Option<Shortcut>>,
     events: &async_channel::Sender<Message>,
     held: &HeldKeys,
+    ready: &mut watch::Receiver<bool>,
 ) -> anyhow::Result<()> {
     match wayland::run(runtime, shortcut, changes, events, held)? {
         wayland::Outcome::Done => Ok(()),
-        wayland::Outcome::Unsupported => runtime.block_on(portal(shortcut, changes, events, held)),
+        wayland::Outcome::Unsupported => runtime.block_on(async {
+            if wait_for_portal(ready, changes).await {
+                portal(shortcut, changes, events, held).await?;
+            }
+            Ok(())
+        }),
+    }
+}
+
+async fn wait_for_portal(
+    ready: &mut watch::Receiver<bool>,
+    changes: &mut watch::Receiver<Option<Shortcut>>,
+) -> bool {
+    tokio::select! {
+        biased;
+        _ = changes.changed() => false,
+        result = ready.wait_for(|ready| *ready) => result.is_ok(),
     }
 }
 
@@ -660,6 +702,7 @@ async fn portal(
         let mut signals = portal.receive_all_signals().await?;
         let mut closed = session.receive_closed().await?;
         let shortcuts = [NewShortcut::new(shortcut_id.clone(), "Dictate with Onda").preferred_trigger(trigger.as_str())];
+        send(events, Message::PortalShortcut("Waiting for desktop shortcut approval…".into()));
         let bound = tokio::select! {
             result = portal.bind_shortcuts(&session, &shortcuts, None, Default::default()) => result?.response()?,
             _ = changes.changed() => return Ok(()),
@@ -669,9 +712,13 @@ async fn portal(
                 .iter()
                 .find(|shortcut| shortcut.id() == shortcut_id)
                 .map(|shortcut| shortcut.trigger_description())
-                .filter(|value| !value.is_empty())
-                .unwrap_or("Assign Onda’s shortcut in desktop keyboard settings");
-            send(events, Message::ShortcutStatus(description.into()));
+                .filter(|value| !value.is_empty());
+            match description {
+                Some(description) => send(events, Message::PortalShortcut(description.into())),
+                None => send(events, Message::ShortcutUnavailable(
+                    "Assign Onda’s shortcut in desktop keyboard settings.".into(), STATUS_NOT_GRANTED,
+                )),
+            }
         };
         describe(bound.shortcuts());
         loop {
@@ -999,6 +1046,47 @@ mod tests {
         held.settle().expect("stale held state should clear");
         let guard = held.0.lock().unwrap_or_else(|e| e.into_inner());
         assert!(matches!(*guard, Some((false, _))));
+    }
+
+    #[tokio::test]
+    async fn portal_waits_for_setup_and_discards_a_replaced_shortcut() {
+        let (allow, mut ready) = tokio::sync::watch::channel(false);
+        let (tx, mut changes) = tokio::sync::watch::channel(Some(Shortcut::CONTROL_ALT_SPACE));
+        {
+            let mut waiting = std::pin::pin!(super::wait_for_portal(&mut ready, &mut changes));
+            assert!(futures_util::poll!(&mut waiting).is_pending());
+            tx.send(Some(Shortcut::ALT_SUPER_SPACE)).unwrap();
+            allow.send(true).unwrap();
+            assert!(!waiting.await);
+        }
+        assert!(super::wait_for_portal(&mut ready, &mut changes).await);
+        drop(tx);
+        assert!(!super::wait_for_portal(&mut ready, &mut changes).await);
+    }
+
+    #[test]
+    fn retry_requeues_the_current_shortcut_unless_recording() {
+        use onda_app::ports::HotkeySource;
+        use tokio::sync::watch;
+
+        let (sender, mut changes) = watch::channel(Some(Shortcut::ALT_SUPER_SPACE));
+        let hotkeys = super::Hotkeys {
+            sender: std::sync::Mutex::new(Some(sender)),
+            worker: Default::default(),
+            portal_ready: watch::channel(true).0,
+            events: async_channel::unbounded().0,
+            escape: Default::default(),
+        };
+        hotkeys.retry();
+        assert!(changes.has_changed().unwrap());
+        assert_eq!(
+            *changes.borrow_and_update(),
+            Some(Shortcut::ALT_SUPER_SPACE)
+        );
+        hotkeys.unregister();
+        assert!(changes.borrow_and_update().is_none());
+        hotkeys.retry();
+        assert!(!changes.has_changed().unwrap());
     }
 
     #[test]

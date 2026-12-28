@@ -26,7 +26,7 @@ pub struct Core {
     /// the core does not own, and the real-GUI tests read it back.
     pub settings: Arc<Settings>,
     pub output: Arc<Output>,
-    hotkeys: Arc<Hotkeys>,
+    pub hotkeys: Arc<Hotkeys>,
     pub runtime: tokio::runtime::Runtime,
     _host: ComposedApp,
 }
@@ -106,7 +106,12 @@ impl Core {
                     events: port_events.clone(),
                     output: output.clone(),
                 });
-                let hotkeys = Arc::new(Hotkeys::new(ctx.runtime, port_events.clone(), held));
+                let hotkeys = Arc::new(Hotkeys::new(
+                    ctx.runtime,
+                    port_events.clone(),
+                    held,
+                    ctx.settings.first_run_pending(),
+                ));
                 let updater = super::updates::Updates::new(
                     ctx.paths.root(),
                     port_events.clone(),

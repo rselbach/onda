@@ -70,10 +70,6 @@ impl Host {
         self.status.borrow().clone()
     }
 
-    fn set_shortcut_status(&self, status: &str) {
-        self.desktop.setting("ShortcutStatus", status);
-    }
-
     fn terminal_setting(&self) {
         self.desktop.setting(
             "TerminalPaste",
@@ -100,6 +96,7 @@ impl Host {
                 }
                 self.terminal_setting();
             }
+            "retry_shortcut" => self.core.hotkeys.retry(),
             "recorder_key" => {
                 if let Some(code) = super::hotkeys::resolve_recorder_key(&id) {
                     let _ = self.core.app.desktop_command("recorder_key", &code, &value);
@@ -228,9 +225,10 @@ impl Host {
             Message::Download(update) => self.core.app.download_event(update),
             Message::DevicesChanged => self.core.app.input_devices_changed(),
             Message::UpdaterChanged => self.core.app.updater_changed(),
-            Message::ShortcutStatus(status) => self.set_shortcut_status(&status),
+            Message::ShortcutStatus(status) => self.desktop.setting("ShortcutStatus", status),
+            Message::PortalShortcut(status) => self.desktop.setting("PortalShortcut", status),
             Message::ShortcutUnavailable(reason, status) => {
-                self.set_shortcut_status(&reason);
+                self.desktop.setting("ShortcutUnavailable", reason);
                 self.core.app.hotkey_registration_failed(status);
             }
             Message::Notice(title, body) => self.send_notification(&title, &body),
@@ -241,6 +239,12 @@ impl Host {
                         self.status.replace(view.accessibility_label.clone());
                     }
                     Event::GeneralChanged(_) => self.terminal_setting(),
+                    Event::OnboardingChanged(view)
+                        if view.step == onda_domain::onboarding::OnboardingStep::Hotkey =>
+                    {
+                        self.core.hotkeys.show_portal_prompt();
+                    }
+                    Event::HotkeyPageChanged(_) => self.core.hotkeys.show_portal_prompt(),
                     _ => {}
                 }
                 if let Some(bytes) = event.desktop_snapshot() {

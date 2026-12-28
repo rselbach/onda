@@ -73,7 +73,13 @@ priv fn home_page(mut v: ui.View<Msg>, s: State, h: Home) {
                     if s.activity == "Recording" { button(mut v, "stop", "Stop", send("toggle"), .Dark) }
                     button(mut v, "cancel", "Cancel", send("cancel"), .Dark)
                 }
-            } else { keycaps(mut v, h.keycaps) }
+            } else {
+                match s.shortcut_status {
+                    .Local(_) => keycaps(mut v, h.keycaps)
+                    .Portal(description) => copy(mut v, "binding", description, cream())
+                    .Unavailable(_) => {}
+                }
+            }
         }
         let width = if v.width() >= 930.0 { 330.0 } else { 220.0 }
         if s.activity == "Recording" && s.overlay is .Some(o) && o.content.levels is .Some(levels) {
@@ -84,6 +90,7 @@ priv fn home_page(mut v: ui.View<Msg>, s: State, h: Home) {
             }
         } else { wave(mut v, width, 108.0) }
     }
+    if s.shortcut_status is .Unavailable(reason) { shortcut_warning(mut v, reason) }
     v.col("checklist", card(mut v)) { mut v =>
         for i in 0..h.steps.len() {
             let step = h.steps[i]
@@ -196,6 +203,13 @@ priv fn general_page(mut v: ui.View<Msg>, s: State, g: General) {
     }
 }
 
+priv fn shortcut_warning(mut v: ui.View<Msg>, reason: str) {
+    v.row("shortcut_warning", row()) { mut v =>
+        copy(mut v, "reason", reason, accent(), 13.0)
+        button(mut v, "retry", "Retry Shortcut", send("retry_shortcut"))
+    }
+}
+
 priv fn recorder(mut v: ui.View<Msg>, s: State) {
     if s.shortcut is .Some(k) {
         v.row("capture", row()) { mut v =>
@@ -219,7 +233,12 @@ priv fn recorder(mut v: ui.View<Msg>, s: State) {
             })
         }
         copy(mut v, "help", k.help_text)
-        copy(mut v, "registration", s.shortcut_status, grey(), 13.0)
+        if !k.recording {
+            match s.shortcut_status {
+                .Unavailable(reason) => shortcut_warning(mut v, reason)
+                .Local(text) | .Portal(text) => copy(mut v, "registration", text, grey(), 13.0)
+            }
+        }
         note(mut v, "error", k.message, accent())
         note(mut v, "warning", k.fn_warning, accent())
         if k.fn_warning is .Some(_) { button(mut v, "keyboard", "Open Keyboard Settings", send("keyboard")) }

@@ -32,6 +32,8 @@ enum Message {
     DevicesChanged,
     UpdaterChanged,
     ShortcutStatus(String),
+    /// The portal can grant a different binding from the requested keys.
+    PortalShortcut(String),
     /// The desktop refused the dictation shortcut; the text says why, and
     /// the status tells the core whether another application holds it.
     ShortcutUnavailable(String, i32),

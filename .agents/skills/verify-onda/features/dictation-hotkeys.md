@@ -72,6 +72,13 @@ What differs:
   commands (`onda --start`, `--stop`, `--toggle`, `--cancel`,
   `--paste-last`), and the `Start / Stop` and `Cancel` buttons on Getting
   Started. Prove each one you claim.
+- For a shortcut conflict, release the competing binding and click
+  **Retry Shortcut**. Hold the original keys and verify recording starts
+  without restarting Onda. A ready model alone does not prove registration.
+- In an isolated Wayland session with the GlobalShortcuts portal, check
+  that first-run approval waits for the Hotkey step. Cancel, retry, and
+  approve. Verify the granted keys start and stop recording. On GNOME,
+  look for recording status on the Ready step instead of an overlay.
 - `dict-escape` works on X11 only. Onda claims Escape for the length of a
   session and logs `claimed Escape for the session`, then
   `Escape cancelled the session`.

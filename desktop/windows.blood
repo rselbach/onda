@@ -68,7 +68,15 @@ priv fn step_body(mut v: ui.View<Msg>, s: State, w: WizardContent) {
             }
         }
         "Ready" => {
-            if w.keycaps is .Some(keys) { keycaps(mut v, keys) }
+            if !s.meter_supported && (s.activity == "Recording" || s.activity == "Transcribing") {
+                label(mut v, s.status, 16.0, accent(), ui.FACE_SEMIBOLD)
+            } else {
+                match s.shortcut_status {
+                    .Local(_) => if w.keycaps is .Some(keys) { keycaps(mut v, keys) }
+                    .Portal(description) => copy(mut v, "binding", description, ink())
+                    .Unavailable(reason) => shortcut_warning(mut v, reason)
+                }
+            }
             if w.try_it_placeholder is .Some(t) {
                 copy(mut v, "hint", t)
                 field(mut v, "rehearsal", "Try dictation", s.rehearsal)
@@ -81,13 +89,25 @@ priv fn step_body(mut v: ui.View<Msg>, s: State, w: WizardContent) {
 }
 
 priv fn setup_window(mut v: ui.View<Msg>, s: State) {
+    // Some Linux desktops leave window controls to the application.
+    if std.os.linux() {
+        let recording = match s.shortcut {
+            .Some(k) => k.recording
+            .None => false
+        }
+        if !recording { v.key(.Escape, ui.Mods {}, .Close(.Setup)) }
+    }
     let .Some(w) = s.wizard else {
         label(mut v, if s.error.is_empty() { "Opening setup…" } else { s.error.clone() })
+        if std.os.linux() { button(mut v, "close", "Close", .Close(.Setup)) }
         return
     }
     let first = w.step == "Welcome"
     let bg = if first { plum() } else { cream() }
-    v.col("setup", ui.Box { h: .Fill, gap: 16.0, pad: ui.Insets.xy(34.0, 28.0), style: v.style(surface(bg)) }) { mut v =>
+    let frame = if std.os.linux() {
+        ui.Style { border_w: 1.0, border: .Some(if first { grey() } else { muted() }), ..surface(bg) }
+    } else { surface(bg) }
+    v.col("setup", ui.Box { h: .Fill, gap: 16.0, pad: ui.Insets.xy(34.0, 28.0), style: v.style(frame) }) { mut v =>
         v.row("top", row()) { mut v =>
             mark(mut v)
             label(mut v, "Onda", 22.0, if first { cream() } else { ink() }, 3)
@@ -99,6 +119,7 @@ priv fn setup_window(mut v: ui.View<Msg>, s: State) {
                         style: v.style(surface(if selected { accent() } else { line() }, 3.0)) })
                 }
             }
+            if std.os.linux() { button(mut v, "close", "Close", .Close(.Setup), if first { .Dark } else { .Normal }) }
         }
         if first {
             welcome(mut v, w.content)

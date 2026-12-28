@@ -8,6 +8,8 @@ extern service Host {
 @derive(Copy, Eq)
 priv enum Window { Main, Setup, Notice, Meter, StepGuide, Alert }
 
+priv enum ShortcutStatus { Local(str), Portal(str), Unavailable(str) }
+
 priv enum Msg {
     Go(str)
     TryIt(ui.Id)
@@ -64,7 +66,7 @@ priv struct State {
     focus_pending: Option<FocusTarget> = .None
     status: str = "Starting up"
     activity: str = ""
-    shortcut_status: str = ""
+    shortcut_status: ShortcutStatus = .Local("")
     terminal_paste: Option<bool> = .None
     picker: str = ""
     query: str = ""
@@ -153,7 +155,9 @@ priv fn State.receive(mut s: State, bytes: [u8]) fails { std.json.Bad } {
             s.cleanup = .Some(move cleanup)
         }
         "AboutChanged" => if s.page == "About" { s.about = .Some(e.field("data")?.decode<About>()?) }
-        "ShortcutStatus" => s.shortcut_status = e.field("data")?.as_str()?
+        "ShortcutStatus" => s.shortcut_status = .Local(e.field("data")?.as_str()?)
+        "PortalShortcut" => s.shortcut_status = .Portal(e.field("data")?.as_str()?)
+        "ShortcutUnavailable" => s.shortcut_status = .Unavailable(e.field("data")?.as_str()?)
         "TerminalPaste" => s.terminal_paste = .Some(e.field("data")?.as_bool()?)
         "TrayChanged" => {
             let tray = e.field("data")?
@@ -449,6 +453,33 @@ test "try-it text stays local and clears when its window closes" {
     assert s.trial == "Troy"
     s.act(.Close(.Main))
     assert s.trial.is_empty()
+}
+
+test "closing setup abandons it and ignores a late wizard refresh" {
+    let s = State {}
+    s.receive(r#"{"kind":"OpenOnboarding"}"#)?
+    s.pending.clear()
+    s.act(.Edit("rehearsal", "", "Troy"))
+    s.act(.Close(.Setup))
+    s.receive(r#"{"kind":"OnboardingChanged"}"#)?
+    assert !s.setup && s.wizard is .None && s.rehearsal.is_empty()
+    assert s.pending.len() == 1 && s.pending[0][0] == "abandon"
+}
+
+test "shortcut retry sends no new keys and displays the portal grant" {
+    let s = State {}
+    s.receive(r#"{"kind":"ShortcutUnavailable","data":"No binding"}"#)?
+    assert s.shortcut_status is .Unavailable(_)
+    s.act(send("retry_shortcut"))
+    assert s.pending.len() == 1 && s.pending[0][0] == "retry_shortcut"
+    s.receive(r#"{"kind":"PortalShortcut","data":"Ctrl+Alt+G"}"#)?
+    let .Portal(grant) = s.shortcut_status else {
+        assert false
+        return
+    }
+    assert grant == "Ctrl+Alt+G"
+    s.receive(r#"{"kind":"ShortcutStatus","data":"Ctrl+Alt+Space"}"#)?
+    assert s.shortcut_status is .Local(_)
 }
 
 test "replacement edits identify their row and survive JSON escaping" {

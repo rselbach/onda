@@ -72,29 +72,24 @@ Driving it:
 2. `status RUN_ID` reads `Onda, finish setup to dictate` with the icon
    `dialog-warning-symbolic`, and `menu RUN_ID list` starts with
    `[Finish Setup to Dictate]`.
-3. `wait-window RUN_ID onboarding`, then `ui RUN_ID tree` and
-   `screenshot RUN_ID onboarding-welcome --window onboarding`. The tree
-   names the step in its first `grouping`.
-4. Walk the steps by name: `ui RUN_ID press "Get Started"`, then
-   `ui RUN_ID press "Continue"` on each step and `ui RUN_ID press "Back"`
-   to return. Take a tree and a screenshot per step.
-5. Hotkey: the row `list item "Another shortcut"` holds the recorder of
-   the Hotkey page. `ui RUN_ID press "Record Shortcut"`, then
-   `key RUN_ID ctrl+alt+g` records Ctrl+Alt+G. The row then reads
-   `list item "Ctrl Alt G" [selected]`, `hotkey` in `<data>/settings.json`
-   names the key, and the log says `registered the dictation hotkey
-   hotkey=Ctrl+Alt+G`. From then on pass the keys to `hotkey`, as in
-   `hotkey RUN_ID hold 14 ctrl+alt+g`. `key RUN_ID Escape` and
-   `ui RUN_ID press "Back"`, `"Continue"`, or `"Close"` each end a
-   recording: the button reads `Record Shortcut` again and the log gains
-   another `registered the dictation hotkey` line.
-6. Ready: the step has a "Click here and try it." field. `ui RUN_ID press
-   "Finish Setup"` closes the window. `status` then reads
-   `Onda, ready to dictate` and `onboardingCompleted` in
-   `<data>/settings.json` is `true`.
-7. `ctl RUN_ID quit` and `relaunch RUN_ID` prove what a second launch
-   shows, such as the wizard returning after it was closed early. The
-   macOS helper cannot do this.
+3. `wait-window RUN_ID onboarding`, then
+   `screenshot RUN_ID onboarding-welcome --window onboarding`. Check for
+   a border and a visible **Close** button. Use `click RUN_ID X Y` at its
+   position. Confirm `wait-window RUN_ID onboarding --gone`, then
+   `ctl RUN_ID quit`, `relaunch RUN_ID` and `doctor RUN_ID`. Welcome
+   should return because closing early leaves setup pending.
+4. Click **Get Started**, select a language and click **Continue**. Check
+   that **Close** stays visible as the step changes.
+5. On Hotkey, focus the wizard using its current window ID with
+   `exec RUN_ID -- xdotool windowfocus ID`. Click **Record Shortcut**,
+   then `key RUN_ID Escape`. Only recording should stop. Record again and
+   send `key RUN_ID ctrl+alt+g`. Verify the key in `settings.json`.
+6. Continue to Ready, wait for `wait-ready RUN_ID`, and click the test
+   field. Use `hotkey RUN_ID hold 14 ctrl+alt+g` with `say` as in
+   [Dictation and hotkeys](dictation-hotkeys.md). Check the field and
+   history. The registration log alone only proves the request was queued.
+7. Click **Finish Setup** and verify the window closes and
+   `onboardingCompleted` is true in `settings.json`.
 
 Gotchas:
 
