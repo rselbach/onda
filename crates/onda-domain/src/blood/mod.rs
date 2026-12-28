@@ -1,5 +1,6 @@
 //! Borrowed-slice ABI of the Blood dictation engine. No pointer escapes a call.
 //! Keep these declarations in sync with `blood build --emit-header`.
+pub(crate) mod messages;
 pub(crate) mod model_catalog;
 
 use crate::hotkey::{

@@ -1,0 +1,310 @@
+namespace dictation
+
+// User-message catalog, routing, rate limits, login-item copy, and retention
+// ages. Copy owned by a feature module stays delegated by the host.
+// Message tags follow UserMessage::code in src/messages.rs.
+
+priv const MSG_FEEDBACK: u8 = 0
+priv const MSG_BACKGROUND: u8 = 1
+priv const MSG_CRITICAL: u8 = 2
+
+priv const MSG_OVERLAY: u8 = 0
+priv const MSG_NOTIFICATION: u8 = 1
+priv const MSG_ALERT: u8 = 2
+
+priv const MSG_AUTH_AUTHORIZED: u8 = 0
+priv const MSG_AUTH_PROVISIONAL: u8 = 1
+priv const MSG_AUTH_EPHEMERAL: u8 = 2
+priv const MSG_AUTH_NOT_DETERMINED: u8 = 3
+priv const MSG_AUTH_DENIED: u8 = 4
+priv const MSG_AUTH_UNSUPPORTED: u8 = 5
+
+priv const MSG_MODEL_NOT_READY: u8 = 0
+priv const MSG_MODEL_NOT_DOWNLOADED: u8 = 1
+priv const MSG_STILL_TRANSCRIBING: u8 = 2
+priv const MSG_MICROPHONE_PERMISSION_REQUIRED: u8 = 3
+priv const MSG_ACCESSIBILITY_PERMISSION_REQUIRED: u8 = 4
+priv const MSG_NO_SPEECH_DETECTED: u8 = 5
+priv const MSG_MICROPHONE_UNAVAILABLE: u8 = 6
+priv const MSG_AUDIO_PROCESSING_ERROR: u8 = 7
+priv const MSG_TRANSCRIPT_COPIED_TO_CLIPBOARD: u8 = 8
+priv const MSG_TARGET_LEFT: u8 = 9
+priv const MSG_PASTE_FAILED: u8 = 10
+priv const MSG_PASTE_INTERRUPTED: u8 = 11
+priv const MSG_CLIPBOARD_RESTORE_FAILED: u8 = 12
+priv const MSG_COPY_FAILED: u8 = 13
+priv const MSG_CLEANUP_FAILED: u8 = 14
+priv const MSG_CLEANUP_RAW: u8 = 15
+priv const MSG_TRANSCRIPTION_FAILED: u8 = 16
+priv const MSG_RECORDING_LIMIT_REACHED: u8 = 17
+priv const MSG_COULDNT_LOAD_SPEECH_MODEL: u8 = 18
+priv const MSG_MODEL_DOWNLOAD_FAILED: u8 = 19
+priv const MSG_HOTKEY_REGISTRATION_FAILED: u8 = 20
+priv const MSG_INVALID_LANGUAGE_SETTING: u8 = 21
+
+priv const MSG_LIMIT_NONE: u8 = 0
+priv const MSG_LIMIT_MODEL_NOT_READY: u8 = 1
+priv const MSG_LIMIT_STILL_TRANSCRIBING: u8 = 2
+priv const MSG_LIMIT_CLEANUP_FAILED: u8 = 3
+
+priv const MSG_OP_AUTH_ALLOWS: u8 = 0
+priv const MSG_OP_ROUTE: u8 = 1
+priv const MSG_OP_CHANNEL_FALLBACK: u8 = 2
+priv const MSG_OP_USER_CLASS: u8 = 3
+priv const MSG_OP_USER_RATE_LIMIT: u8 = 4
+priv const MSG_OP_RATE_ALLOW: u8 = 5
+priv const MSG_OP_LOGIN_STATUS: u8 = 6
+priv const MSG_OP_LOGIN_IS_ON: u8 = 7
+priv const MSG_OP_LOGIN_TOGGLE: u8 = 8
+priv const MSG_OP_LOGIN_CAPTION_KIND: u8 = 9
+priv const MSG_OP_MAX_AGE: u8 = 10
+
+priv const MSG_TEXT_USER_TITLE: u8 = 0
+priv const MSG_TEXT_USER_BODY: u8 = 1
+priv const MSG_TEXT_LOGIN_CAPTION: u8 = 2
+priv const MSG_TEXT_LOGIN_BUTTON: u8 = 3
+
+priv const MSG_LOGIN_ENABLED: u8 = 0
+priv const MSG_LOGIN_DISABLED: u8 = 1
+priv const MSG_LOGIN_REQUIRES_APPROVAL: u8 = 2
+priv const MSG_LOGIN_UNAVAILABLE: u8 = 3
+
+priv const MSG_REGISTRY_ENABLED: u8 = 0
+priv const MSG_REGISTRY_NOT_REGISTERED: u8 = 1
+priv const MSG_REGISTRY_REQUIRES_APPROVAL: u8 = 2
+priv const MSG_REGISTRY_NOT_FOUND: u8 = 3
+
+priv const MSG_CAPTION_NONE: u8 = 0
+priv const MSG_CAPTION_WARNING: u8 = 1
+priv const MSG_CAPTION_WARNING_BUTTON: u8 = 2
+priv const MSG_CAPTION_SECONDARY: u8 = 3
+
+priv const MSG_CAPTION_NO_ERROR: u8 = 0
+priv const MSG_CAPTION_ADD_ERROR: u8 = 1
+priv const MSG_CAPTION_REMOVE_ERROR: u8 = 2
+
+priv const MSG_RETENTION_WEEK: u8 = 0
+priv const MSG_RETENTION_MONTH: u8 = 1
+priv const MSG_RETENTION_FOREVER: u8 = 2
+
+priv fn msg_user_title(tag: u8) -> str {
+    match tag {
+        MSG_MODEL_NOT_READY => "Model Not Ready",
+        MSG_MODEL_NOT_DOWNLOADED => "Model Not Downloaded",
+        MSG_STILL_TRANSCRIBING => "Still Transcribing",
+        MSG_MICROPHONE_PERMISSION_REQUIRED => "Microphone Permission Required",
+        MSG_MICROPHONE_UNAVAILABLE => "Microphone Unavailable",
+        MSG_AUDIO_PROCESSING_ERROR => "Audio Processing Error",
+        MSG_TRANSCRIPT_COPIED_TO_CLIPBOARD | MSG_TARGET_LEFT => "Transcript Copied to Clipboard",
+        MSG_PASTE_FAILED => "Paste Failed",
+        MSG_PASTE_INTERRUPTED => "Paste Interrupted",
+        MSG_CLIPBOARD_RESTORE_FAILED => "Clipboard Restore Failed",
+        MSG_COPY_FAILED => "Copy Failed",
+        MSG_TRANSCRIPTION_FAILED => "Transcription Failed",
+        MSG_COULDNT_LOAD_SPEECH_MODEL => "Couldn't Load Speech Model",
+        MSG_MODEL_DOWNLOAD_FAILED => "Model Download Failed",
+        MSG_INVALID_LANGUAGE_SETTING => "Invalid Language Setting",
+        _ => "",
+    }
+}
+
+priv fn msg_user_body(tag: u8, tray: str, arg: str, files_on_disk: bool) -> str {
+    match tag {
+        MSG_MODEL_NOT_READY =>
+            "Onda is still preparing the speech model. Try again in a moment.",
+        MSG_MODEL_NOT_DOWNLOADED =>
+            "Your selected speech model isn't downloaded. Open Speech settings to download it or choose another model.",
+        MSG_STILL_TRANSCRIBING =>
+            "Onda is finishing the previous dictation. Try again in a moment.",
+        MSG_MICROPHONE_PERMISSION_REQUIRED =>
+            "Onda needs microphone access to record speech.",
+        MSG_AUDIO_PROCESSING_ERROR => "Failed to process audio: ${arg}",
+        MSG_TARGET_LEFT =>
+            "The app you dictated into quit or lost focus, so Onda copied the transcript instead.",
+        MSG_PASTE_FAILED => "Could not simulate paste command. Text is in clipboard.",
+        MSG_PASTE_INTERRUPTED =>
+            "Onda skipped the paste because it couldn't confirm that the clipboard still held the transcript.",
+        MSG_CLIPBOARD_RESTORE_FAILED =>
+            "Could not restore your previous clipboard contents. They may have been lost.",
+        MSG_COPY_FAILED => "Could not copy transcription to clipboard.",
+        MSG_TRANSCRIPTION_FAILED =>
+            "Onda kept the recording. Choose Retry Failed Dictation from the ${tray} to try again. Error: ${arg}",
+        MSG_COULDNT_LOAD_SPEECH_MODEL => if files_on_disk {
+            "${arg} Choose Retry Loading Model from the ${tray}, or Re-download Model to replace its files."
+        } else {
+            "${arg} Check your internet connection, then choose Retry Loading Model from the ${tray}."
+        },
+        MSG_INVALID_LANGUAGE_SETTING =>
+            "The language code '${arg}' is not recognized. The language has been set to Automatic instead.",
+        _ => "",
+    }
+}
+
+priv fn msg_user_class(tag: u8) -> u8 {
+    match tag {
+        MSG_TRANSCRIPTION_FAILED | MSG_RECORDING_LIMIT_REACHED | MSG_COULDNT_LOAD_SPEECH_MODEL |
+        MSG_MODEL_DOWNLOAD_FAILED | MSG_HOTKEY_REGISTRATION_FAILED | MSG_INVALID_LANGUAGE_SETTING =>
+            MSG_BACKGROUND,
+        _ => MSG_FEEDBACK,
+    }
+}
+
+priv fn msg_user_rate_limit(tag: u8) -> u8 {
+    match tag {
+        MSG_MODEL_NOT_READY | MSG_MODEL_NOT_DOWNLOADED => MSG_LIMIT_MODEL_NOT_READY,
+        MSG_STILL_TRANSCRIBING => MSG_LIMIT_STILL_TRANSCRIBING,
+        MSG_CLEANUP_FAILED => MSG_LIMIT_CLEANUP_FAILED,
+        _ => MSG_LIMIT_NONE,
+    }
+}
+
+priv fn msg_login_status(registry: u8, bundled: bool) -> u8 {
+    if !bundled { return MSG_LOGIN_UNAVAILABLE }
+    match registry {
+        MSG_REGISTRY_ENABLED => MSG_LOGIN_ENABLED,
+        MSG_REGISTRY_REQUIRES_APPROVAL => MSG_LOGIN_REQUIRES_APPROVAL,
+        _ => MSG_LOGIN_DISABLED,
+    }
+}
+
+priv fn msg_caption_kind(status: u8, error_kind: u8) -> u8 {
+    if error_kind != MSG_CAPTION_NO_ERROR { return MSG_CAPTION_WARNING }
+    match status {
+        MSG_LOGIN_REQUIRES_APPROVAL => MSG_CAPTION_WARNING_BUTTON,
+        MSG_LOGIN_UNAVAILABLE => MSG_CAPTION_SECONDARY,
+        _ => MSG_CAPTION_NONE,
+    }
+}
+
+priv fn msg_login_caption_text(status: u8, error_kind: u8, description: str) -> str {
+    if error_kind == MSG_CAPTION_ADD_ERROR {
+        return "Couldn't add Onda to Login Items: ${description}"
+    }
+    if error_kind == MSG_CAPTION_REMOVE_ERROR {
+        return "Couldn't remove Onda from Login Items: ${description}"
+    }
+    match status {
+        MSG_LOGIN_REQUIRES_APPROVAL =>
+            "Switched off in Login Items. Turn Onda on there to open it at login.",
+        MSG_LOGIN_UNAVAILABLE => "Available only when Onda runs from its app bundle.",
+        _ => "",
+    }
+}
+
+@export("onda_msg_rule")
+pub fn msg_rule(op: u8, a: u8, b: u8, c: bool, x: u64, y: u64) -> u64 {
+    match op {
+        MSG_OP_AUTH_ALLOWS => if a <= MSG_AUTH_EPHEMERAL { 1 } else { 0 },
+        MSG_OP_ROUTE => match a {
+            MSG_CRITICAL => MSG_ALERT.to_u64(),
+            MSG_FEEDBACK => MSG_OVERLAY.to_u64(),
+            _ => if b <= MSG_AUTH_EPHEMERAL { MSG_NOTIFICATION.to_u64() } else { MSG_OVERLAY.to_u64() },
+        },
+        MSG_OP_CHANNEL_FALLBACK => if a == MSG_NOTIFICATION { 1 } else { 0 },
+        MSG_OP_USER_CLASS => msg_user_class(a).to_u64(),
+        MSG_OP_USER_RATE_LIMIT => msg_user_rate_limit(a).to_u64(),
+        MSG_OP_RATE_ALLOW => if !c { 1 }
+            else if y <= x { 0 }
+            else if y - x > 1_500_000_000 { 1 }
+            else { 0 },
+        MSG_OP_LOGIN_STATUS => msg_login_status(a, c).to_u64(),
+        MSG_OP_LOGIN_IS_ON =>
+            if a == MSG_LOGIN_ENABLED || a == MSG_LOGIN_REQUIRES_APPROVAL { 1 } else { 0 },
+        MSG_OP_LOGIN_TOGGLE => if a != MSG_LOGIN_UNAVAILABLE { 1 } else { 0 },
+        MSG_OP_LOGIN_CAPTION_KIND => msg_caption_kind(a, b).to_u64(),
+        MSG_OP_MAX_AGE => match a {
+            MSG_RETENTION_WEEK => 604800,
+            MSG_RETENTION_MONTH => 2592000,
+            _ => 0,
+        },
+        _ => 0,
+    }
+}
+
+@export("onda_msg_text")
+pub fn msg_text(op: u8, a: u8, b: u8, c: bool, arg1: [u8], arg2: [u8], mut out: [u8]) -> u64 {
+    let first = std.text.from_utf8_slice(arg1) ?? ""
+    let second = std.text.from_utf8_slice(arg2) ?? ""
+    let text = match op {
+        MSG_TEXT_USER_TITLE => msg_user_title(a),
+        MSG_TEXT_USER_BODY => msg_user_body(a, first, second, c),
+        MSG_TEXT_LOGIN_CAPTION => msg_login_caption_text(a, b, first),
+        MSG_TEXT_LOGIN_BUTTON => "Open Login Items",
+        _ => "",
+    }
+    write(text, mut out)
+}
+
+test "user messages format the catalog and error copy" {
+    assert msg_user_title(MSG_MODEL_NOT_READY) == "Model Not Ready"
+    assert msg_user_title(MSG_TRANSCRIPT_COPIED_TO_CLIPBOARD) == "Transcript Copied to Clipboard"
+    assert msg_user_title(MSG_INVALID_LANGUAGE_SETTING) == "Invalid Language Setting"
+    assert msg_user_body(MSG_MODEL_NOT_READY, "menu bar icon", "", false) ==
+        "Onda is still preparing the speech model. Try again in a moment."
+    assert msg_user_body(MSG_AUDIO_PROCESSING_ERROR, "", "oops", false) ==
+        "Failed to process audio: oops"
+    assert msg_user_body(MSG_TRANSCRIPTION_FAILED, "tray icon", "boom", false) ==
+        "Onda kept the recording. Choose Retry Failed Dictation from the tray icon to try again. Error: boom"
+    assert msg_user_body(MSG_COULDNT_LOAD_SPEECH_MODEL, "menu bar icon", "Offline.", false) ==
+        "Offline. Check your internet connection, then choose Retry Loading Model from the menu bar icon."
+    assert msg_user_body(MSG_COULDNT_LOAD_SPEECH_MODEL, "menu bar icon", "Bad weights.", true) ==
+        "Bad weights. Choose Retry Loading Model from the menu bar icon, or Re-download Model to replace its files."
+    assert msg_user_body(MSG_INVALID_LANGUAGE_SETTING, "", "xx", false) ==
+        "The language code 'xx' is not recognized. The language has been set to Automatic instead."
+}
+
+test "message routing and rate limits follow the catalog" {
+    assert msg_rule(MSG_OP_AUTH_ALLOWS, MSG_AUTH_PROVISIONAL, 0, false, 0, 0) == 1
+    assert msg_rule(MSG_OP_AUTH_ALLOWS, MSG_AUTH_DENIED, 0, false, 0, 0) == 0
+    assert msg_rule(MSG_OP_ROUTE, MSG_CRITICAL, MSG_AUTH_DENIED, false, 0, 0) ==
+        MSG_ALERT.to_u64()
+    assert msg_rule(MSG_OP_ROUTE, MSG_BACKGROUND, MSG_AUTH_DENIED, false, 0, 0) ==
+        MSG_OVERLAY.to_u64()
+    assert msg_rule(MSG_OP_ROUTE, MSG_BACKGROUND, MSG_AUTH_AUTHORIZED, false, 0, 0) ==
+        MSG_NOTIFICATION.to_u64()
+    assert msg_rule(MSG_OP_CHANNEL_FALLBACK, MSG_NOTIFICATION, 0, false, 0, 0) == 1
+    assert msg_rule(MSG_OP_CHANNEL_FALLBACK, MSG_ALERT, 0, false, 0, 0) == 0
+    assert msg_user_class(MSG_TRANSCRIPTION_FAILED) == MSG_BACKGROUND
+    assert msg_user_class(MSG_MODEL_NOT_READY) == MSG_FEEDBACK
+    assert msg_user_rate_limit(MSG_MODEL_NOT_READY) == MSG_LIMIT_MODEL_NOT_READY
+    assert msg_user_rate_limit(MSG_MODEL_NOT_DOWNLOADED) == MSG_LIMIT_MODEL_NOT_READY
+    assert msg_user_rate_limit(MSG_STILL_TRANSCRIBING) == MSG_LIMIT_STILL_TRANSCRIBING
+    assert msg_user_rate_limit(MSG_CLEANUP_FAILED) == MSG_LIMIT_CLEANUP_FAILED
+    assert msg_user_rate_limit(MSG_CLEANUP_RAW) == MSG_LIMIT_NONE
+    assert msg_rule(MSG_OP_RATE_ALLOW, 0, 0, false, 0, 0) == 1
+    assert msg_rule(MSG_OP_RATE_ALLOW, 0, 0, true, 1000, 1000) == 0
+    assert msg_rule(MSG_OP_RATE_ALLOW, 0, 0, true, 0, 1_500_000_000) == 0
+    assert msg_rule(MSG_OP_RATE_ALLOW, 0, 0, true, 0, 1_500_000_001) == 1
+}
+
+test "login item status and captions follow the registry" {
+    assert msg_login_status(MSG_REGISTRY_ENABLED, true) == MSG_LOGIN_ENABLED
+    assert msg_login_status(MSG_REGISTRY_NOT_FOUND, true) == MSG_LOGIN_DISABLED
+    assert msg_login_status(MSG_REGISTRY_ENABLED, false) == MSG_LOGIN_UNAVAILABLE
+    assert msg_rule(MSG_OP_LOGIN_IS_ON, MSG_LOGIN_REQUIRES_APPROVAL, 0, false, 0, 0) == 1
+    assert msg_rule(MSG_OP_LOGIN_TOGGLE, MSG_LOGIN_UNAVAILABLE, 0, false, 0, 0) == 0
+    assert msg_caption_kind(MSG_LOGIN_ENABLED, MSG_CAPTION_NO_ERROR) == MSG_CAPTION_NONE
+    assert msg_caption_kind(MSG_LOGIN_REQUIRES_APPROVAL, MSG_CAPTION_NO_ERROR) ==
+        MSG_CAPTION_WARNING_BUTTON
+    assert msg_caption_kind(MSG_LOGIN_UNAVAILABLE, MSG_CAPTION_NO_ERROR) == MSG_CAPTION_SECONDARY
+    assert msg_caption_kind(MSG_LOGIN_ENABLED, MSG_CAPTION_ADD_ERROR) == MSG_CAPTION_WARNING
+    assert msg_login_caption_text(MSG_LOGIN_REQUIRES_APPROVAL, MSG_CAPTION_NO_ERROR, "") ==
+        "Switched off in Login Items. Turn Onda on there to open it at login."
+    assert msg_login_caption_text(MSG_LOGIN_ENABLED, MSG_CAPTION_ADD_ERROR, "Operation not permitted") ==
+        "Couldn't add Onda to Login Items: Operation not permitted"
+    assert msg_login_caption_text(MSG_LOGIN_ENABLED, MSG_CAPTION_REMOVE_ERROR, "Operation not permitted") ==
+        "Couldn't remove Onda from Login Items: Operation not permitted"
+}
+
+test "history retention ages are seven days, thirty days, or forever" {
+    assert msg_rule(MSG_OP_MAX_AGE, MSG_RETENTION_WEEK, 0, false, 0, 0) == 604800
+    assert msg_rule(MSG_OP_MAX_AGE, MSG_RETENTION_MONTH, 0, false, 0, 0) == 2592000
+    assert msg_rule(MSG_OP_MAX_AGE, MSG_RETENTION_FOREVER, 0, false, 0, 0) == 0
+}
+
+test "text dispatch writes copy and reports size" {
+    let out: [u8; 64] = [0u8; 64]
+    let n = msg_text(MSG_TEXT_LOGIN_BUTTON, 0, 0, false, "", "", mut out)
+    assert n == 17
+    assert (std.text.from_utf8_slice(out[0..n - 1]) ?? "") == "Open Login Items"
+}

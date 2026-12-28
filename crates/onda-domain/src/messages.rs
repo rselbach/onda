@@ -9,11 +9,12 @@
 
 use std::time::Duration;
 
+use crate::blood::messages as blood;
 use crate::cleanup::CleanupNotice;
 use crate::hotkey::{REGISTRATION_FAILURE_TITLE, RegistrationFailureNotice};
 use crate::privacy_naming::PrivacyNaming;
 use crate::types::{MonoTime, OutputMode};
-use crate::{clock, download_progress, speech_gate};
+use crate::{clock, download_progress::download_failed_body, speech_gate};
 
 /// Title of the alert the shell shows when the core fails to start (MSG-3).
 /// It appears before the core exists, so the shell renders it with the
@@ -24,6 +25,7 @@ pub const START_FAILURE_TITLE: &str = "Onda Could Not Start";
 pub const START_FAILURE_BUTTON: &str = "Quit";
 
 /// How a message class reaches the user.
+#[repr(u8)]
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum MessageClass {
     /// A reaction to something the user just did: always the overlay notice.
@@ -36,6 +38,7 @@ pub enum MessageClass {
 }
 
 /// Notification authorization as reported by the OS (MSG-1).
+#[repr(u8)]
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum NotificationAuthorization {
     /// The user allowed notifications.
@@ -55,14 +58,12 @@ pub enum NotificationAuthorization {
 impl NotificationAuthorization {
     /// Authorized, provisional, and ephemeral count as authorized (MSG-1).
     pub fn allows_posting(self) -> bool {
-        match self {
-            Self::Authorized | Self::Provisional | Self::Ephemeral => true,
-            Self::NotDetermined | Self::Denied | Self::Unsupported => false,
-        }
+        blood::rule(0, self as u8, 0, false, 0, 0) != 0
     }
 }
 
 /// Where one message goes.
+#[repr(u8)]
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum Channel {
     /// The overlay notice (OVL-12).
@@ -79,21 +80,17 @@ impl Channel {
     /// notifications fall back, to the overlay notice (MSG-1; Deviation:
     /// Jabber only logs a failed post).
     pub fn on_post_failure(self) -> Option<Channel> {
-        match self {
-            Self::Notification => Some(Self::OverlayNotice),
-            Self::OverlayNotice | Self::Alert => None,
-        }
+        (blood::rule(2, self as u8, 0, false, 0, 0) != 0).then_some(Self::OverlayNotice)
     }
 }
 
 /// Routes a message (MSG-1). Check authorization on every send: the user
 /// can revoke it after granting.
 pub fn route(class: MessageClass, authorization: NotificationAuthorization) -> Channel {
-    match class {
-        MessageClass::Critical => Channel::Alert,
-        MessageClass::Feedback => Channel::OverlayNotice,
-        MessageClass::Background if authorization.allows_posting() => Channel::Notification,
-        MessageClass::Background => Channel::OverlayNotice,
+    match blood::rule(1, class as u8, authorization as u8, false, 0, 0) {
+        1 => Channel::Notification,
+        2 => Channel::Alert,
+        _ => Channel::OverlayNotice,
     }
 }
 
@@ -101,7 +98,12 @@ pub fn route(class: MessageClass, authorization: NotificationAuthorization) -> C
 /// CLN-13).
 pub const NOTICE_RATE_LIMIT: Duration = Duration::from_millis(1500);
 
+fn nanos(time: MonoTime) -> u64 {
+    time.as_nanos().try_into().unwrap_or(u64::MAX)
+}
+
 /// Notices limited to one per [`NOTICE_RATE_LIMIT`] each (DICT-2, CLN-13).
+#[repr(u8)]
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum RateLimitedNotice {
     /// "Model Not Ready" or "Model Not Downloaded".
@@ -115,17 +117,6 @@ pub enum RateLimitedNotice {
     /// [`UserMessage::rate_limit`] never returns this; the session asks for it
     /// explicitly.
     AudioConversionFailed,
-}
-
-impl RateLimitedNotice {
-    fn index(self) -> usize {
-        match self {
-            Self::ModelNotReady => 0,
-            Self::StillTranscribing => 1,
-            Self::CleanupFailed => 2,
-            Self::AudioConversionFailed => 3,
-        }
-    }
 }
 
 /// Per-kind rate limiter for notices (DICT-2, CLN-13).
@@ -143,14 +134,10 @@ impl NoticeRateLimiter {
     /// Whether a notice of `kind` may show at `now`; records it when allowed.
     /// A suppressed notice does not restart the window.
     pub fn allow(&mut self, kind: RateLimitedNotice, now: MonoTime) -> bool {
-        let last = &mut self.last_shown[kind.index()];
-        if let Some(previous) = *last
-            && now.saturating_sub(previous) <= NOTICE_RATE_LIMIT
-        {
-            return false;
-        }
-        *last = Some(now);
-        true
+        let last = &mut self.last_shown[kind as usize];
+        let allowed = blood::rate_allow(last.is_some(), last.map_or(0, nanos), nanos(now));
+        *last = allowed.then_some(now).or(*last);
+        allowed
     }
 }
 
@@ -230,161 +217,96 @@ pub enum UserMessage {
 }
 
 impl UserMessage {
+    fn code(&self) -> u8 {
+        match self {
+            Self::ModelNotReady => 0,
+            Self::ModelNotDownloaded => 1,
+            Self::StillTranscribing => 2,
+            Self::MicrophonePermissionRequired => 3,
+            Self::AccessibilityPermissionRequired => 4,
+            Self::NoSpeechDetected => 5,
+            Self::MicrophoneUnavailable { .. } => 6,
+            Self::AudioProcessingError { .. } => 7,
+            Self::TranscriptCopiedToClipboard => 8,
+            Self::TargetLeft => 9,
+            Self::PasteFailed => 10,
+            Self::PasteInterrupted => 11,
+            Self::ClipboardRestoreFailed => 12,
+            Self::CopyFailed => 13,
+            Self::Cleanup { notice, .. } => match notice {
+                CleanupNotice::CouldNotRefine { .. } => 14,
+                CleanupNotice::UsedRawTranscript => 15,
+            },
+            Self::TranscriptionFailed { .. } => 16,
+            Self::RecordingLimitReached => 17,
+            Self::CouldntLoadSpeechModel { .. } => 18,
+            Self::ModelDownloadFailed { .. } => 19,
+            Self::HotkeyRegistrationFailed(_) => 20,
+            Self::InvalidLanguageSetting { .. } => 21,
+        }
+    }
+
     /// Title. `naming` is the OS's name for the Accessibility permission.
     pub fn title(&self, naming: PrivacyNaming) -> &'static str {
         match self {
-            Self::ModelNotReady => "Model Not Ready",
-            Self::ModelNotDownloaded => "Model Not Downloaded",
-            Self::StillTranscribing => "Still Transcribing",
-            Self::MicrophonePermissionRequired => "Microphone Permission Required",
             Self::AccessibilityPermissionRequired => naming.required_title(),
             Self::NoSpeechDetected => speech_gate::NO_SPEECH_TITLE,
-            Self::MicrophoneUnavailable { .. } => "Microphone Unavailable",
-            Self::AudioProcessingError { .. } => "Audio Processing Error",
-            Self::TranscriptCopiedToClipboard | Self::TargetLeft => {
-                "Transcript Copied to Clipboard"
-            }
-            Self::PasteFailed => "Paste Failed",
-            Self::PasteInterrupted => "Paste Interrupted",
-            Self::ClipboardRestoreFailed => "Clipboard Restore Failed",
-            Self::CopyFailed => "Copy Failed",
-            Self::Cleanup { notice, .. } => notice.title(),
-            Self::TranscriptionFailed { .. } => "Transcription Failed",
             Self::RecordingLimitReached => clock::RECORDING_LIMIT_TITLE,
-            Self::CouldntLoadSpeechModel { .. } => "Couldn't Load Speech Model",
-            Self::ModelDownloadFailed { .. } => "Model Download Failed",
             Self::HotkeyRegistrationFailed(_) => REGISTRATION_FAILURE_TITLE,
-            Self::InvalidLanguageSetting { .. } => "Invalid Language Setting",
+            Self::Cleanup { notice, .. } => notice.title(),
+            _ => blood::user_title(self.code()),
         }
     }
 
     /// Message body. `tray_term` names the tray icon on this platform;
     /// `naming` is the OS's name for the Accessibility permission.
     pub fn body(&self, tray_term: &str, naming: PrivacyNaming) -> String {
+        let tag = self.code();
+        let body = |arg: &str, disk: bool| blood::user_body(tag, tray_term, arg, disk);
         match self {
-            Self::ModelNotReady => {
-                "Onda is still preparing the speech model. Try again in a moment.".to_owned()
-            }
-            Self::ModelNotDownloaded => "Your selected speech model isn't downloaded. Open Speech settings to download it or choose another model.".to_owned(),
-            Self::StillTranscribing => {
-                "Onda is finishing the previous dictation. Try again in a moment.".to_owned()
-            }
-            Self::MicrophonePermissionRequired => {
-                "Onda needs microphone access to record speech.".to_owned()
-            }
             Self::AccessibilityPermissionRequired => naming.required_body().to_owned(),
-            Self::NoSpeechDetected => speech_gate::NO_SPEECH_MESSAGE.to_owned(),
-            Self::MicrophoneUnavailable { error } => error.clone(),
-            Self::AudioProcessingError { error } => format!("Failed to process audio: {error}"),
             Self::TranscriptCopiedToClipboard => naming.copied_to_clipboard_body().to_owned(),
-            Self::TargetLeft => {
-                "The app you dictated into quit or lost focus, so Onda copied the transcript instead."
-                    .to_owned()
-            }
-            Self::PasteFailed => "Could not simulate paste command. Text is in clipboard.".to_owned(),
-            Self::PasteInterrupted => {
-                "Onda skipped the paste because it couldn't confirm that the clipboard still held the transcript."
-                    .to_owned()
-            }
-            Self::ClipboardRestoreFailed => {
-                "Could not restore your previous clipboard contents. They may have been lost."
-                    .to_owned()
-            }
-            Self::CopyFailed => "Could not copy transcription to clipboard.".to_owned(),
+            Self::NoSpeechDetected => speech_gate::NO_SPEECH_MESSAGE.to_owned(),
+            Self::RecordingLimitReached => clock::RECORDING_LIMIT_MESSAGE.to_owned(),
             Self::Cleanup {
                 notice,
                 output_mode,
             } => notice.message(*output_mode),
-            Self::TranscriptionFailed { error } => format!(
-                "Onda kept the recording. Choose Retry Failed Dictation from the {tray_term} to try again. Error: {error}"
-            ),
-            Self::RecordingLimitReached => clock::RECORDING_LIMIT_MESSAGE.to_owned(),
-            Self::CouldntLoadSpeechModel {
-                error,
-                files_on_disk: false,
-            } => format!(
-                "{error} Check your internet connection, then choose Retry Loading Model from the {tray_term}."
-            ),
-            Self::CouldntLoadSpeechModel {
-                error,
-                files_on_disk: true,
-            } => format!(
-                "{error} Choose Retry Loading Model from the {tray_term}, or Re-download Model to replace its files."
-            ),
-            Self::ModelDownloadFailed { model, error } => {
-                download_progress::download_failed_body(model, error)
-            }
             Self::HotkeyRegistrationFailed(notice) => notice.message.clone(),
-            Self::InvalidLanguageSetting { code } => format!(
-                "The language code '{code}' is not recognized. The language has been set to Automatic instead."
-            ),
+            Self::ModelDownloadFailed { model, error } => download_failed_body(model, error),
+            Self::MicrophoneUnavailable { error } => error.clone(),
+            Self::AudioProcessingError { error } => body(error, false),
+            Self::TranscriptionFailed { error } => body(error, false),
+            Self::CouldntLoadSpeechModel {
+                error,
+                files_on_disk,
+            } => body(error, *files_on_disk),
+            Self::InvalidLanguageSetting { code } => body(code, false),
+            _ => body("", false),
         }
     }
 
     /// The message's class; overlay-by-design messages count as feedback.
     pub fn class(&self) -> MessageClass {
-        match self {
-            Self::TranscriptionFailed { .. }
-            | Self::RecordingLimitReached
-            | Self::CouldntLoadSpeechModel { .. }
-            | Self::ModelDownloadFailed { .. }
-            | Self::HotkeyRegistrationFailed(_)
-            | Self::InvalidLanguageSetting { .. } => MessageClass::Background,
-            Self::ModelNotReady
-            | Self::ModelNotDownloaded
-            | Self::StillTranscribing
-            | Self::MicrophonePermissionRequired
-            | Self::AccessibilityPermissionRequired
-            | Self::NoSpeechDetected
-            | Self::MicrophoneUnavailable { .. }
-            | Self::AudioProcessingError { .. }
-            | Self::TranscriptCopiedToClipboard
-            | Self::TargetLeft
-            | Self::PasteFailed
-            | Self::PasteInterrupted
-            | Self::ClipboardRestoreFailed
-            | Self::CopyFailed
-            | Self::Cleanup { .. } => MessageClass::Feedback,
+        match blood::rule(3, self.code(), 0, false, 0, 0) {
+            1 => MessageClass::Background,
+            _ => MessageClass::Feedback,
         }
     }
 
     /// The rate-limit bucket, for messages that have one (DICT-2, CLN-13).
     pub fn rate_limit(&self) -> Option<RateLimitedNotice> {
-        match self {
-            Self::ModelNotReady | Self::ModelNotDownloaded => {
-                Some(RateLimitedNotice::ModelNotReady)
-            }
-            Self::StillTranscribing => Some(RateLimitedNotice::StillTranscribing),
-            Self::Cleanup {
-                notice: CleanupNotice::CouldNotRefine { .. },
-                ..
-            } => Some(RateLimitedNotice::CleanupFailed),
-            Self::Cleanup {
-                notice: CleanupNotice::UsedRawTranscript,
-                ..
-            }
-            | Self::MicrophonePermissionRequired
-            | Self::AccessibilityPermissionRequired
-            | Self::NoSpeechDetected
-            | Self::MicrophoneUnavailable { .. }
-            | Self::AudioProcessingError { .. }
-            | Self::TranscriptCopiedToClipboard
-            | Self::TargetLeft
-            | Self::PasteFailed
-            | Self::PasteInterrupted
-            | Self::ClipboardRestoreFailed
-            | Self::CopyFailed
-            | Self::TranscriptionFailed { .. }
-            | Self::RecordingLimitReached
-            | Self::CouldntLoadSpeechModel { .. }
-            | Self::ModelDownloadFailed { .. }
-            | Self::HotkeyRegistrationFailed(_)
-            | Self::InvalidLanguageSetting { .. } => None,
+        match blood::rule(4, self.code(), 0, false, 0, 0) {
+            1 => Some(RateLimitedNotice::ModelNotReady),
+            2 => Some(RateLimitedNotice::StillTranscribing),
+            3 => Some(RateLimitedNotice::CleanupFailed),
+            _ => None,
         }
     }
 }
 
 /// Launch-at-login status from the OS login-item registry (LOGIN-1).
+#[repr(u8)]
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum LoginItemStatus {
     /// Registered and allowed.
@@ -398,6 +320,7 @@ pub enum LoginItemStatus {
 }
 
 /// Raw login-item registry states (macOS `SMAppService.Status`).
+#[repr(u8)]
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum LoginItemRegistryStatus {
     /// Registered and allowed.
@@ -414,29 +337,22 @@ impl LoginItemStatus {
     /// Maps the registry status (LOGIN-1, LOGIN-2). "Not registered" and
     /// "not found" both mean disabled; registering works either way.
     pub fn from_registry(status: LoginItemRegistryStatus, bundled: bool) -> Self {
-        if !bundled {
-            return Self::Unavailable;
-        }
-        match status {
-            LoginItemRegistryStatus::Enabled => Self::Enabled,
-            LoginItemRegistryStatus::RequiresApproval => Self::RequiresApproval,
-            LoginItemRegistryStatus::NotRegistered | LoginItemRegistryStatus::NotFound => {
-                Self::Disabled
-            }
+        match blood::rule(6, status as u8, 0, bundled, 0, 0) {
+            0 => Self::Enabled,
+            1 => Self::Disabled,
+            2 => Self::RequiresApproval,
+            _ => Self::Unavailable,
         }
     }
 
     /// The toggle shows on while registered, including requires-approval.
     pub fn is_on(self) -> bool {
-        match self {
-            Self::Enabled | Self::RequiresApproval => true,
-            Self::Disabled | Self::Unavailable => false,
-        }
+        blood::rule(7, self as u8, 0, false, 0, 0) != 0
     }
 
     /// The toggle can be used.
     pub fn toggle_enabled(self) -> bool {
-        self != Self::Unavailable
+        blood::rule(8, self as u8, 0, false, 0, 0) != 0
     }
 }
 
@@ -472,7 +388,7 @@ impl LoginItemButton {
     /// Button title.
     pub fn title(self) -> &'static str {
         match self {
-            Self::OpenLoginItems => "Open Login Items",
+            Self::OpenLoginItems => blood::login_button_title(),
         }
     }
 }
@@ -494,31 +410,22 @@ pub fn login_item_caption(
     status: LoginItemStatus,
     error: Option<&LoginItemError>,
 ) -> Option<LoginItemCaption> {
-    if let Some(error) = error {
-        let verb = if error.enabling {
-            "add Onda to"
+    let error_kind = error.map_or(0, |error| if error.enabling { 1 } else { 2 });
+    let description = error.map_or("", |error| error.description.as_str());
+    let kind = blood::rule(9, status as u8, error_kind, false, 0, 0) as u8;
+    if kind == 0 {
+        return None;
+    }
+    let text = blood::text(2, status as u8, error_kind, false, description, "")?;
+    Some(LoginItemCaption {
+        text,
+        tone: if kind == 3 {
+            CaptionTone::Secondary
         } else {
-            "remove Onda from"
-        };
-        return Some(LoginItemCaption {
-            text: format!("Couldn't {verb} Login Items: {}", error.description),
-            tone: CaptionTone::Warning,
-            button: None,
-        });
-    }
-    match status {
-        LoginItemStatus::RequiresApproval => Some(LoginItemCaption {
-            text: "Switched off in Login Items. Turn Onda on there to open it at login.".to_owned(),
-            tone: CaptionTone::Warning,
-            button: Some(LoginItemButton::OpenLoginItems),
-        }),
-        LoginItemStatus::Unavailable => Some(LoginItemCaption {
-            text: "Available only when Onda runs from its app bundle.".to_owned(),
-            tone: CaptionTone::Secondary,
-            button: None,
-        }),
-        LoginItemStatus::Enabled | LoginItemStatus::Disabled => None,
-    }
+            CaptionTone::Warning
+        },
+        button: (kind == 2).then_some(LoginItemButton::OpenLoginItems),
+    })
 }
 
 #[cfg(test)]

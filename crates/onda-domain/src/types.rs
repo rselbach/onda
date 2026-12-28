@@ -83,6 +83,7 @@ pub enum SessionPhase {
 }
 
 /// How long history entries are kept (HIS-13).
+#[repr(u8)]
 #[derive(
     Debug, Clone, Copy, PartialEq, Eq, Hash, Default, serde::Serialize, serde::Deserialize,
 )]
@@ -99,11 +100,7 @@ pub enum HistoryRetention {
 impl HistoryRetention {
     /// Maximum entry age, or `None` for [`HistoryRetention::Forever`].
     pub fn max_age(self) -> Option<Duration> {
-        const DAY: u64 = 24 * 60 * 60;
-        match self {
-            Self::Week => Some(Duration::from_secs(7 * DAY)),
-            Self::Month => Some(Duration::from_secs(30 * DAY)),
-            Self::Forever => None,
-        }
+        let seconds = crate::blood::messages::rule(10, self as u8, 0, false, 0, 0);
+        (seconds != 0).then_some(Duration::from_secs(seconds))
     }
 }
