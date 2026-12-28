@@ -99,44 +99,17 @@ pub struct UpdateControl {
 /// The update control for `status`. `dictating` is true while a session
 /// records or transcribes: the restart waits for it (UPD-8).
 pub fn update_control(status: &UpdateStatus, dictating: bool) -> UpdateControl {
-    let control = |title: String, enabled, action| UpdateControl {
+    let (status_code, failure_code, version, _, _) = encode(status);
+    let (out, title) = crate::blood::update_control(status_code, failure_code, dictating, version);
+    let action = match out.action {
+        1 => UpdateAction::Restart,
+        2 => UpdateAction::Download,
+        _ => UpdateAction::Check,
+    };
+    UpdateControl {
         title,
-        enabled,
+        enabled: out.enabled,
         action,
-    };
-    let check = |enabled| {
-        control(
-            "Check for Updates…".to_owned(),
-            enabled,
-            UpdateAction::Check,
-        )
-    };
-    match status {
-        UpdateStatus::Disabled | UpdateStatus::Failed(UpdateFailure::Relaunch { .. }) => {
-            check(false)
-        }
-        UpdateStatus::Idle | UpdateStatus::UpToDate | UpdateStatus::Failed(_) => check(true),
-        UpdateStatus::Checking => control(
-            "Checking for Updates…".to_owned(),
-            false,
-            UpdateAction::Check,
-        ),
-        UpdateStatus::Downloading { .. } => {
-            control("Downloading Update…".to_owned(), false, UpdateAction::Check)
-        }
-        UpdateStatus::Ready { .. } => control(
-            "Restart to Update".to_owned(),
-            !dictating,
-            UpdateAction::Restart,
-        ),
-        UpdateStatus::Installing { .. } => {
-            control("Restarting…".to_owned(), false, UpdateAction::Restart)
-        }
-        UpdateStatus::Available { version } => control(
-            format!("Download Onda {version}…"),
-            true,
-            UpdateAction::Download,
-        ),
     }
 }
 
@@ -156,59 +129,49 @@ pub fn update_caption(
     dictating: bool,
     os_name: &str,
 ) -> Option<UpdateCaption> {
-    let text = match status {
-        UpdateStatus::Disabled => "Updates are off in development builds.".to_owned(),
-        UpdateStatus::Idle => return None,
-        UpdateStatus::Checking => "Checking for updates…".to_owned(),
-        UpdateStatus::UpToDate => "Onda is up to date.".to_owned(),
-        UpdateStatus::Downloading { version, percent } => {
-            format!("Downloading Onda {version}… {percent}%")
-        }
-        UpdateStatus::Ready { version } if dictating => {
-            format!("Onda {version} is ready. Restart when dictation finishes.")
-        }
-        UpdateStatus::Ready { version } => {
-            format!("Onda {version} is ready. Restart Onda to finish updating.")
-        }
-        UpdateStatus::Installing { version } => format!("Installing Onda {version}…"),
-        UpdateStatus::Available { version } => format!(
-            "Onda {version} is available. This copy of Onda can't replace itself, so download \
-             the new version and move it to Applications."
-        ),
-        UpdateStatus::Failed(failure) => failure_text(failure, os_name),
-    };
-    let tone = match status {
-        UpdateStatus::Failed(_) => CaptionTone::Warning,
-        _ => CaptionTone::Secondary,
+    let (status_code, failure_code, version, minimum_os, percent) = encode(status);
+    let (out, text) = crate::blood::update_caption(
+        status_code,
+        failure_code,
+        dictating,
+        percent,
+        version,
+        minimum_os,
+        os_name,
+    );
+    if !out.visible {
+        return None;
+    }
+    let tone = if out.tone == 1 {
+        CaptionTone::Warning
+    } else {
+        CaptionTone::Secondary
     };
     Some(UpdateCaption { text, tone })
 }
 
-fn failure_text(failure: &UpdateFailure, os_name: &str) -> String {
-    match failure {
-        UpdateFailure::Check => {
-            "Couldn't check for updates. Check your internet connection and try again.".to_owned()
-        }
-        UpdateFailure::Untrusted => {
-            "Couldn't verify the update information, so Onda ignored it. Try again later."
-                .to_owned()
-        }
-        UpdateFailure::Download => "Couldn't download the update. Try again later.".to_owned(),
-        UpdateFailure::Verify => {
-            "The downloaded update failed verification, so Onda didn't install it.".to_owned()
-        }
-        UpdateFailure::Install => {
-            "Couldn't install the update. Try again, or download Onda from its GitHub releases."
-                .to_owned()
-        }
-        UpdateFailure::Relaunch { version } => format!(
-            "Onda {version} is installed, but Onda couldn't restart itself. Quit Onda and open \
-             it again."
-        ),
-        UpdateFailure::RequiresNewerOs {
-            version,
-            minimum_os,
-        } => format!("Onda {version} requires {os_name} {minimum_os} or later."),
+fn encode(status: &UpdateStatus) -> (u8, u8, &str, &str, u8) {
+    match status {
+        UpdateStatus::Disabled => (0, 0, "", "", 0),
+        UpdateStatus::Idle => (1, 0, "", "", 0),
+        UpdateStatus::Checking => (2, 0, "", "", 0),
+        UpdateStatus::UpToDate => (3, 0, "", "", 0),
+        UpdateStatus::Downloading { version, percent } => (4, 0, version, "", *percent),
+        UpdateStatus::Ready { version } => (5, 0, version, "", 0),
+        UpdateStatus::Installing { version } => (6, 0, version, "", 0),
+        UpdateStatus::Available { version } => (7, 0, version, "", 0),
+        UpdateStatus::Failed(failure) => match failure {
+            UpdateFailure::Check => (8, 1, "", "", 0),
+            UpdateFailure::Untrusted => (8, 2, "", "", 0),
+            UpdateFailure::Download => (8, 3, "", "", 0),
+            UpdateFailure::Verify => (8, 4, "", "", 0),
+            UpdateFailure::Install => (8, 5, "", "", 0),
+            UpdateFailure::Relaunch { version } => (8, 6, version, "", 0),
+            UpdateFailure::RequiresNewerOs {
+                version,
+                minimum_os,
+            } => (8, 7, version, minimum_os, 0),
+        },
     }
 }
 

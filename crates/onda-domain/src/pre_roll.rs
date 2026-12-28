@@ -1,7 +1,5 @@
 //! Warm-start pre-roll ring and session buffer sizing (AUD-1, AUD-6, AUD-12).
 
-use std::collections::VecDeque;
-
 /// Session audio sample rate in Hz: 16 kHz mono `f32` (AUD-1).
 ///
 /// Every sample count in the domain (speech gate, preview, pre-roll) is at
@@ -22,7 +20,7 @@ pub const SESSION_RESERVE_SAMPLES: usize = SAMPLE_RATE * 60;
 /// rebuild of the input, calls [`PreRoll::clear`] instead.
 #[derive(Debug, Clone)]
 pub struct PreRoll {
-    samples: VecDeque<f32>,
+    state: Box<crate::blood::PreRoll>,
 }
 
 impl Default for PreRoll {
@@ -35,37 +33,38 @@ impl PreRoll {
     /// An empty pre-roll with room for [`PRE_ROLL_SAMPLES`].
     pub fn new() -> Self {
         Self {
-            samples: VecDeque::with_capacity(PRE_ROLL_SAMPLES),
+            state: Box::default(),
         }
     }
 
     /// Appends `samples`, dropping the oldest so at most [`PRE_ROLL_SAMPLES`]
     /// remain.
     pub fn push(&mut self, samples: &[f32]) {
-        let newest = &samples[samples.len().saturating_sub(PRE_ROLL_SAMPLES)..];
-        let excess = (self.samples.len() + newest.len()).saturating_sub(PRE_ROLL_SAMPLES);
-        self.samples.drain(..excess);
-        self.samples.extend(newest);
+        crate::blood::pre_roll_push(&mut self.state, samples);
     }
 
     /// Removes and returns the held samples, oldest first.
     pub fn take(&mut self) -> Vec<f32> {
-        self.samples.drain(..).collect()
+        let len = crate::blood::pre_roll_len(&self.state) as usize;
+        let mut samples = vec![0.0; len];
+        let taken = crate::blood::pre_roll_take(&mut self.state, &mut samples) as usize;
+        samples.truncate(taken);
+        samples
     }
 
     /// Drops the held samples.
     pub fn clear(&mut self) {
-        self.samples.clear();
+        crate::blood::pre_roll_clear(&mut self.state);
     }
 
     /// Number of samples held.
     pub fn len(&self) -> usize {
-        self.samples.len()
+        crate::blood::pre_roll_len(&self.state) as usize
     }
 
     /// Whether no samples are held.
     pub fn is_empty(&self) -> bool {
-        self.samples.is_empty()
+        self.len() == 0
     }
 }
 

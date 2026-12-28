@@ -29,25 +29,33 @@ impl AppStatus {
     /// A provisional recording has not shown its UI yet (HOT-30), so it
     /// keeps the non-dictation status until it is confirmed.
     pub fn resolve(phase: SessionPhase, non_dictation: &NonDictationState) -> Self {
-        match phase {
-            SessionPhase::Recording { provisional: false } => Self::Recording,
-            SessionPhase::Transcribing => Self::Transcribing,
+        let (phase_code, non_dictation_code, progress, known) = match phase {
+            SessionPhase::Recording { provisional: false } => (2, 0, 0.0, false),
+            SessionPhase::Transcribing => (3, 0, 0.0, false),
             SessionPhase::Idle | SessionPhase::Recording { provisional: true } => {
-                Self::from_non_dictation(non_dictation)
+                match non_dictation {
+                    NonDictationState::Ready => (0, 0, 0.0, false),
+                    NonDictationState::Downloading(download) => (0, 1, download.progress, true),
+                    NonDictationState::Loading { progress, .. } => match progress {
+                        Some(progress) => (0, 2, *progress, true),
+                        None => (0, 2, 0.0, false),
+                    },
+                    NonDictationState::Error => (0, 3, 0.0, false),
+                }
             }
-        }
-    }
-
-    fn from_non_dictation(state: &NonDictationState) -> Self {
-        match state {
-            NonDictationState::Ready => Self::Ready,
-            NonDictationState::Downloading(download) => Self::Preparing {
-                progress: Some(download.progress),
+        };
+        let (status, progress) =
+            crate::blood::app_status(phase_code, non_dictation_code, progress, known);
+        match status {
+            0 => Self::Preparing { progress: None },
+            1 => Self::Ready,
+            2 => Self::Recording,
+            3 => Self::Transcribing,
+            4 => Self::Unavailable,
+            5 => Self::Preparing {
+                progress: Some(progress),
             },
-            NonDictationState::Loading { progress, .. } => Self::Preparing {
-                progress: *progress,
-            },
-            NonDictationState::Error => Self::Unavailable,
+            _ => Self::Unavailable,
         }
     }
 }
@@ -56,9 +64,7 @@ impl AppStatus {
 ///
 /// Truncates like Jabber, with a small epsilon so 0.29 reads 29, not 28.
 pub fn percent(progress: f64) -> u32 {
-    let scaled = (progress.clamp(0.0, 1.0) * 100.0 + 1e-9).floor();
-    // clamped above, so the cast cannot truncate meaningfully; NaN casts to 0
-    scaled as u32
+    crate::blood::onda_percent(progress)
 }
 
 /// Platform-neutral tray icon. The shell maps each to its own image; on
@@ -106,43 +112,41 @@ pub fn tray_view(
     first_run_pending: bool,
     naming: PrivacyNaming,
 ) -> TrayView {
-    let (icon, label) = match status {
-        AppStatus::Ready => match missing_permission {
-            None => (TrayIcon::Ready, "Onda, ready to dictate".to_owned()),
-            Some(MissingPermission::Microphone) => (
-                TrayIcon::Warning,
-                "Onda, microphone access needed".to_owned(),
-            ),
-            Some(MissingPermission::Accessibility) => {
-                (TrayIcon::Warning, naming.needed_label().to_owned())
-            }
-        },
-        AppStatus::Recording => (TrayIcon::Recording, "Onda, recording".to_owned()),
-        AppStatus::Transcribing => (TrayIcon::Transcribing, "Onda, transcribing".to_owned()),
-        AppStatus::Preparing { progress: None } => (
-            TrayIcon::Preparing,
-            "Onda, preparing speech model".to_owned(),
-        ),
+    let (status_code, progress) = match status {
+        AppStatus::Preparing { progress: None } => (0, 0.0),
+        AppStatus::Ready => (1, 0.0),
+        AppStatus::Recording => (2, 0.0),
+        AppStatus::Transcribing => (3, 0.0),
+        AppStatus::Unavailable => (4, 0.0),
         AppStatus::Preparing {
             progress: Some(progress),
-        } => (
-            TrayIcon::ProgressRing {
-                progress: progress.clamp(0.0, 1.0),
-            },
-            format!(
-                "Onda, preparing speech model, {} percent",
-                percent(progress)
-            ),
-        ),
-        AppStatus::Unavailable if first_run_pending => (
-            TrayIcon::Warning,
-            "Onda, finish setup to dictate".to_owned(),
-        ),
-        AppStatus::Unavailable => (TrayIcon::Warning, "Onda, model unavailable".to_owned()),
+        } => (5, progress),
+    };
+    let missing = match missing_permission {
+        None => 0,
+        Some(MissingPermission::Microphone) => 1,
+        Some(MissingPermission::Accessibility) => 2,
+    };
+    let (out, label) = crate::blood::tray_view(
+        status_code,
+        missing,
+        first_run_pending,
+        progress,
+        naming.needed_label(),
+    );
+    let icon = match out.icon {
+        0 => TrayIcon::Ready,
+        1 => TrayIcon::Recording,
+        2 => TrayIcon::Transcribing,
+        3 => TrayIcon::Preparing,
+        4 => TrayIcon::ProgressRing {
+            progress: out.progress,
+        },
+        _ => TrayIcon::Warning,
     };
     TrayView {
         icon,
-        red_tint: status == AppStatus::Recording,
+        red_tint: out.red_tint,
         accessibility_label: label,
     }
 }

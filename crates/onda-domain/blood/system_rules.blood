@@ -1,0 +1,421 @@
+namespace dictation
+
+// Warm-start pre-roll ring and session buffer sizing (AUD-1, AUD-6, AUD-12).
+priv const PRE_ROLL_RATE: u64 = 16_000
+priv const PRE_ROLL_LIMIT: u64 = 7_200
+priv const SESSION_RESERVE: u64 = 960_000
+
+@repr(C)
+pub struct PreRoll {
+    samples: [f32; 7200]
+    start: u64 = 0
+    len: u64 = 0
+}
+
+@export("onda_pre_roll_push")
+pub fn pre_roll_push(mut state: PreRoll, incoming: [f32]) {
+    let count = incoming.len()
+    if count == 0 { return }
+    if count >= PRE_ROLL_LIMIT {
+        state.start = 0
+        state.len = 0
+        let from = count - PRE_ROLL_LIMIT
+        for i in from..count {
+            state.samples[state.len] = incoming[i]
+            state.len += 1
+        }
+        return
+    }
+    let total = state.len + count
+    if total > PRE_ROLL_LIMIT {
+        let drop = total - PRE_ROLL_LIMIT
+        state.start = (state.start + drop) % PRE_ROLL_LIMIT
+        state.len -= drop
+    }
+    for i in 0..count {
+        let at = (state.start + state.len) % PRE_ROLL_LIMIT
+        state.samples[at] = incoming[i]
+        state.len += 1
+    }
+}
+
+@export("onda_pre_roll_take")
+pub fn pre_roll_take(mut state: PreRoll, mut out: [f32]) -> u64 {
+    let count = std.num.min(state.len, out.len())
+    for i in 0..count {
+        let at = (state.start + i) % PRE_ROLL_LIMIT
+        out[i] = state.samples[at]
+    }
+    state.start = 0
+    state.len = 0
+    count
+}
+
+@export("onda_pre_roll_clear")
+pub fn pre_roll_clear(mut state: PreRoll) {
+    state.start = 0
+    state.len = 0
+}
+
+@export("onda_pre_roll_len")
+pub fn pre_roll_len(state: PreRoll) -> u64 { state.len }
+
+// Tray icon and header status (UI-5, SET-4).
+priv const TRAY_PREPARING: u8 = 0
+priv const TRAY_READY: u8 = 1
+priv const TRAY_RECORDING: u8 = 2
+priv const TRAY_TRANSCRIBING: u8 = 3
+priv const TRAY_UNAVAILABLE: u8 = 4
+priv const TRAY_PREPARING_PROGRESS: u8 = 5
+
+priv const TRAY_PHASE_IDLE: u8 = 0
+priv const TRAY_PHASE_PROVISIONAL: u8 = 1
+priv const TRAY_PHASE_RECORDING: u8 = 2
+priv const TRAY_PHASE_TRANSCRIBING: u8 = 3
+
+priv const NON_READY: u8 = 0
+priv const NON_DOWNLOADING: u8 = 1
+priv const NON_LOADING: u8 = 2
+priv const NON_ERROR: u8 = 3
+
+priv const ICON_READY: u8 = 0
+priv const ICON_RECORDING: u8 = 1
+priv const ICON_TRANSCRIBING: u8 = 2
+priv const ICON_PREPARING: u8 = 3
+priv const ICON_PROGRESS: u8 = 4
+priv const ICON_WARNING: u8 = 5
+
+priv const MISSING_NONE: u8 = 0
+priv const MISSING_MICROPHONE: u8 = 1
+priv const MISSING_ACCESSIBILITY: u8 = 2
+
+@repr(C)
+@derive(Copy)
+pub struct AppStatusOut {
+    status: u8 = 0
+    progress: f64 = 0.0
+}
+
+@repr(C)
+@derive(Copy)
+pub struct TrayOut {
+    icon: u8 = 0
+    red_tint: bool = false
+    progress: f64 = 0.0
+}
+
+@export("onda_app_status")
+pub fn app_status(phase: u8, non_dictation: u8, progress: f64, known: bool, mut out: AppStatusOut) {
+    out.status = TRAY_UNAVAILABLE
+    out.progress = 0.0
+    if phase == TRAY_PHASE_RECORDING {
+        out.status = TRAY_RECORDING
+        return
+    }
+    if phase == TRAY_PHASE_TRANSCRIBING {
+        out.status = TRAY_TRANSCRIBING
+        return
+    }
+    // A provisional recording has not shown its UI yet (HOT-30), so it
+    // keeps the non-dictation status until it is confirmed.
+    if non_dictation == NON_READY {
+        out.status = TRAY_READY
+        return
+    }
+    if non_dictation == NON_DOWNLOADING || non_dictation == NON_LOADING {
+        if known {
+            out.status = TRAY_PREPARING_PROGRESS
+            out.progress = progress
+        } else {
+            out.status = TRAY_PREPARING
+        }
+    }
+}
+
+priv fn tray_percentage(progress: f64) -> u32 {
+    if progress != progress { return 0 }
+    let clamped = std.num.clamp(progress, 0.0, 1.0)
+    std.f64.floor(clamped * 100.0 + 1e-9).to_u32()
+}
+
+@export("onda_percent")
+pub fn tray_percent(progress: f64) -> u32 { tray_percentage(progress) }
+
+priv fn tray_icon(status: u8, missing: u8) -> u8 {
+    match status {
+        TRAY_READY => if missing == MISSING_NONE { ICON_READY } else { ICON_WARNING },
+        TRAY_RECORDING => ICON_RECORDING,
+        TRAY_TRANSCRIBING => ICON_TRANSCRIBING,
+        TRAY_PREPARING => ICON_PREPARING,
+        TRAY_PREPARING_PROGRESS => ICON_PROGRESS,
+        _ => ICON_WARNING,
+    }
+}
+
+priv fn tray_label(status: u8, missing: u8, pending: bool, progress: f64, naming: str) -> str {
+    match status {
+        TRAY_READY => match missing {
+            MISSING_MICROPHONE => "Onda, microphone access needed",
+            MISSING_ACCESSIBILITY => naming.clone(),
+            _ => "Onda, ready to dictate",
+        },
+        TRAY_RECORDING => "Onda, recording",
+        TRAY_TRANSCRIBING => "Onda, transcribing",
+        TRAY_PREPARING => "Onda, preparing speech model",
+        TRAY_PREPARING_PROGRESS => {
+            let text = "Onda, preparing speech model, "
+            text.push_u64(tray_percentage(progress).to_u64())
+            text.push(" percent")
+            text
+        },
+        TRAY_UNAVAILABLE => if pending {
+            "Onda, finish setup to dictate"
+        } else {
+            "Onda, model unavailable"
+        },
+        _ => "Onda, model unavailable",
+    }
+}
+
+@export("onda_tray_view")
+pub fn tray_view(status: u8, missing: u8, pending: bool, progress: f64, naming: [u8],
+                 mut out: TrayOut, mut label: [u8]) -> u64 {
+    let name = std.text.from_utf8_slice(naming) ?? ""
+    out.icon = tray_icon(status, missing)
+    out.red_tint = status == TRAY_RECORDING
+    out.progress = if status == TRAY_PREPARING_PROGRESS {
+        std.num.clamp(progress, 0.0, 1.0)
+    } else { 0.0 }
+    write(tray_label(status, missing, pending, progress, name), mut label)
+}
+
+// Update control and caption decisions (UPD-1..UPD-8).
+priv const UPDATE_DISABLED: u8 = 0
+priv const UPDATE_IDLE: u8 = 1
+priv const UPDATE_CHECKING: u8 = 2
+priv const UPDATE_UP_TO_DATE: u8 = 3
+priv const UPDATE_DOWNLOADING: u8 = 4
+priv const UPDATE_READY: u8 = 5
+priv const UPDATE_INSTALLING: u8 = 6
+priv const UPDATE_AVAILABLE: u8 = 7
+priv const UPDATE_FAILED: u8 = 8
+
+priv const FAIL_NONE: u8 = 0
+priv const FAIL_CHECK: u8 = 1
+priv const FAIL_UNTRUSTED: u8 = 2
+priv const FAIL_DOWNLOAD: u8 = 3
+priv const FAIL_VERIFY: u8 = 4
+priv const FAIL_INSTALL: u8 = 5
+priv const FAIL_RELAUNCH: u8 = 6
+priv const FAIL_REQUIRES_NEWER_OS: u8 = 7
+
+priv const ACTION_CHECK: u8 = 0
+priv const ACTION_RESTART: u8 = 1
+priv const ACTION_DOWNLOAD: u8 = 2
+
+priv const TONE_SECONDARY: u8 = 0
+priv const TONE_WARNING: u8 = 1
+
+@repr(C)
+@derive(Copy)
+pub struct UpdateControlOut {
+    enabled: bool = false
+    action: u8 = 0
+}
+
+@repr(C)
+@derive(Copy)
+pub struct UpdateCaptionOut {
+    visible: bool = false
+    tone: u8 = 0
+}
+
+priv fn control_plan(status: u8, failure: u8, dictating: bool, version: str) -> (str, bool, u8) {
+    if status == UPDATE_DISABLED || (status == UPDATE_FAILED && failure == FAIL_RELAUNCH) {
+        return ("Check for Updates…", false, ACTION_CHECK)
+    }
+    if status == UPDATE_IDLE || status == UPDATE_UP_TO_DATE || status == UPDATE_FAILED {
+        return ("Check for Updates…", true, ACTION_CHECK)
+    }
+    if status == UPDATE_CHECKING {
+        return ("Checking for Updates…", false, ACTION_CHECK)
+    }
+    if status == UPDATE_DOWNLOADING {
+        return ("Downloading Update…", false, ACTION_CHECK)
+    }
+    if status == UPDATE_READY {
+        return ("Restart to Update", !dictating, ACTION_RESTART)
+    }
+    if status == UPDATE_INSTALLING {
+        return ("Restarting…", false, ACTION_RESTART)
+    }
+    if status == UPDATE_AVAILABLE {
+        return ("Download Onda ${version}…", true, ACTION_DOWNLOAD)
+    }
+    ("Check for Updates…", false, ACTION_CHECK)
+}
+
+@export("onda_update_control")
+pub fn update_control(status: u8, failure: u8, dictating: bool, version: [u8],
+                      mut out: UpdateControlOut, mut title: [u8]) -> u64 {
+    let version_text = std.text.from_utf8_slice(version) ?? return 0
+    let (text, enabled, action) = control_plan(status, failure, dictating, version_text)
+    out.enabled = enabled
+    out.action = action
+    write(text, mut title)
+}
+
+priv fn failure_text(failure: u8, version: str, minimum_os: str, os_name: str) -> str {
+    match failure {
+        FAIL_CHECK => "Couldn't check for updates. Check your internet connection and try again.",
+        FAIL_UNTRUSTED => "Couldn't verify the update information, so Onda ignored it. Try again later.",
+        FAIL_DOWNLOAD => "Couldn't download the update. Try again later.",
+        FAIL_VERIFY => "The downloaded update failed verification, so Onda didn't install it.",
+        FAIL_INSTALL => "Couldn't install the update. Try again, or download Onda from its GitHub releases.",
+        FAIL_RELAUNCH => "Onda ${version} is installed, but Onda couldn't restart itself. Quit Onda and open it again.",
+        FAIL_REQUIRES_NEWER_OS => "Onda ${version} requires ${os_name} ${minimum_os} or later.",
+        _ => "",
+    }
+}
+
+priv fn caption_plan(status: u8, failure: u8, dictating: bool, percent: u8,
+                     version: str, minimum_os: str, os_name: str) -> (bool, u8, str) {
+    if status == UPDATE_IDLE { return (false, TONE_SECONDARY, "") }
+    let tone = if status == UPDATE_FAILED { TONE_WARNING } else { TONE_SECONDARY }
+    if status == UPDATE_DISABLED {
+        return (true, tone, "Updates are off in development builds.")
+    }
+    if status == UPDATE_CHECKING { return (true, tone, "Checking for updates…") }
+    if status == UPDATE_UP_TO_DATE { return (true, tone, "Onda is up to date.") }
+    if status == UPDATE_DOWNLOADING {
+        let message = "Downloading Onda ${version}… "
+        message.push_u64(percent.to_u64())
+        message.push("%")
+        return (true, tone, message)
+    }
+    if status == UPDATE_READY {
+        if dictating {
+            return (true, tone, "Onda ${version} is ready. Restart when dictation finishes.")
+        }
+        return (true, tone, "Onda ${version} is ready. Restart Onda to finish updating.")
+    }
+    if status == UPDATE_INSTALLING {
+        return (true, tone, "Installing Onda ${version}…")
+    }
+    if status == UPDATE_AVAILABLE {
+        return (true, tone, "Onda ${version} is available. This copy of Onda can't replace itself, so download the new version and move it to Applications.")
+    }
+    if status == UPDATE_FAILED {
+        return (true, tone, failure_text(failure, version, minimum_os, os_name))
+    }
+    (true, tone, "")
+}
+
+@export("onda_update_caption")
+pub fn update_caption(status: u8, failure: u8, dictating: bool, percent: u8,
+                      version: [u8], minimum_os: [u8], os_name: [u8],
+                      mut out: UpdateCaptionOut, mut text: [u8]) -> u64 {
+    let version_text = std.text.from_utf8_slice(version) ?? return 0
+    let minimum_text = std.text.from_utf8_slice(minimum_os) ?? return 0
+    let os_text = std.text.from_utf8_slice(os_name) ?? return 0
+    let (visible, tone, message) = caption_plan(
+        status, failure, dictating, percent, version_text, minimum_text, os_text)
+    out.visible = visible
+    out.tone = tone
+    if !visible { return 0 }
+    write(message, mut text)
+}
+
+test "pre-roll keeps only the newest samples and drains oldest first" {
+    let ring = PreRoll { samples: [0.0; 7200] }
+    let old = Vec.filled<f32>(7190, 1.0)
+    pre_roll_push(mut ring, old.view_of())
+    let newer = Vec.filled<f32>(30, 2.0)
+    pre_roll_push(mut ring, newer.view_of())
+    assert ring.len == PRE_ROLL_LIMIT
+    let out = Vec.filled<f32>(7200, 0.0)
+    assert pre_roll_take(mut ring, mut out.slice_mut(0, 7200)) == 7200
+    assert out[0] == 1.0 && out[7169] == 1.0 && out[7170] == 2.0 && out[7199] == 2.0
+    assert pre_roll_len(ring) == 0
+    let oversized = Vec.filled<f32>(7205, 3.0)
+    pre_roll_push(mut ring, oversized.view_of())
+    assert pre_roll_len(ring) == PRE_ROLL_LIMIT
+    pre_roll_clear(mut ring)
+    assert pre_roll_len(ring) == 0
+    assert SESSION_RESERVE == 960_000 && PRE_ROLL_RATE * 450 / 1_000 == PRE_ROLL_LIMIT
+}
+
+test "tray status keeps provisional starts quiet and labels follow naming" {
+    assert tray_percent(0.426) == 42
+    assert tray_percent(0.29) == 29
+    assert tray_percent(1.7) == 100
+    assert tray_percent(-0.2) == 0
+    assert tray_percent(std.f64.NAN) == 0
+    let status = AppStatusOut {}
+    app_status(TRAY_PHASE_PROVISIONAL, NON_DOWNLOADING, 0.5, true, mut status)
+    assert status.status == TRAY_PREPARING_PROGRESS && status.progress == 0.5
+    app_status(TRAY_PHASE_RECORDING, NON_READY, 0.0, false, mut status)
+    assert status.status == TRAY_RECORDING
+    app_status(TRAY_PHASE_IDLE, NON_ERROR, 0.0, false, mut status)
+    assert status.status == TRAY_UNAVAILABLE
+    let view = TrayOut {}
+    let label = [0u8; 128]
+    let naming = std.bytes.of_str("Onda, paste access needed")
+    let n = tray_view(TRAY_READY, MISSING_ACCESSIBILITY, false, 0.0, naming.view_of(),
+                      mut view, mut label) - 1
+    assert view.icon == ICON_WARNING && !view.red_tint
+    let text = std.text.from_utf8_slice(label[0..n]) ?? "bad"
+    assert text == "Onda, paste access needed"
+    let progress_view = TrayOut {}
+    let progress_label = [0u8; 128]
+    let empty = std.bytes.of_str("")
+    let m = tray_view(TRAY_PREPARING_PROGRESS, MISSING_NONE, false, 0.426,
+                      empty.view_of(), mut progress_view, mut progress_label) - 1
+    assert progress_view.icon == ICON_PROGRESS && progress_view.progress == 0.426
+    let progress_text = std.text.from_utf8_slice(progress_label[0..m]) ?? "bad"
+    assert progress_text == "Onda, preparing speech model, 42 percent"
+}
+
+test "update control and caption share the failure rules" {
+    let version = std.bytes.of_str("2.0.0")
+    let empty = std.bytes.of_str("")
+    let control = UpdateControlOut {}
+    let title = [0u8; 128]
+    let n = update_control(UPDATE_READY, FAIL_NONE, true, version.view_of(),
+                           mut control, mut title) - 1
+    assert !control.enabled && control.action == ACTION_RESTART
+    let ready_title = std.text.from_utf8_slice(title[0..n]) ?? "bad"
+    assert ready_title == "Restart to Update"
+    let n2 = update_control(UPDATE_AVAILABLE, FAIL_NONE, false, version.view_of(),
+                            mut control, mut title) - 1
+    assert control.enabled && control.action == ACTION_DOWNLOAD
+    let available_title = std.text.from_utf8_slice(title[0..n2]) ?? "bad"
+    assert available_title == "Download Onda 2.0.0…"
+    update_control(UPDATE_FAILED, FAIL_RELAUNCH, false, version.view_of(),
+                   mut control, mut title)
+    assert !control.enabled && control.action == ACTION_CHECK
+
+    let caption = UpdateCaptionOut {}
+    let text = [0u8; 256]
+    let m = update_caption(UPDATE_READY, FAIL_NONE, true, 0, version.view_of(),
+                           empty.view_of(), empty.view_of(), mut caption, mut text) - 1
+    assert caption.visible && caption.tone == TONE_SECONDARY
+    let ready_caption = std.text.from_utf8_slice(text[0..m]) ?? "bad"
+    assert ready_caption == "Onda 2.0.0 is ready. Restart when dictation finishes."
+
+    let minimum = std.bytes.of_str("27.0")
+    let os = std.bytes.of_str("Linux")
+    let m2 = update_caption(UPDATE_FAILED, FAIL_REQUIRES_NEWER_OS, false, 0,
+                            version.view_of(), minimum.view_of(), os.view_of(),
+                            mut caption, mut text) - 1
+    assert caption.visible && caption.tone == TONE_WARNING
+    let os_caption = std.text.from_utf8_slice(text[0..m2]) ?? "bad"
+    assert os_caption == "Onda 2.0.0 requires Linux 27.0 or later."
+
+    let idle_caption = UpdateCaptionOut {}
+    let idle_text = [0u8; 8]
+    assert update_caption(UPDATE_IDLE, FAIL_NONE, false, 0, empty.view_of(),
+                          empty.view_of(), empty.view_of(), mut idle_caption,
+                          mut idle_text) == 0
+    assert !idle_caption.visible
+}

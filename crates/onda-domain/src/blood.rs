@@ -717,3 +717,219 @@ pub(crate) fn recent_app_span(app: &str, span: &mut [u64; 2]) -> bool {
     // SAFETY: The app is borrowed and span is exclusively borrowed.
     unsafe { onda_recent_app_span(app.as_ptr(), app.len(), span.as_mut_ptr(), span.len()) }
 }
+
+#[repr(C)]
+#[derive(Debug, Clone)]
+pub(crate) struct PreRoll {
+    samples: [f32; 7200],
+    start: u64,
+    len: u64,
+}
+
+impl Default for PreRoll {
+    fn default() -> Self {
+        Self {
+            samples: [0.0; 7200],
+            start: 0,
+            len: 0,
+        }
+    }
+}
+
+unsafe extern "C" {
+    fn onda_pre_roll_push(state: *mut PreRoll, samples: *const f32, len: usize);
+    fn onda_pre_roll_take(state: *mut PreRoll, out: *mut f32, len: usize) -> u64;
+    fn onda_pre_roll_clear(state: *mut PreRoll);
+    fn onda_pre_roll_len(state: *const PreRoll) -> u64;
+}
+
+pub(crate) fn pre_roll_push(state: &mut PreRoll, samples: &[f32]) {
+    // SAFETY: The state is exclusively borrowed and the input stays live for this call.
+    unsafe { onda_pre_roll_push(state, samples.as_ptr(), samples.len()) }
+}
+
+pub(crate) fn pre_roll_take(state: &mut PreRoll, out: &mut [f32]) -> u64 {
+    // SAFETY: State and output are disjoint exclusive borrows for this call.
+    unsafe { onda_pre_roll_take(state, out.as_mut_ptr(), out.len()) }
+}
+
+pub(crate) fn pre_roll_clear(state: &mut PreRoll) {
+    // SAFETY: The state is exclusively borrowed for this call.
+    unsafe { onda_pre_roll_clear(state) }
+}
+
+pub(crate) fn pre_roll_len(state: &PreRoll) -> u64 {
+    // SAFETY: The state is borrowed read-only for this call.
+    unsafe { onda_pre_roll_len(state) }
+}
+
+#[repr(C)]
+#[derive(Default)]
+struct AppStatusOut {
+    status: u8,
+    progress: f64,
+}
+
+unsafe extern "C" {
+    pub(crate) safe fn onda_percent(progress: f64) -> u32;
+    safe fn onda_app_status(
+        phase: u8,
+        non_dictation: u8,
+        progress: f64,
+        known: bool,
+        out: &mut AppStatusOut,
+    );
+}
+
+pub(crate) fn app_status(phase: u8, non_dictation: u8, progress: f64, known: bool) -> (u8, f64) {
+    let mut out = AppStatusOut::default();
+    onda_app_status(phase, non_dictation, progress, known, &mut out);
+    (out.status, out.progress)
+}
+
+#[repr(C)]
+#[derive(Default)]
+pub(crate) struct TrayOut {
+    pub icon: u8,
+    pub red_tint: bool,
+    pub progress: f64,
+}
+
+unsafe extern "C" {
+    fn onda_tray_view(
+        status: u8,
+        missing: u8,
+        pending: bool,
+        progress: f64,
+        naming: *const u8,
+        naming_len: usize,
+        out: *mut TrayOut,
+        label: *mut u8,
+        label_len: usize,
+    ) -> u64;
+}
+
+pub(crate) fn tray_view(
+    status: u8,
+    missing: u8,
+    pending: bool,
+    progress: f64,
+    naming: &str,
+) -> (TrayOut, String) {
+    let mut out = TrayOut::default();
+    // SAFETY: The input and output buffers are live and disjoint for each call.
+    let label = render(naming.len() + 64, |buf| unsafe {
+        onda_tray_view(
+            status,
+            missing,
+            pending,
+            progress,
+            naming.as_ptr(),
+            naming.len(),
+            &mut out,
+            buf.as_mut_ptr(),
+            buf.len(),
+        )
+    })
+    .unwrap_or_default();
+    (out, label)
+}
+
+#[repr(C)]
+#[derive(Default)]
+pub(crate) struct UpdateControlOut {
+    pub enabled: bool,
+    pub action: u8,
+}
+
+#[repr(C)]
+#[derive(Default)]
+pub(crate) struct UpdateCaptionOut {
+    pub visible: bool,
+    pub tone: u8,
+}
+
+unsafe extern "C" {
+    fn onda_update_control(
+        status: u8,
+        failure: u8,
+        dictating: bool,
+        version: *const u8,
+        version_len: usize,
+        out: *mut UpdateControlOut,
+        title: *mut u8,
+        title_len: usize,
+    ) -> u64;
+    fn onda_update_caption(
+        status: u8,
+        failure: u8,
+        dictating: bool,
+        percent: u8,
+        version: *const u8,
+        version_len: usize,
+        minimum_os: *const u8,
+        minimum_os_len: usize,
+        os_name: *const u8,
+        os_name_len: usize,
+        out: *mut UpdateCaptionOut,
+        text: *mut u8,
+        text_len: usize,
+    ) -> u64;
+}
+
+pub(crate) fn update_control(
+    status: u8,
+    failure: u8,
+    dictating: bool,
+    version: &str,
+) -> (UpdateControlOut, String) {
+    let mut out = UpdateControlOut::default();
+    // SAFETY: The input and output buffers are live and disjoint for each call.
+    let title = render(version.len() + 64, |buf| unsafe {
+        onda_update_control(
+            status,
+            failure,
+            dictating,
+            version.as_ptr(),
+            version.len(),
+            &mut out,
+            buf.as_mut_ptr(),
+            buf.len(),
+        )
+    })
+    .unwrap_or_default();
+    (out, title)
+}
+
+pub(crate) fn update_caption(
+    status: u8,
+    failure: u8,
+    dictating: bool,
+    percent: u8,
+    version: &str,
+    minimum_os: &str,
+    os_name: &str,
+) -> (UpdateCaptionOut, String) {
+    let mut out = UpdateCaptionOut::default();
+    let capacity = version.len() + minimum_os.len() + os_name.len() + 256;
+    // SAFETY: The inputs are immutable and outputs are disjoint for each call.
+    let text = render(capacity, |buf| unsafe {
+        onda_update_caption(
+            status,
+            failure,
+            dictating,
+            percent,
+            version.as_ptr(),
+            version.len(),
+            minimum_os.as_ptr(),
+            minimum_os.len(),
+            os_name.as_ptr(),
+            os_name.len(),
+            &mut out,
+            buf.as_mut_ptr(),
+            buf.len(),
+        )
+    })
+    .unwrap_or_default();
+    (out, text)
+}
