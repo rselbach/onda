@@ -131,6 +131,11 @@ impl SettingsRead<'_> {
         self.0.preferences.sounds
     }
 
+    /// Whether the main window was open when Onda last ran.
+    pub fn main_window_open(&self) -> bool {
+        self.0.preferences.main_window_open
+    }
+
     /// Whether history is saved.
     pub fn history_enabled(&self) -> bool {
         self.0.preferences.save
@@ -248,6 +253,7 @@ impl CachedSettings {
             Key::PauseMediaDuringRecording,
             Key::TerminalPasteShortcut,
             Key::SoundFeedbackEnabled,
+            Key::MainWindowOpen,
             Key::HistoryEnabled,
             Key::HistoryKeepsAudio,
             Key::PostProcessingEnabled,
@@ -534,6 +540,16 @@ impl Settings {
     /// Stores `soundFeedbackEnabled`.
     pub fn set_sound_feedback_enabled(&self, enabled: bool) -> Result<(), SettingsError> {
         self.put(Key::SoundFeedbackEnabled, Value::from(enabled))
+    }
+
+    /// Whether the main window was open when Onda last ran. Default true.
+    pub fn main_window_open(&self) -> bool {
+        self.read(|s| s.main_window_open())
+    }
+
+    /// Stores `mainWindowOpen`.
+    pub fn set_main_window_open(&self, open: bool) -> Result<(), SettingsError> {
+        self.put(Key::MainWindowOpen, Value::from(open))
     }
 
     /// Whether history is saved. An unset key in valid settings defaults to

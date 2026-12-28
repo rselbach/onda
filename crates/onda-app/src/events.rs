@@ -43,6 +43,8 @@ pub enum Event {
     /// Open the main window on a section, selecting it even when the window
     /// is already open (UI-4, UI-11, DICT-5).
     OpenMainWindow(MainWindowSection),
+    /// Close (hide) the main window.
+    CloseMainWindow,
     /// Show the model update notice window (DL-14).
     ShowUpdateNotice(Box<UpdateNotice>),
     /// Close the model update notice window.

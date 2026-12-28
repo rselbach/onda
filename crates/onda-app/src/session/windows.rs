@@ -43,6 +43,7 @@ pub(crate) enum UiMsg {
     PageDisappeared(MainWindowSection),
     MainWindowAppeared,
     MainWindowClosed,
+    ToggleMainWindow,
     OpenSection(MainWindowSection),
     // status menu (UI-6..UI-11, LANG-8..LANG-10, DL-11, UPD-1)
     MenuWillOpen,
@@ -323,13 +324,24 @@ impl Actor {
         match msg {
             UiMsg::PageAppeared(page) => self.page_appeared(page),
             UiMsg::PageDisappeared(page) => self.page_disappeared(page),
-            UiMsg::MainWindowAppeared => self.ui.pages.open = true,
+            UiMsg::MainWindowAppeared => {
+                self.ui.pages.open = true;
+                self.apply_setting(SettingChange::MainWindowOpen(true));
+            }
             UiMsg::MainWindowClosed => {
                 let pages = self.ui.pages.order;
                 for &key in &pages[..usize::from(self.ui.pages.count)] {
                     self.page_disappeared(MainWindowSection::ALL[usize::from(key)]);
                 }
                 self.ui.pages.open = false;
+                self.apply_setting(SettingChange::MainWindowOpen(false));
+            }
+            UiMsg::ToggleMainWindow => {
+                if self.ui.pages.open {
+                    self.events.emit(Event::CloseMainWindow);
+                } else {
+                    self.open_section(MainWindowSection::GettingStarted);
+                }
             }
             UiMsg::OpenSection(page) => self.open_section(page),
             UiMsg::MenuWillOpen => {

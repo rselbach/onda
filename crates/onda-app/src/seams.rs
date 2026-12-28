@@ -59,6 +59,8 @@ pub struct Settings {
     pub pause_media: bool,
     /// Play cue sounds (SND-2).
     pub sounds: bool,
+    /// Whether the main window was open when Onda last ran.
+    pub main_window_open: bool,
     /// The dictation shortcut (HOT-1).
     pub hotkey: Shortcut,
     /// First-run onboarding is pending (SET-4).
@@ -124,6 +126,8 @@ pub enum SettingChange {
     LastNoticeKey(String),
     /// `declinedModelMigrationNoticeKey`; empty ends the declined state.
     DeclinedNoticeKey(String),
+    /// `mainWindowOpen`.
+    MainWindowOpen(bool),
 }
 
 /// Where settings come from (`onda-settings` in the app).

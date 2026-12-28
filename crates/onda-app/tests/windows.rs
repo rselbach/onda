@@ -1577,6 +1577,52 @@ async fn ui_2_window_presence_follows_open_windows() {
     assert_eq!(about.models.len(), 6);
 }
 
+#[tokio::test(start_paused = true)]
+async fn toggle_main_window_switches_visibility_and_persists_state() {
+    let h = Harness::new().await;
+
+    // Closed -> toggle opens Getting Started.
+    h.app.toggle_main_window();
+    sleep(1).await;
+    assert_eq!(opened_sections(&h), vec![MainWindowSection::GettingStarted]);
+    assert_eq!(h.count(|e| matches!(e, Event::CloseMainWindow)), 0);
+
+    // Appearing persists mainWindowOpen = true.
+    h.app.main_window_appeared();
+    sleep(1).await;
+    assert_eq!(
+        settings_log(&h, "MainWindowOpen"),
+        vec!["settings:MainWindowOpen(true)"]
+    );
+
+    // Open -> toggle asks the desktop to close the main window.
+    h.app.toggle_main_window();
+    sleep(1).await;
+    assert_eq!(h.count(|e| matches!(e, Event::CloseMainWindow)), 1);
+
+    // Closing persists mainWindowOpen = false.
+    h.app.main_window_closed();
+    sleep(1).await;
+    assert_eq!(
+        settings_log(&h, "MainWindowOpen"),
+        vec![
+            "settings:MainWindowOpen(true)",
+            "settings:MainWindowOpen(false)",
+        ]
+    );
+
+    // Closed again -> toggle reopens Getting Started.
+    h.app.toggle_main_window();
+    sleep(1).await;
+    assert_eq!(
+        opened_sections(&h),
+        vec![
+            MainWindowSection::GettingStarted,
+            MainWindowSection::GettingStarted,
+        ]
+    );
+}
+
 // ---------------------------------------------------------------------------
 // Post-Processing (CLN-24..CLN-27)
 

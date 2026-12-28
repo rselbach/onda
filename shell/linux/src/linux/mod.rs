@@ -112,7 +112,8 @@ pub fn run() -> glib::ExitCode {
             command.printerr_literal("Onda is not running. Open Onda first.\n");
             return glib::ExitCode::FAILURE;
         }
-        if command_state.borrow().is_none() {
+        let is_launch = command_state.borrow().is_none();
+        if is_launch {
             match host::Host::new(application) {
                 Ok(window) => {
                     *holder.borrow_mut() = Some(application.hold());
@@ -137,6 +138,11 @@ pub fn run() -> glib::ExitCode {
                 "--quit" => application.quit(),
                 "--status" => command.print_literal(&format!("{}\n", window.status())),
                 "--background" => {}
+                _ if is_launch => {
+                    if window.core.settings.main_window_open() {
+                        window.present();
+                    }
+                }
                 _ => window.present(),
             }
         }

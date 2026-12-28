@@ -1165,6 +1165,7 @@ impl SettingsSource for FakeSettings {
             SettingChange::Onboarding(flags) => s.onboarding = flags,
             SettingChange::LastNoticeKey(key) => s.last_notice_key = key,
             SettingChange::DeclinedNoticeKey(key) => s.declined_notice_key = key,
+            SettingChange::MainWindowOpen(open) => s.main_window_open = open,
         }
         Ok(())
     }
@@ -1202,6 +1203,7 @@ pub fn default_settings() -> Settings {
         keep_audio: false,
         pause_media: false,
         sounds: true,
+        main_window_open: true,
         hotkey: Shortcut::OPTION_SPACE,
         first_run_pending: false,
         onboarding: OnboardingFlags {

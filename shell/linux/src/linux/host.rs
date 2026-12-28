@@ -114,7 +114,7 @@ impl Host {
 
     fn tray(&self, command: Command) {
         match command {
-            Command::Show => self.present(),
+            Command::ToggleWindow => self.core.with_app(|app| app.toggle_main_window()),
             Command::MenuWillOpen => self.core.with_app(|app| app.menu_will_open()),
             Command::FixPermissions => self.core.with_app(|app| app.fix_permissions()),
             Command::ToggleDictation => {

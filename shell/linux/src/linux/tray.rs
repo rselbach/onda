@@ -14,7 +14,7 @@ use super::{Message, send};
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Command {
     /// A click on the icon itself.
-    Show,
+    ToggleWindow,
     MenuWillOpen,
     FixPermissions,
     ToggleDictation,
@@ -95,7 +95,7 @@ impl ksni::Tray for Tray {
         }
     }
     fn activate(&mut self, _: i32, _: i32) {
-        send(&self.events, Message::Tray(Command::Show));
+        send(&self.events, Message::Tray(Command::ToggleWindow));
     }
     fn menu_about_to_show(&mut self) {
         send(&self.events, Message::Tray(Command::MenuWillOpen));
@@ -650,7 +650,7 @@ mod tests {
         while let Ok(Message::Tray(command)) = sent.try_recv() {
             got.push(command);
         }
-        assert_eq!(got, [Command::Show, Command::MenuWillOpen]);
+        assert_eq!(got, [Command::ToggleWindow, Command::MenuWillOpen]);
     }
 
     #[test]

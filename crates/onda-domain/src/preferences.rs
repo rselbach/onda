@@ -27,6 +27,8 @@ pub struct Preferences {
     /// A first-run wizard is due.
     pub pending: bool,
     clipboard: bool,
+    /// Whether the main window was open when Onda last ran.
+    pub main_window_open: bool,
     activation: u8,
     retention: u8,
     provider: u8,

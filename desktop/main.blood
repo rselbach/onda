@@ -120,6 +120,7 @@ priv fn State.receive(mut s: State, bytes: [u8]) fails { std.json.Bad } {
             s.select(e.field("data")?.as_str()?)
             s.command("raise", "Onda")
         }
+        "CloseMainWindow" => s.select("")
         "OpenOnboarding" => {
             s.setup = true
             s.command("raise", "Set Up Onda")
@@ -438,6 +439,21 @@ test "navigation balances subscriptions and ignores late page updates" {
     s.act(.Close(.Main))
     assert s.pending[3][0] == "close"
     assert s.page.is_empty()
+}
+
+test "CloseMainWindow closes an open main window and is a no-op when closed" {
+    let s = State {}
+    s.receive(r#"{"kind":"CloseMainWindow"}"#)?
+    assert s.pending.is_empty()
+    assert s.page.is_empty()
+    s.receive(r#"{"kind":"OpenMainWindow","data":"GettingStarted"}"#)?
+    s.pending.clear()
+    s.receive(r#"{"kind":"CloseMainWindow"}"#)?
+    assert s.page.is_empty()
+    assert s.pending.len() == 2
+    assert s.pending[0][0] == "leave"
+    assert s.pending[0][1] == "GettingStarted"
+    assert s.pending[1][0] == "close"
 }
 
 test "try-it text stays local and clears when its window closes" {

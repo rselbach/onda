@@ -5,6 +5,7 @@
     tray-host.py show                  print the icon, the tooltip, and the menu
     tray-host.py status                print the icon, the title, and the tooltip
     tray-host.py menu                  print the menu
+    tray-host.py activate              click the tray icon itself
     tray-host.py click LABEL [LABEL]   open the menu, then click the item
 
 `show` and `menu` print one menu row per line: a submenu's rows are indented, a disabled
@@ -109,6 +110,11 @@ def menu(bus, name):
         print("  " * (len(path) - 1) + label)
 
 
+def activate(bus, name):
+    item = dbus.Interface(bus.get_object(name, "/StatusNotifierItem"), ITEM)
+    item.Activate(dbus.Int32(0), dbus.Int32(0))
+
+
 def click(bus, name, labels):
     menu = dbus.Interface(bus.get_object(name, "/MenuBar"), MENU)
     menu.AboutToShow(0)
@@ -134,6 +140,8 @@ def main():
         return status(bus, tray(bus), ("icon", "title", "tooltip"))
     if command == "menu" and not labels:
         return menu(bus, tray(bus))
+    if command == "activate" and not labels:
+        return activate(bus, tray(bus))
     if command == "click" and labels:
         return click(bus, tray(bus), labels)
     sys.exit(__doc__)

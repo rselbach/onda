@@ -50,6 +50,7 @@ struct Snapshot {
     did_show_first_run_setup: bool,
     last_model_migration_notice_key: String,
     declined_model_migration_notice_key: String,
+    main_window_open: bool,
 }
 
 fn snapshot(settings: &Settings) -> Snapshot {
@@ -87,6 +88,7 @@ fn snapshot(settings: &Settings) -> Snapshot {
         did_show_first_run_setup: settings.did_show_first_run_setup(),
         last_model_migration_notice_key: settings.last_model_migration_notice_key(),
         declined_model_migration_notice_key: settings.declined_model_migration_notice_key(),
+        main_window_open: settings.main_window_open(),
     }
 }
 
@@ -116,6 +118,7 @@ fn defaults() -> Snapshot {
         did_show_first_run_setup: false,
         last_model_migration_notice_key: String::new(),
         declined_model_migration_notice_key: String::new(),
+        main_window_open: true,
     }
 }
 
@@ -238,6 +241,7 @@ fn key_names_match_prd_09() {
         "didShowFirstRunSetup",
         "lastModelMigrationNoticeKey",
         "declinedModelMigrationNoticeKey",
+        "mainWindowOpen",
     ];
     assert_eq!(got, want);
 }
@@ -315,6 +319,7 @@ fn every_setter_round_trips_through_the_file() {
     settings
         .set_declined_model_migration_notice_key("parakeet-old->parakeet-ultra")
         .expect("set");
+    settings.set_main_window_open(false).expect("set");
 
     let want = Snapshot {
         selected_model: "parakeet-ja".to_owned(),
@@ -341,6 +346,7 @@ fn every_setter_round_trips_through_the_file() {
         did_show_first_run_setup: true,
         last_model_migration_notice_key: "parakeet-old->parakeet-ultra".to_owned(),
         declined_model_migration_notice_key: "parakeet-old->parakeet-ultra".to_owned(),
+        main_window_open: false,
     };
     assert_eq!(snapshot(&settings), want, "cached values");
     assert_eq!(
@@ -488,6 +494,7 @@ fn corrupt_values_read_as_defaults_set_2() {
         Key::PostProcessingEnabled,
         Key::OnboardingCompleted,
         Key::DidShowFirstRunSetup,
+        Key::MainWindowOpen,
     ];
     for key in bool_keys {
         for bad in [json!("yes"), json!(1), json!(null), json!([true])] {

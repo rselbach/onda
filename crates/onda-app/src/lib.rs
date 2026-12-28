@@ -475,6 +475,12 @@ impl App {
         self.ui(UiMsg::OpenSection(MainWindowSection::GettingStarted));
     }
 
+    /// Toggles the main window: closes it when open, or opens Getting
+    /// Started when closed.
+    pub fn toggle_main_window(&self) {
+        self.ui(UiMsg::ToggleMainWindow);
+    }
+
     /// "Settings…" in the menu or the app menu: the main window on General
     /// (UI-4, UI-11).
     pub fn open_settings(&self) {

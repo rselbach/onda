@@ -72,6 +72,7 @@ impl SettingsSource for SettingsAdapter {
                 keep_audio: settings.history_keeps_audio(),
                 pause_media: settings.pause_media_during_recording(),
                 sounds: settings.sound_feedback_enabled(),
+                main_window_open: settings.main_window_open(),
                 hotkey: settings.hotkey(self.default_hotkey),
                 first_run_pending: settings.first_run_pending(),
                 onboarding: OnboardingFlags {
@@ -138,6 +139,7 @@ impl SettingsSource for SettingsAdapter {
             SettingChange::DeclinedNoticeKey(key) => {
                 settings.set_declined_model_migration_notice_key(&key)
             }
+            SettingChange::MainWindowOpen(open) => settings.set_main_window_open(open),
         };
         result.map_err(|error| error.to_string())
     }

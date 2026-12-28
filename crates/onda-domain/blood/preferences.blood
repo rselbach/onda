@@ -15,6 +15,7 @@ pub struct Preferences {
     shown: bool = false
     pending: bool = true
     clipboard: bool = false
+    main_window_open: bool = true
     activation: u8 = 0
     retention: u8 = 0
     provider: u8 = 0
@@ -40,6 +41,7 @@ pub fn preferences(bytes: [u8], readable: bool, mut p: Preferences) {
     p.pause = flag(c, "pauseMediaDuringRecording")
     p.terminal = flag(c, "terminalPasteShortcut")
     p.sounds = flag(c, "soundFeedbackEnabled", true)
+    p.main_window_open = flag(c, "mainWindowOpen", true)
     p.audio = flag(c, "historyKeepsAudio")
     p.cleanup = flag(c, "postProcessingEnabled")
     p.completed = flag(c, "onboardingCompleted")
@@ -82,7 +84,9 @@ pub fn preferences(bytes: [u8], readable: bool, mut p: Preferences) {
 test "unreadable settings cannot opt into history, prune it or select a provider" {
     let p = Preferences {}
     preferences("{}", true, mut p)
-    assert p.save && p.retention == 2 && p.provider == 5
+    assert p.save && p.retention == 2 && p.provider == 5 && p.main_window_open
+    preferences(r#"{"mainWindowOpen":false}"#, true, mut p)
+    assert !p.main_window_open
     preferences(r#"{"postProcessingEnabled":true}"#, true, mut p)
     assert p.provider == 1
     preferences(r#"{"cleanupProvider":"local","postProcessingEnabled":true}"#, true, mut p)

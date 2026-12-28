@@ -53,11 +53,13 @@ pub enum Key {
     LastModelMigrationNoticeKey,
     /// `declinedModelMigrationNoticeKey`: `old->new` (DL-14).
     DeclinedModelMigrationNoticeKey,
+    /// `mainWindowOpen`: whether the main window was open when Onda last ran.
+    MainWindowOpen,
 }
 
 impl Key {
     /// Every key.
-    pub const ALL: [Key; 24] = [
+    pub const ALL: [Key; 25] = [
         Key::SelectedModel,
         Key::SelectedLanguage,
         Key::RecentLanguages,
@@ -82,6 +84,7 @@ impl Key {
         Key::DidShowFirstRunSetup,
         Key::LastModelMigrationNoticeKey,
         Key::DeclinedModelMigrationNoticeKey,
+        Key::MainWindowOpen,
     ];
 
     /// The JSON key name.
@@ -111,6 +114,7 @@ impl Key {
             Key::DidShowFirstRunSetup => "didShowFirstRunSetup",
             Key::LastModelMigrationNoticeKey => "lastModelMigrationNoticeKey",
             Key::DeclinedModelMigrationNoticeKey => "declinedModelMigrationNoticeKey",
+            Key::MainWindowOpen => "mainWindowOpen",
         }
     }
 }
