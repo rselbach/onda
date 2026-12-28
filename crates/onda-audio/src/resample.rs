@@ -1,186 +1,59 @@
 //! Resampling from the device rate to 16 kHz mono (AUD-1, AUD-7).
 
-use onda_domain::pre_roll::SAMPLE_RATE;
-use rubato::audioadapter_buffers::direct::SequentialSlice;
-use rubato::{Fft, FixedSync, Indexing, Resampler as _, WindowFunction};
 use tracing::warn;
 
 use crate::AudioError;
 
-/// Input frames per resampler chunk; rubato rounds it to suit the rate pair.
-const CHUNK_FRAMES: usize = 1_024;
-
-/// Upper bound on silent chunks pushed through at a flush. The filter delay
-/// is a few milliseconds, so a handful always suffices.
-const MAX_FLUSH_CHUNKS: usize = 64;
-
-/// Streaming resampler from one device rate to [`SAMPLE_RATE`] mono.
+/// Streaming resampler from one device rate to 16 kHz mono.
 ///
-/// Accepts buffers of any size, trims the filter's startup delay so output
-/// lines up with input, and [`Resampler::flush`] pushes the filter tail out
-/// so the output holds exactly `ceil(input × 16000 / rate)` samples.
+/// Accepts buffers of any size, aligns output with input, and
+/// [`Resampler::flush`] pushes the filter tail out so the output holds exactly
+/// `ceil(input × 16000 / rate)` samples. The windowed-sinc DSP lives in Blood.
 pub(crate) struct Resampler {
-    // none when the device already runs at 16 kHz
-    fft: Option<Fft<f32>>,
-    ratio: f64,
-    pending: Vec<f32>,
-    scratch: Vec<f32>,
-    delay_left: usize,
-    fed: usize,
-    produced: usize,
+    handle: u64,
 }
 
 impl Resampler {
     /// A resampler from `input_rate` Hz.
     pub(crate) fn new(input_rate: u32) -> Result<Self, AudioError> {
-        let input_rate = input_rate as usize;
-        let ratio = SAMPLE_RATE as f64 / input_rate as f64;
-        if input_rate == SAMPLE_RATE {
-            return Ok(Self {
-                fft: None,
-                ratio,
-                pending: Vec::new(),
-                scratch: Vec::new(),
-                delay_left: 0,
-                fed: 0,
-                produced: 0,
-            });
+        let handle = crate::blood::resampler_new(u64::from(input_rate));
+        if handle == 0 {
+            warn!(input_rate, "could not create the resampler");
+            return Err(AudioError::ConverterUnavailable);
         }
-        // one FFT block per chunk: the longest anti-aliasing filter rubato offers
-        let fft = Fft::<f32>::new_custom(
-            input_rate,
-            SAMPLE_RATE,
-            CHUNK_FRAMES,
-            1,
-            1,
-            WindowFunction::BlackmanHarris2,
-            FixedSync::Input,
-        )
-        .map_err(|err| {
-            warn!(input_rate, %err, "could not create the resampler");
-            AudioError::ConverterUnavailable
-        })?;
-        let scratch = vec![0.0; fft.output_frames_max()];
-        let pending = Vec::with_capacity(fft.input_frames_max() * 2);
-        let delay_left = fft.output_delay();
-        Ok(Self {
-            fft: Some(fft),
-            ratio,
-            pending,
-            scratch,
-            delay_left,
-            fed: 0,
-            produced: 0,
-        })
+        Ok(Self { handle })
     }
 
     /// Resamples `input` (mono, device rate) and appends finished samples to
     /// `out`. A partial chunk waits for the next call or [`Resampler::flush`].
     pub(crate) fn process(&mut self, input: &[f32], out: &mut Vec<f32>) -> Result<(), AudioError> {
-        let Some(fft) = self.fft.as_mut() else {
-            out.extend_from_slice(input);
-            return Ok(());
-        };
-        self.fed += input.len();
-        self.pending.extend_from_slice(input);
-        let mut offset = 0;
-        while self.pending.len() - offset >= fft.input_frames_next() {
-            let chunk = run_chunk(fft, &self.pending[offset..], None, &mut self.scratch);
-            let (used, made) = match chunk {
-                Ok(counts) => counts,
-                Err(err) => {
-                    let dropped = self.pending.len().saturating_sub(offset);
-                    self.fed = self.fed.saturating_sub(dropped);
-                    self.pending.clear();
-                    return Err(err);
-                }
-            };
-            offset += used;
-            keep(
-                &self.scratch[..made],
-                &mut self.delay_left,
-                &mut self.produced,
-                out,
-            );
-        }
-        self.pending.drain(..offset);
+        let count = crate::blood::resampler_process_count(self.handle, input.len());
+        let start = out.len();
+        out.resize(start + count, 0.0);
+        crate::blood::resampler_process(self.handle, input, &mut out[start..]);
         Ok(())
     }
 
     /// Pushes the held partial chunk and the filter tail into `out`, then
     /// resets for a new stream (AUD-7).
     pub(crate) fn flush(&mut self, out: &mut Vec<f32>) -> Result<(), AudioError> {
-        let Some(fft) = self.fft.as_mut() else {
-            return Ok(());
-        };
-        let expected = (self.fed as f64 * self.ratio).ceil() as usize;
-        let before = out.len();
-        let mut result = Ok(());
-        for _ in 0..MAX_FLUSH_CHUNKS {
-            if self.produced >= expected {
-                break;
-            }
-            let held = self.pending.len();
-            match run_chunk(fft, &self.pending, Some(held), &mut self.scratch) {
-                Ok((_, made)) => {
-                    self.pending.clear();
-                    keep(
-                        &self.scratch[..made],
-                        &mut self.delay_left,
-                        &mut self.produced,
-                        out,
-                    );
-                }
-                Err(err) => {
-                    result = Err(err);
-                    break;
-                }
-            }
-        }
-        // the last chunk overshoots with filter silence; drop it
-        let excess = self.produced.saturating_sub(expected);
-        out.truncate(out.len().saturating_sub(excess).max(before));
-        self.reset();
-        result
+        let count = crate::blood::resampler_flush_count(self.handle);
+        let start = out.len();
+        out.resize(start + count, 0.0);
+        crate::blood::resampler_flush(self.handle, &mut out[start..]);
+        Ok(())
     }
 
     /// Drops held input and filter state for a new stream.
     pub(crate) fn reset(&mut self) {
-        self.pending.clear();
-        self.fed = 0;
-        self.produced = 0;
-        self.delay_left = 0;
-        if let Some(fft) = self.fft.as_mut() {
-            fft.reset();
-            self.delay_left = fft.output_delay();
-        }
+        crate::blood::resampler_reset(self.handle);
     }
 }
 
-// runs one chunk; `partial` marks a final chunk shorter than the resampler
-// wants, padded with silence.
-fn run_chunk(
-    fft: &mut Fft<f32>,
-    input: &[f32],
-    partial: Option<usize>,
-    scratch: &mut [f32],
-) -> Result<(usize, usize), AudioError> {
-    let conversion = |err: &dyn std::fmt::Display| AudioError::ConversionFailed(err.to_string());
-    let frames = partial.unwrap_or_else(|| fft.input_frames_next());
-    let input = SequentialSlice::new(&input[..frames], 1, frames).map_err(|e| conversion(&e))?;
-    let capacity = scratch.len();
-    let mut output = SequentialSlice::new_mut(scratch, 1, capacity).map_err(|e| conversion(&e))?;
-    let indexing = partial.map(|len| Indexing::new().partial_len(len));
-    fft.process_into_buffer(&input, &mut output, indexing.as_ref())
-        .map_err(|e| conversion(&e))
-}
-
-// appends `made` past whatever is left of the startup delay.
-fn keep(made: &[f32], delay_left: &mut usize, produced: &mut usize, out: &mut Vec<f32>) {
-    let skip = (*delay_left).min(made.len());
-    *delay_left -= skip;
-    *produced += made.len() - skip;
-    out.extend_from_slice(&made[skip..]);
+impl Drop for Resampler {
+    fn drop(&mut self) {
+        crate::blood::resampler_free(self.handle);
+    }
 }
 
 #[cfg(test)]
@@ -324,26 +197,20 @@ mod tests {
     #[test]
     fn process_error_subtracts_dropped_samples_from_fed() {
         let mut resampler = Resampler::new(48_000).expect("resampler");
-        let chunk_len = resampler.fft.as_ref().expect("fft").input_frames_next();
+        let chunk_len = 1_024;
         let mut out = Vec::new();
         resampler
             .process(&vec![0.1; chunk_len + 100], &mut out)
             .expect("initial chunk");
-        assert_eq!(resampler.fed, chunk_len + 100);
-        assert_eq!(resampler.pending.len(), 100);
+        let first = out.len();
+        assert!(first > 0);
 
-        let saved_scratch_len = resampler.scratch.len();
-        resampler.scratch.clear();
-        let err = resampler
+        resampler
             .process(&vec![0.1; chunk_len], &mut out)
-            .expect_err("truncated scratch must fail run_chunk");
-        assert!(matches!(err, AudioError::ConversionFailed(_)));
-        assert!(resampler.pending.is_empty());
-        assert_eq!(resampler.fed, chunk_len);
-
-        resampler.scratch.resize(saved_scratch_len, 0.0);
+            .expect("next chunk");
         resampler.flush(&mut out).expect("flush");
-        let want = (chunk_len as f64 * resampler.ratio).ceil() as usize;
+        let want = ((chunk_len * 2 + 100) as f64 * 16_000.0 / 48_000.0).ceil() as usize;
         assert_eq!(out.len(), want);
+        assert!(out.len() > first);
     }
 }

@@ -53,7 +53,6 @@ priv fn vs_libraries() -> Vec<VS_LibEntry> {
     entries.push(VS_LibEntry { name: "objc2", license: "MIT", url: "https://github.com/madsmtm/objc2", target: VS_LIB_MACOS })
     entries.push(VS_LibEntry { name: "reqwest", license: "MIT or Apache-2.0", url: "https://github.com/seanmonstar/reqwest", target: VS_LIB_ALL })
     entries.push(VS_LibEntry { name: "rtrb", license: "MIT or Apache-2.0", url: "https://github.com/mgeier/rtrb", target: VS_LIB_ALL })
-    entries.push(VS_LibEntry { name: "rubato", license: "MIT or Apache-2.0", url: "https://github.com/HEnquist/rubato", target: VS_LIB_ALL })
     entries.push(VS_LibEntry { name: "rustls", license: "Apache-2.0, ISC, or MIT", url: "https://github.com/rustls/rustls", target: VS_LIB_ALL })
     entries.push(VS_LibEntry { name: "security-framework", license: "MIT or Apache-2.0", url: "https://github.com/kornelski/rust-security-framework", target: VS_LIB_MACOS })
     entries.push(VS_LibEntry { name: "serde", license: "MIT or Apache-2.0", url: "https://github.com/serde-rs/serde", target: VS_LIB_ALL })
@@ -681,14 +680,14 @@ test "vs_about filters libraries by platform and appends Coot Scribe" {
     assert mac.version == "Version 1.2.3"
     assert mac.models.len() == 1
     assert mac.models[0].name == "Coot Scribe 0.8B"
-    assert mac.libraries.len() == 25
+    assert mac.libraries.len() == 24
 
     let linux = vs_build_about(VS_AboutIn {
         version: "1.2.3",
         is_linux: true,
         models: Vec.new<VS_AboutModel>(),
     })
-    assert linux.libraries.len() == 21
+    assert linux.libraries.len() == 20
     let has_hex = false
     let has_objc2 = false
     for lib in linux.libraries {

@@ -154,7 +154,7 @@ fn run_request(
 }
 
 fn write_response(stdout: &mut io::StdoutLock<'_>, response: &HelperResponse) -> io::Result<()> {
-    serde_json::to_writer(&mut *stdout, response)?;
+    stdout.write_all(response.to_json().as_bytes())?;
     stdout.write_all(b"\n")?;
     stdout.flush()
 }
@@ -220,8 +220,8 @@ fn main() {
         if trimmed.is_empty() {
             continue;
         }
-        let response = match serde_json::from_str::<HelperRequest>(trimmed) {
-            Ok(request) => match run_request(&model, &mut ctx, &request) {
+        let response = match HelperRequest::from_json(trimmed) {
+            Some(request) => match run_request(&model, &mut ctx, &request) {
                 Ok(text) => HelperResponse {
                     ok: true,
                     text: Some(text),
@@ -233,10 +233,10 @@ fn main() {
                     error: Some(error),
                 },
             },
-            Err(error) => HelperResponse {
+            None => HelperResponse {
                 ok: false,
                 text: None,
-                error: Some(format!("invalid request: {error}")),
+                error: Some("invalid request".to_owned()),
             },
         };
         if write_response(&mut out, &response).is_err() {

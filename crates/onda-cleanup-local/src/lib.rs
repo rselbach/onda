@@ -5,6 +5,8 @@
 //! `llama.cpp` / `ggml` copy never collides with `transcribe-cpp`'s vendored
 //! `ggml` inside the main Onda executable.
 
+#[allow(unsafe_code)]
+mod blood;
 mod client;
 mod manifest;
 mod protocol;

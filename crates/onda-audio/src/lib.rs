@@ -12,6 +12,8 @@
 //! channels. The cpal realtime callback only copies samples into a
 //! lock-free ring.
 
+#[allow(unsafe_code)]
+mod blood;
 mod capture;
 mod cpal_backend;
 mod device;

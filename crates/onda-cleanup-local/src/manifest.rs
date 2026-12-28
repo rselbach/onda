@@ -2,8 +2,9 @@
 
 use std::fmt;
 use std::path::{Path, PathBuf};
+use std::sync::LazyLock;
 
-use onda_domain::manifest::{ManifestFile, ModelManifest};
+use onda_domain::manifest::ModelManifest;
 use onda_models::ManagedModelId;
 
 /// Identifier for a downloadable local cleanup model.
@@ -37,21 +38,15 @@ impl ManagedModelId for CleanupModelId {
     }
 }
 
-const COOT_SCRIBE_08B_FILES: [ManifestFile; 1] = [ManifestFile {
-    path: "coot-scribe-0.8b-Q4_K_M.gguf",
-    size: 534_701_696,
-    sha256: Some("1793963f204f8a48ad712afe02f2ff90e957e010006654800a142cf4a1095175"),
-}];
-
-static COOT_SCRIBE_08B: ModelManifest = ModelManifest {
-    base_url: "https://huggingface.co/Coot-AI/coot-scribe-0.8b/resolve/fb05e2951ee266c854aa1a1c1e5ea4757e17a87a",
-    files: &COOT_SCRIBE_08B_FILES,
-};
+static MANIFEST: LazyLock<ModelManifest> = LazyLock::new(|| ModelManifest {
+    base_url: crate::blood::manifest_base_url(),
+    files: Box::leak(Box::new([crate::blood::manifest_file()])),
+});
 
 /// Download manifest for `model`.
 pub fn manifest(model: CleanupModelId) -> Option<&'static ModelManifest> {
     match model {
-        CleanupModelId::CootScribe08b => Some(&COOT_SCRIBE_08B),
+        CleanupModelId::CootScribe08b => Some(&MANIFEST),
     }
 }
 

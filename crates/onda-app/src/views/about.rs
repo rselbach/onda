@@ -124,7 +124,6 @@ mod tests {
             ("objc2", "MIT"),
             ("reqwest", "MIT or Apache-2.0"),
             ("rtrb", "MIT or Apache-2.0"),
-            ("rubato", "MIT or Apache-2.0"),
             ("rustls", "Apache-2.0, ISC, or MIT"),
             ("security-framework", "MIT or Apache-2.0"),
             ("serde", "MIT or Apache-2.0"),

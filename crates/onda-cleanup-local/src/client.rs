@@ -143,8 +143,7 @@ impl LocalCleanupClient {
             app_name: app_name.map(str::to_owned),
             timeout_ms: u64::try_from(self.inner.timeout.as_millis()).unwrap_or(u64::MAX),
         };
-        let line = serde_json::to_string(&request)
-            .map_err(|error| CleanupError::Transport(error.to_string()))?;
+        let line = request.to_json();
 
         let started = Instant::now();
         let exchange = async {
@@ -185,8 +184,7 @@ impl LocalCleanupClient {
             }
         };
 
-        let response: HelperResponse =
-            serde_json::from_str(&raw_line).map_err(|_| CleanupError::Malformed)?;
+        let response = HelperResponse::from_json(&raw_line).ok_or(CleanupError::Malformed)?;
 
         helper.last_used = Instant::now();
         *guard = Some(helper);

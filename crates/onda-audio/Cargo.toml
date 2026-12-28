@@ -11,7 +11,6 @@ publish.workspace = true
 cpal = "0.18.2"
 onda-domain = { path = "../onda-domain" }
 rtrb = "0.4.1"
-rubato = "5.0.1"
 tracing = "0.1"
 
 [lints]
