@@ -1,7 +1,13 @@
 //! Private in-process interface shared by the desktop hosts. No files or
-//! sockets carry transcripts. Credential entry stays in the OS secure field.
+//! sockets carry transcripts. Credential entry is masked in-process and never
+//! logged or serialized back from the core.
 use crate::{App, Event};
-use onda_domain::{cleanup::CleanupProvider, languages::LanguageSetting, models::ModelId};
+use onda_domain::{
+    cleanup::CleanupProvider,
+    hotkey::{KeyCode, Modifier, ModifierSet, RecorderEvent},
+    languages::LanguageSetting,
+    models::ModelId,
+};
 use serde::de::value::{Error, StrDeserializer};
 use uuid::Uuid;
 
@@ -14,7 +20,6 @@ impl Event {
                 | Self::HistoryChanged
                 | Self::AppPresenceChanged { .. }
                 | Self::ActivateApp
-                | Self::ShowAlert { .. }
         ) {
             return None;
         }
@@ -26,6 +31,22 @@ impl Event {
 
 fn variant<'a, T: serde::Deserialize<'a>>(value: &'a str) -> Option<T> {
     T::deserialize(StrDeserializer::<Error>::new(value)).ok()
+}
+
+fn parse_recorder_key(id: &str, value: &str) -> Option<RecorderEvent> {
+    let key = KeyCode::parse(id)?;
+    let mut modifiers = ModifierSet::EMPTY;
+    for name in value.split(',').filter(|s| !s.is_empty()) {
+        let modifier = match name {
+            "Control" => Modifier::Control,
+            "Alt" => Modifier::Alt,
+            "Shift" => Modifier::Shift,
+            "Meta" => Modifier::Meta,
+            _ => return None,
+        };
+        modifiers = modifiers.with(modifier);
+    }
+    Some(RecorderEvent::KeyDown { key, modifiers })
 }
 
 impl App {
@@ -76,9 +97,17 @@ impl App {
             "model" => self.select_cleanup_model(provider()?, value),
             "refresh" => self.refresh_cleanup_models(),
             "edit_prompt" => self.open_prompt_editor(),
+            "prompt" => self.prompt_edited(value),
             "restore_prompt" => self.restore_default_prompt(),
             "cancel_prompt" => self.cancel_prompt_editor(),
             "save_prompt" => self.save_prompt(),
+            "api_key" => {
+                self.api_key_edited(value);
+                self.api_key_commit();
+            }
+            "recorder_key" => {
+                let _ = self.recorder_event(parse_recorder_key(id, value)?);
+            }
             "test" => self.test_cleanup(),
             "dismiss_test" => self.dismiss_cleanup_test_error(),
             "add" => self.add_replacement_rule(),
@@ -110,5 +139,32 @@ impl App {
             _ => return None,
         }
         Some(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn parse_recorder_key_handles_combos_escape_and_invalid_inputs() {
+        assert_eq!(
+            parse_recorder_key("Space", "Control,Alt"),
+            Some(RecorderEvent::KeyDown {
+                key: KeyCode::parse("Space").unwrap(),
+                modifiers: ModifierSet::EMPTY
+                    .with(Modifier::Control)
+                    .with(Modifier::Alt),
+            })
+        );
+        assert_eq!(
+            parse_recorder_key("Escape", ""),
+            Some(RecorderEvent::KeyDown {
+                key: KeyCode::parse("Escape").unwrap(),
+                modifiers: ModifierSet::EMPTY,
+            })
+        );
+        assert_eq!(parse_recorder_key("", "Control"), None);
+        assert_eq!(parse_recorder_key("Space", "Bogus"), None);
     }
 }

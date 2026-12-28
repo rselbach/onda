@@ -4,7 +4,6 @@
 //! so a Wayland session has no target; see the README.
 
 use gio_unix::{DesktopAppInfo, prelude::*};
-use gtk::gio;
 use onda_app::ports::Target;
 use x11rb::{
     connection::{Connection, RequestConnection},
@@ -80,11 +79,6 @@ pub fn left(target: &Target) -> bool {
             false
         }
     }
-}
-
-/// The icon of the desktop entry [`focused`] reported as `app_id`.
-pub fn icon(app_id: &str) -> Option<gio::Icon> {
-    DesktopAppInfo::new(&format!("{app_id}.desktop"))?.icon()
 }
 
 fn focused_window(connection: &RustConnection, root: Window) -> anyhow::Result<Option<Window>> {

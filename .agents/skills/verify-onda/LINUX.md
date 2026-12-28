@@ -9,25 +9,27 @@ accessible trees, and a TSV of actions as evidence.
 
 Read [features/README.md](features/README.md) and the file for the feature
 under test before driving. Each feature file ends with an `On Linux` section.
-Run the Rust tests and `scripts/test-linux-gui.sh` separately.
+Run the Rust tests separately.
 
-The default run uses Blood. Drive it with screenshots, clicks and keys.
-Blood 0.0.22 does not publish an AT-SPI tree on Linux. For `ui tree` and
-`ui press`, launch the GTK fallback with `GTK_A11Y=atspi` as shown below.
-Check `onda.log` for `Blood desktop ready` when testing the Blood UI.
+The Linux binary uses Blood 0.0.25 exclusively. Blood 0.0.25 keeps Linux
+AT-SPI disabled (`UI_LINUX_A11Y_ENABLED = 0`), and `verify-onda`'s `ui`
+subcommand targets Onda's PID, so drive Onda's windows with screenshots,
+clicks, and keys rather than `ui tree` or `ui press`. Older per-feature
+mentions of `ui tree` or `ui press` are superseded by screenshots, clicks,
+keys, and settings or log checks while Blood keeps Linux AT-SPI disabled.
+Check `onda.log` for `Blood desktop ready`.
 
 ## One sequence, start to finish
 
 ```bash
 VERIFY=".agents/skills/verify-onda/scripts/verify-onda"
 RUN_ID="tray-$(date +%H%M%S)"
-GTK_A11Y=atspi "${VERIFY}" launch "${RUN_ID}"
+"${VERIFY}" launch "${RUN_ID}"
 "${VERIFY}" wait-ready "${RUN_ID}"
 "${VERIFY}" menu "${RUN_ID}" list
 "${VERIFY}" wait-window "${RUN_ID}" main --gone
 "${VERIFY}" menu "${RUN_ID}" press "Settings…"
 "${VERIFY}" wait-window "${RUN_ID}" main
-"${VERIFY}" ui "${RUN_ID}" tree --save settings
 "${VERIFY}" screenshot "${RUN_ID}" settings
 "${VERIFY}" cleanup "${RUN_ID}"
 ```
@@ -194,24 +196,16 @@ Windows:
 ```bash
 "${VERIFY}" windows "${RUN_ID}"               # id, kind, geometry, name
 "${VERIFY}" wait-window "${RUN_ID}" main      # or onboarding, overlay, target
-"${VERIFY}" ui "${RUN_ID}" tree --save general
-"${VERIFY}" ui "${RUN_ID}" press "Pause media while recording"
 "${VERIFY}" screenshot "${RUN_ID}" general
 "${VERIFY}" click "${RUN_ID}" 110 237
 ```
 
-- `ui tree` prints what the window shows as the accessibility bus reports
-  it: one `role "name"` per line with `[selected]`, `[checked]`,
-  `[disabled]`, and the text of an editable field. The selected sidebar row
-  and the header label name the page. `--all` adds what is hidden.
-- `ui press NAME [--role ROLE] [--index N]` runs the action of a button or
-  a switch, named as `tree` prints it. For a row it runs the one control
-  inside.
-- GTK 4 reports no usable widget positions and no action for a sidebar row,
-  a combo row, or a text field. Reach those with `click RUN_ID X Y`. The
-  window sits at 0,0 with no decoration offset, so a point in a
-  `--window main` screenshot is the point `click` takes. Take the
-  screenshot first, read the position, click, and confirm with `ui tree`.
+- Because Blood keeps AT-SPI disabled on Linux, `ui tree` and `ui press` do
+  not see Onda's controls. Take a screenshot first, read the position from it,
+  and click it. The window sits at 0,0 with no decoration offset, so a point
+  in a `--window main` screenshot is the point `click` takes. Confirm the
+  result with a follow-up screenshot and `<data>/settings.json`, `log`, or
+  `relaunch`.
 - `key RUN_ID KEYS...` and `type RUN_ID TEXT` send key events to the
   focused window. No window manager runs, so focus is where the helper or
   `xdotool windowfocus` put it. A click does not move it.
@@ -245,7 +239,6 @@ Everything lands in `/tmp/onda-verify-evidence/<run-id>/` (also printed by
   `NAME.png`. The default is `main`. A value that is not a kind is a
   pattern for the X11 window name. It waits 3 s for the window and then
   lists the visible ones.
-- `ui RUN_ID tree --save NAME` writes `NAME.tree.txt`.
 - `log RUN_ID` prints `onda.log`, the app's own output. It works after
   cleanup too. Useful lines: `claimed Escape for the session`,
   `Escape cancelled the session`, `the focus left the target`,
@@ -268,8 +261,8 @@ What counts:
 - The action and its result, observed separately. For a dictation that is
   the overlay or the tray state during the session, then the text in the
   target, the history row, and the log line. For a setting it is the
-  control in `ui tree` and the key in `<data>/settings.json`, or the state
-  after `relaunch`.
+  screenshot of the control and the key in `<data>/settings.json`, or the
+  state after `relaunch`.
 - Every entry point by itself. The shortcut, the tray, `ctl`, and the
   window's buttons each start a dictation. One does not prove another.
 - A refusal, for network features. `requests.log` naming the host proves
@@ -277,19 +270,19 @@ What counts:
 
 What does not count:
 
-- A unit test, `cargo test`, or `scripts/test-linux-gui.sh`. They are
-  required and they are not this.
+- A unit test or `cargo test`. They are required and they are not this.
 - A row in `menu list` as proof that a desktop draws it. It proves that
   Onda publishes it.
-- A screenshot alone for a page's identity or a control's state. Pair it
-  with `ui tree`.
+- A screenshot alone for a persisted setting. Pair it with
+  `<data>/settings.json`, `log`, or `relaunch`.
 
 What a run cannot prove, because it is X11 in Xvfb with no window manager:
 
 - **Portal global shortcuts.** On Wayland the shortcut comes from the
   GlobalShortcuts portal. A run registers an X11 grab.
-- **The layer-shell overlay.** On Wayland the overlay is a layer surface. A
-  run shows the X11 window `onda-recording`.
+- **The layer-shell overlay.** On Wayland compositors with layer-shell the
+  overlay is a layer surface (and suppressed on compositors without it, such as
+  GNOME). A run shows the X11 window `Onda Dictation`.
 - **`wtype` paste.** On Wayland Onda types with `wtype` or asks the portal
   for a keyboard. A run pastes with XTEST on the active X11 layout.
 - **The Wayland clipboard.** A run uses the X11 selection.

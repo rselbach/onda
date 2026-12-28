@@ -10,10 +10,8 @@ use std::sync::mpsc;
 use std::time::Duration;
 
 use anyhow::Context;
-use gtk::{
-    gio::{self, prelude::*},
-    glib::{self, variant::ObjectPath},
-};
+use gio::prelude::*;
+use glib::variant::ObjectPath;
 use onda_app::ports::FieldText;
 use onda_domain::joiner::FieldKind;
 

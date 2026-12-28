@@ -30,7 +30,7 @@ fn main() {
         .arg("-o")
         .arg(out.join("libdictation.a"))
         .status()
-        .expect("Install Blood 0.0.22 and put blood on PATH or set BLOOD");
+        .expect("Install Blood 0.0.25 and put blood on PATH or set BLOOD");
     assert!(
         status.success(),
         "could not compile the Blood dictation engine"

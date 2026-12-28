@@ -1,7 +1,7 @@
 //! Linux desktop services supplied to the application core.
 
 use super::{Message, output::Output, process, send};
-use gtk::{gio, glib, prelude::*};
+use gio::prelude::*;
 use onda_app::{ports::*, seams::SecretSource};
 use onda_domain::{
     cleanup::CleanupProvider,
@@ -10,7 +10,6 @@ use onda_domain::{
 };
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
-use std::time::Duration;
 
 pub struct Desktop {
     pub events: async_channel::Sender<Message>,
@@ -55,7 +54,7 @@ impl Power for Desktop {
 
 impl Files for Desktop {
     fn reveal(&self, path: &Path) -> Result<(), String> {
-        let Err(error) = show_item(path, &self.activation_token()) else {
+        let Err(error) = show_item(path, "") else {
             return Ok(());
         };
         tracing::debug!(%error, "no file manager selected the file; opening its folder");
@@ -63,21 +62,6 @@ impl Files for Desktop {
     }
     fn open(&self, path: &Path) -> Result<(), String> {
         process::open_uri(&gio::File::for_path(path).uri()).map_err(|e| e.to_string())
-    }
-}
-
-impl Desktop {
-    /// The token that lets the file manager raise a window it already has
-    /// open. Only the main loop can ask the display for one. Empty when it
-    /// has none within a second, and the file manager then decides alone.
-    fn activation_token(&self) -> String {
-        let (reply, token) = std::sync::mpsc::channel();
-        send(&self.events, Message::ActivationToken(reply));
-        token
-            .recv_timeout(Duration::from_secs(1))
-            .ok()
-            .flatten()
-            .unwrap_or_default()
     }
 }
 

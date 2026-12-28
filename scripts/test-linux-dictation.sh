@@ -195,7 +195,7 @@ speakers_audible() {
 
 overlay_window() {
   local windows
-  windows="$(xdotool search --onlyvisible --name '^onda-recording$' \
+  windows="$(xdotool search --onlyvisible --name '^Onda Dictation$' \
     2> /dev/null || true)"
   printf '%s\n' "${windows%%$'\n'*}"
 }
@@ -292,18 +292,15 @@ try_it_delivered() {
 }
 
 # Dictates with the caret in the Getting Started page's try-it field: with the
-# shortcut, then with the page's Start / Stop button. Onda is on the
-# accessibility bus here, as on a desktop, so it reads its own field. The
-# space that joins a dictation to the text before it is optional: on a busy
-# host Onda's answer about its own field can miss the reader's limit.
+# shortcut, then with the page's Start / Stop button. Blood's Linux shell keeps
+# AT-SPI disabled (`UI_LINUX_A11Y_ENABLED = 0`), so the try-it text is driven
+# by window coordinates and read back through the clipboard.
 check_try_it() {
   local sample="$1" window
-  # in the window's own coordinates
-  local field=(628 367) start_stop=(822 508)
+  # in the 1000x720 Blood window's own coordinates
+  local field=(600 454) start_stop=(318 500)
   write_settings false
-  launcher=(env GTK_A11Y=atspi)
   start_onda
-  launcher=()
   wait_until 'the Onda window' onda_window_visible
   window="$(onda_window)"
   xdotool windowfocus --sync "${window}"
@@ -545,8 +542,8 @@ ${menu_tail}"
   printf 'Greendale clipboard' | xclip -selection clipboard -in
   "${binary}" --start
   wait_until 'the recording overlay' overlay_shown
-  # the cancel button, in the overlay's own coordinates
-  xdotool mousemove --window "$(overlay_window)" 378 52 click 1
+  # the cancel button, in the 420x106 Blood overlay's own coordinates
+  xdotool mousemove --window "$(overlay_window)" 368 53 click 1
   wait_until 'the cancel button to end the recording' overlay_hidden
   wait_ready
   [[ "$(xdotool getwindowfocus)" == "${target_window}" ]]

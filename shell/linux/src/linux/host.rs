@@ -1,0 +1,268 @@
+//! Lean `gio::Application` host connecting the shared core, tray, and Blood desktop.
+
+use std::cell::RefCell;
+use std::rc::Rc;
+
+use gio::prelude::*;
+use onda_app::Event;
+
+use super::{Message, core::Core, desktop::Desktop, tray::Command};
+
+enum SleepInhibitor {
+    Portal(String),
+    Logind(gio::UnixFDList),
+}
+
+pub struct Host {
+    pub core: Core,
+    application: gio::Application,
+    desktop: Desktop,
+    tray: Option<super::tray::TrayHandle>,
+    status: RefCell<String>,
+    inhibit: RefCell<Option<SleepInhibitor>>,
+}
+
+impl Host {
+    pub fn new(application: &gio::Application) -> anyhow::Result<Rc<Self>> {
+        let (events, incoming) = async_channel::unbounded();
+        let tray = super::tray::start(events.clone());
+        let core = Core::new(events.clone())?;
+        let desktop = Desktop::start(events)
+            .ok_or_else(|| anyhow::anyhow!("Could not start Onda desktop UI"))?;
+        let meter_supported = !super::process::wayland()
+            || super::process::wayland_globals_match(|globals| {
+                globals
+                    .iter()
+                    .any(|global| global.interface == "zwlr_layer_shell_v1" && global.version >= 1)
+            });
+        if !meter_supported {
+            tracing::info!(
+                "floating overlay disabled: Wayland compositor does not advertise zwlr_layer_shell_v1"
+            );
+        }
+        desktop.setting("MeterSupported", meter_supported);
+        let this = Rc::new(Self {
+            core,
+            application: application.clone(),
+            desktop,
+            tray,
+            status: RefCell::new(String::new()),
+            inhibit: RefCell::new(None),
+        });
+        let weak = Rc::downgrade(&this);
+        glib::spawn_future_local(async move {
+            while let Ok(message) = incoming.recv().await {
+                let Some(this) = weak.upgrade() else {
+                    break;
+                };
+                this.event(message);
+            }
+        });
+        this.core.app.ui_ready();
+        Ok(this)
+    }
+
+    pub fn present(&self) {
+        self.core.app.open_app();
+    }
+
+    pub fn status(&self) -> String {
+        self.status.borrow().clone()
+    }
+
+    fn set_shortcut_status(&self, status: &str) {
+        self.desktop.setting("ShortcutStatus", status);
+    }
+
+    fn terminal_setting(&self) {
+        self.desktop.setting(
+            "TerminalPaste",
+            self.core.settings.terminal_paste_shortcut(),
+        );
+    }
+
+    fn desktop_command(&self, [name, id, value]: [String; 3]) {
+        match name.as_str() {
+            "start" => {}
+            "raise" => self.core.app.app_became_active(),
+            "url" if id.starts_with("https://") => {
+                if let Err(error) =
+                    gio::AppInfo::launch_default_for_uri(&id, None::<&gio::AppLaunchContext>)
+                {
+                    tracing::warn!(%error, "could not open link");
+                }
+            }
+            "terminal" => {
+                if let Ok(enabled) = id.parse::<bool>()
+                    && let Err(error) = self.core.settings.set_terminal_paste_shortcut(enabled)
+                {
+                    tracing::warn!(%error, "could not save terminal paste shortcut");
+                }
+                self.terminal_setting();
+            }
+            "recorder_key" => {
+                if let Some(code) = super::hotkeys::resolve_recorder_key(&id) {
+                    let _ = self.core.app.desktop_command("recorder_key", &code, &value);
+                }
+            }
+            _ => {
+                let _ = self.core.app.desktop_command(&name, &id, &value);
+            }
+        }
+    }
+
+    fn tray(&self, command: Command) {
+        let app = &self.core.app;
+        match command {
+            Command::Show => self.present(),
+            Command::MenuWillOpen => app.menu_will_open(),
+            Command::FixPermissions => app.fix_permissions(),
+            Command::ToggleDictation => {
+                self.core.output.held.update(false);
+                app.toggle_dictation_from_menu();
+            }
+            Command::CancelDictation => app.cancel_dictation(),
+            Command::DeliverLastTranscript => app.deliver_last_transcript(),
+            Command::DeliverTranscript(text) => app.deliver_transcript(text),
+            Command::ShowAllHistory => app.show_all_history(),
+            Command::RetryFailedDictation => app.retry_failed_dictation(),
+            Command::DiscardFailedDictation => app.discard_failed_dictation(),
+            Command::RetryModelLoad => app.retry_model_load(),
+            Command::RedownloadModel => app.redownload_model(),
+            Command::SelectLanguage(language) => app.select_language_from_menu(language),
+            Command::ChooseOtherLanguage => app.choose_other_language(),
+            Command::OpenApp => app.open_app(),
+            Command::OpenSettings => app.open_settings(),
+            Command::Update(action) => app.update_action(action),
+            Command::Quit => self.application.quit(),
+        }
+    }
+
+    fn inhibit(&self, reason: Option<&str>) {
+        match self.inhibit.borrow_mut().take() {
+            Some(SleepInhibitor::Portal(handle)) => {
+                if let Ok(bus) = gio::bus_get_sync(gio::BusType::Session, gio::Cancellable::NONE)
+                    && let Err(error) = bus.call_sync(
+                        Some("org.freedesktop.portal.Desktop"),
+                        &handle,
+                        "org.freedesktop.portal.Request",
+                        "Close",
+                        None,
+                        None,
+                        gio::DBusCallFlags::NO_AUTO_START,
+                        200,
+                        gio::Cancellable::NONE,
+                    )
+                {
+                    tracing::debug!(%error, "could not release portal sleep inhibit");
+                }
+            }
+            Some(SleepInhibitor::Logind(fds)) => drop(fds),
+            None => {}
+        }
+        let Some(reason) = reason else {
+            return;
+        };
+        if let Ok(bus) = gio::bus_get_sync(gio::BusType::Session, gio::Cancellable::NONE) {
+            let options = glib::VariantDict::new(None);
+            options.insert("reason", reason);
+            // XDP_INHIBIT_FLAG_SUSPEND (4) | XDP_INHIBIT_FLAG_IDLE (8)
+            match bus.call_sync(
+                Some("org.freedesktop.portal.Desktop"),
+                "/org/freedesktop/portal/desktop",
+                "org.freedesktop.portal.Inhibit",
+                "Inhibit",
+                Some(&("", 4u32 | 8u32, options).to_variant()),
+                None,
+                gio::DBusCallFlags::NO_AUTO_START,
+                200,
+                gio::Cancellable::NONE,
+            ) {
+                Ok(reply)
+                    if reply.n_children() > 0
+                        && let Some(handle) = reply.child_value(0).str().map(str::to_owned) =>
+                {
+                    *self.inhibit.borrow_mut() = Some(SleepInhibitor::Portal(handle));
+                    return;
+                }
+                Ok(_) => tracing::debug!("portal inhibit reply did not include a request handle"),
+                Err(error) => tracing::debug!(%error, "could not inhibit via portal"),
+            }
+        }
+        let Ok(system) = gio::bus_get_sync(gio::BusType::System, gio::Cancellable::NONE) else {
+            return;
+        };
+        match system.call_with_unix_fd_list_sync(
+            Some("org.freedesktop.login1"),
+            "/org/freedesktop/login1",
+            "org.freedesktop.login1.Manager",
+            "Inhibit",
+            Some(&("sleep:idle", "Onda", reason, "block").to_variant()),
+            None,
+            gio::DBusCallFlags::NO_AUTO_START,
+            200,
+            gio::UnixFDList::NONE,
+            gio::Cancellable::NONE,
+        ) {
+            Ok((_, Some(fds))) if fds.length() > 0 => {
+                *self.inhibit.borrow_mut() = Some(SleepInhibitor::Logind(fds));
+            }
+            Ok(_) => tracing::debug!("logind inhibit reply did not include a lock fd"),
+            Err(error) => tracing::debug!(%error, "could not inhibit via logind"),
+        }
+    }
+
+    fn send_notification(&self, title: &str, body: &str) {
+        let notification = gio::Notification::new(title);
+        notification.set_body(Some(body));
+        self.application
+            .send_notification(Some("dictation"), &notification);
+    }
+
+    fn event(&self, message: Message) {
+        match message {
+            Message::Desktop(args) => self.desktop_command(args),
+            Message::DesktopClosed => self.application.quit(),
+            Message::Tray(command) => self.tray(command),
+            Message::Hotkey(event) => self.core.app.on_hotkey_event(event),
+            Message::Download(update) => self.core.app.download_event(update),
+            Message::DevicesChanged => self.core.app.input_devices_changed(),
+            Message::UpdaterChanged => self.core.app.updater_changed(),
+            Message::ShortcutStatus(status) => self.set_shortcut_status(&status),
+            Message::ShortcutUnavailable(reason, status) => {
+                self.set_shortcut_status(&reason);
+                self.core.app.hotkey_registration_failed(status);
+            }
+            Message::Notice(title, body) => self.send_notification(&title, &body),
+            Message::Inhibit(reason) => self.inhibit(reason.as_deref()),
+            Message::Core(event) => {
+                match &event {
+                    Event::TrayChanged(view) => {
+                        self.status.replace(view.accessibility_label.clone());
+                    }
+                    Event::GeneralChanged(_) => self.terminal_setting(),
+                    _ => {}
+                }
+                if let Some(bytes) = event.desktop_snapshot() {
+                    self.desktop.push(bytes);
+                }
+                match event {
+                    Event::TrayChanged(view) => {
+                        if let Some(tray) = &self.tray {
+                            tray.set_view(view);
+                        }
+                    }
+                    Event::MenuChanged(menu) => {
+                        if let Some(tray) = &self.tray {
+                            tray.set_menu(*menu);
+                        }
+                    }
+                    Event::ShowAlert { title, message, .. } => {
+                        self.send_notification(&title, &message);
+                    }
+                    _ => {}
+                }
+            }
+        }
+    }
+}

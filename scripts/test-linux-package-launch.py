@@ -22,9 +22,6 @@ def main():
                 "XDG_RUNTIME_DIR": str(runtime),
                 "XDG_CONFIG_HOME": str(scratch / "config"),
                 "XDG_DATA_HOME": str(scratch / "data"),
-                "GDK_BACKEND": "x11",
-                "GSK_RENDERER": "cairo",
-                "GTK_A11Y": "none",
             }
         )
         env.pop("WAYLAND_DISPLAY", None)

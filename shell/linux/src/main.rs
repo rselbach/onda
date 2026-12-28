@@ -4,11 +4,11 @@
 mod linux;
 
 #[cfg(target_os = "linux")]
-fn main() -> gtk::glib::ExitCode {
+fn main() -> glib::ExitCode {
     linux::run()
 }
 
 #[cfg(not(target_os = "linux"))]
 fn main() {
-    eprintln!("The GTK shell is available on Linux. Use shell/macos on macOS.");
+    eprintln!("The Linux host is available on Linux. Use shell/macos on macOS.");
 }

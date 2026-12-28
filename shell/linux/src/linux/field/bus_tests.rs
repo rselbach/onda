@@ -1,6 +1,6 @@
 //! The reader against a stand-in accessibility bus: this process serves the
-//! registry and the applications on the private session bus of
-//! `scripts/test-linux-gui.sh`, and says that bus is the accessibility bus.
+//! registry and the applications on a private session bus, and says that bus
+//! is the accessibility bus.
 
 use std::cell::{Cell, RefCell};
 use std::rc::Rc;
@@ -333,7 +333,7 @@ fn own(connection: &gio::DBusConnection, name: &'static str) {
     assert_eq!(
         owned.get(),
         Some(true),
-        "{name} is taken; run this test with scripts/test-linux-gui.sh"
+        "{name} is taken; run this test on a private session bus"
     );
 }
 
@@ -373,7 +373,7 @@ struct Case {
 }
 
 #[test]
-#[ignore = "needs the private session bus of scripts/test-linux-gui.sh"]
+#[ignore = "needs a private session bus"]
 fn the_focused_field_is_read_from_the_accessibility_bus() {
     let ours = std::process::id();
     // an answer, as opposed to a read that was given up

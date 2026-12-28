@@ -79,12 +79,6 @@ const LIBRARIES: &[LibraryEntry] = &[
         LibraryTarget::MacOs,
     ),
     lib(
-        "gtk4-rs",
-        "MIT",
-        "https://github.com/gtk-rs/gtk4-rs",
-        LibraryTarget::Linux,
-    ),
-    lib(
         "Hex desktop integration",
         "MIT",
         "https://github.com/anomalyco/hex",
@@ -101,12 +95,6 @@ const LIBRARIES: &[LibraryEntry] = &[
         "MIT or Apache-2.0",
         "https://github.com/open-source-cooperative/keyring-rs",
         LibraryTarget::MacOs,
-    ),
-    lib(
-        "libadwaita-rs",
-        "MIT",
-        "https://gitlab.gnome.org/World/Rust/libadwaita-rs",
-        LibraryTarget::Linux,
     ),
     lib(
         "mediaremote-adapter",
@@ -369,15 +357,12 @@ mod tests {
     fn linux_about_page_uses_linux_libraries_and_gguf_credits() {
         let page = about_page(&Catalog::gguf(), "1.2.3", Platform::linux());
         let names: Vec<&str> = page.libraries.iter().map(|l| l.name.as_str()).collect();
-        for linux_lib in [
-            "gtk4-rs",
-            "Hex desktop integration",
-            "libadwaita-rs",
-            "transcribe.cpp",
-        ] {
+        for linux_lib in ["Hex desktop integration", "transcribe.cpp"] {
             assert!(names.contains(&linux_lib), "missing {linux_lib}: {names:?}");
         }
-        for mac_lib in [
+        for removed_or_mac_lib in [
+            "gtk4-rs",
+            "libadwaita-rs",
             "FluidAudio",
             "keyring",
             "mediaremote-adapter",
@@ -386,8 +371,8 @@ mod tests {
             "tracing-oslog",
         ] {
             assert!(
-                !names.contains(&mac_lib),
-                "unexpected macOS lib {mac_lib}: {names:?}"
+                !names.contains(&removed_or_mac_lib),
+                "unexpected lib {removed_or_mac_lib}: {names:?}"
             );
         }
         for model in &page.models {

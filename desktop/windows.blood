@@ -233,3 +233,17 @@ priv fn step_guide_window(mut v: ui.View<Msg>, s: State) {
         copy(mut v, "guide_privacy", g.privacy_note, grey(), 10.5)
     }
 }
+
+priv fn alert_window(mut v: ui.View<Msg>, s: State) {
+    let .Some(a) = s.alert else { return }
+    v.col("alert", ui.Box { h: .Fill, pad: ui.Insets.all(24.0), gap: 14.0, style: v.style(surface(cream())) }) { mut v =>
+        label(mut v, a.title, 19.0, ink(), ui.FACE_SEMIBOLD)
+        copy(mut v, "body", a.message, ink(), 14.0)
+        space(mut v)
+        v.row("actions", row()) { mut v =>
+            space(mut v)
+            button(mut v, "dismiss", a.button, send("dismiss_alert"), .Primary)
+        }
+        v.key(.Escape, ui.Mods {}, send("dismiss_alert"))
+    }
+}

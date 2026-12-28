@@ -385,9 +385,14 @@ async fn linux_views_omit_macos_permissions_and_credits() {
         })
         .expect("About page");
     let lib_names: Vec<&str> = about.libraries.iter().map(|l| l.name.as_str()).collect();
-    assert!(lib_names.contains(&"gtk4-rs"), "{lib_names:?}");
+    assert!(
+        lib_names.contains(&"Hex desktop integration"),
+        "{lib_names:?}"
+    );
     assert!(lib_names.contains(&"transcribe.cpp"), "{lib_names:?}");
-    for mac_lib in [
+    for mac_or_removed_lib in [
+        "gtk4-rs",
+        "libadwaita-rs",
         "FluidAudio",
         "keyring",
         "mediaremote-adapter",
@@ -397,8 +402,8 @@ async fn linux_views_omit_macos_permissions_and_credits() {
         "UniFFI",
     ] {
         assert!(
-            !lib_names.contains(&mac_lib),
-            "macOS lib on Linux: {mac_lib}"
+            !lib_names.contains(&mac_or_removed_lib),
+            "unexpected lib on Linux: {mac_or_removed_lib}"
         );
     }
     for model in &about.models {

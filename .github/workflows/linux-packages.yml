@@ -21,7 +21,6 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 20
     env:
-      PKG_CONFIG_PATH: ${{ github.workspace }}/build/linux-layer-shell/install/lib/pkgconfig
       VERSION: ${{ inputs.version }}
       CARGO_INCREMENTAL: 0
     steps:
@@ -46,9 +45,9 @@ jobs:
           sudo env DEBIAN_FRONTEND=noninteractive apt-get install -y \
             --no-install-recommends \
             build-essential cmake clang-19 libclang-dev pkg-config unzip libxcb-randr0-dev libdbus-1-dev mesa-vulkan-drivers \
-            libgtk-4-dev libadwaita-1-dev libasound2-dev libssl-dev \
+            libglib2.0-dev libfreetype-dev libharfbuzz-dev libfontconfig-dev libasound2-dev libssl-dev \
             libx11-dev libxtst-dev libxkbcommon-dev libwayland-dev \
-            wayland-protocols meson ninja-build desktop-file-utils \
+            desktop-file-utils \
             rpm cpio zstd shellcheck xvfb dbus-daemon ca-certificates curl
       - name: Install the Linux renderer
         run: |
@@ -68,18 +67,14 @@ jobs:
         if: github.ref == 'refs/heads/main'
         uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
         with:
-          path: |
-            build/linux-layer-shell/install
-            build/tools
-          key: linux-tools-v1-x86_64-${{ hashFiles('scripts/build-linux-layer-shell.sh', 'scripts/package-linux.py') }}
+          path: build/tools
+          key: linux-tools-v2-x86_64-${{ hashFiles('scripts/package-linux.py') }}
       - name: Restore Linux tools cache
         if: github.ref != 'refs/heads/main'
         uses: actions/cache/restore@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
         with:
-          path: |
-            build/linux-layer-shell/install
-            build/tools
-          key: linux-tools-v1-x86_64-${{ hashFiles('scripts/build-linux-layer-shell.sh', 'scripts/package-linux.py') }}
+          path: build/tools
+          key: linux-tools-v2-x86_64-${{ hashFiles('scripts/package-linux.py') }}
       - name: Cache Rust release build (save on main)
         if: github.ref == 'refs/heads/main'
         uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
@@ -104,12 +99,9 @@ jobs:
           key: linux-release-rust-v1-x86_64-${{ steps.rust.outputs.rustc_hash }}-${{ hashFiles('Cargo.lock') }}-${{ hashFiles('Cargo.toml', 'crates/**/Cargo.toml', 'crates/**/src/**', 'shell/linux/Cargo.toml', 'shell/linux/src/**', 'scripts/package-linux.py') }}
           restore-keys: |
             linux-release-rust-v1-x86_64-${{ steps.rust.outputs.rustc_hash }}-${{ hashFiles('Cargo.lock') }}-
-      - name: Build private GTK4 Layer Shell
-        run: scripts/build-linux-layer-shell.sh
       - name: Check packaging scripts
         run: |
-          shellcheck scripts/build-linux-layer-shell.sh \
-            shell/linux/packaging/install.sh
+          shellcheck shell/linux/packaging/install.sh
           desktop-file-validate shell/linux/com.rselbach.onda.desktop
       - name: Build packages
         run: python3 scripts/package-linux.py "${VERSION}"
@@ -141,7 +133,6 @@ jobs:
     runs-on: ubuntu-24.04-arm
     timeout-minutes: 20
     env:
-      PKG_CONFIG_PATH: ${{ github.workspace }}/build/linux-layer-shell/install/lib/pkgconfig
       VERSION: ${{ inputs.version }}
       CARGO_INCREMENTAL: 0
     steps:
@@ -166,9 +157,9 @@ jobs:
           sudo env DEBIAN_FRONTEND=noninteractive apt-get install -y \
             --no-install-recommends \
             build-essential cmake clang-19 libclang-dev pkg-config unzip libxcb-randr0-dev libdbus-1-dev mesa-vulkan-drivers \
-            libgtk-4-dev libadwaita-1-dev libasound2-dev libssl-dev \
+            libglib2.0-dev libfreetype-dev libharfbuzz-dev libfontconfig-dev libasound2-dev libssl-dev \
             libx11-dev libxtst-dev libxkbcommon-dev libwayland-dev \
-            wayland-protocols meson ninja-build desktop-file-utils \
+            desktop-file-utils \
             rpm cpio zstd shellcheck xvfb dbus-daemon ca-certificates curl
       - name: Install the Linux renderer
         run: |
@@ -188,18 +179,14 @@ jobs:
         if: github.ref == 'refs/heads/main'
         uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
         with:
-          path: |
-            build/linux-layer-shell/install
-            build/tools
-          key: linux-tools-v1-arm64-${{ hashFiles('scripts/build-linux-layer-shell.sh', 'scripts/package-linux.py') }}
+          path: build/tools
+          key: linux-tools-v2-arm64-${{ hashFiles('scripts/package-linux.py') }}
       - name: Restore Linux tools cache
         if: github.ref != 'refs/heads/main'
         uses: actions/cache/restore@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
         with:
-          path: |
-            build/linux-layer-shell/install
-            build/tools
-          key: linux-tools-v1-arm64-${{ hashFiles('scripts/build-linux-layer-shell.sh', 'scripts/package-linux.py') }}
+          path: build/tools
+          key: linux-tools-v2-arm64-${{ hashFiles('scripts/package-linux.py') }}
       - name: Cache Rust release build (save on main)
         if: github.ref == 'refs/heads/main'
         uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
@@ -224,12 +211,9 @@ jobs:
           key: linux-release-rust-v1-arm64-${{ steps.rust.outputs.rustc_hash }}-${{ hashFiles('Cargo.lock') }}-${{ hashFiles('Cargo.toml', 'crates/**/Cargo.toml', 'crates/**/src/**', 'shell/linux/Cargo.toml', 'shell/linux/src/**', 'scripts/package-linux.py') }}
           restore-keys: |
             linux-release-rust-v1-arm64-${{ steps.rust.outputs.rustc_hash }}-${{ hashFiles('Cargo.lock') }}-
-      - name: Build private GTK4 Layer Shell
-        run: scripts/build-linux-layer-shell.sh
       - name: Check packaging scripts
         run: |
-          shellcheck scripts/build-linux-layer-shell.sh \
-            shell/linux/packaging/install.sh
+          shellcheck shell/linux/packaging/install.sh
           desktop-file-validate shell/linux/com.rselbach.onda.desktop
       - name: Build packages
         run: python3 scripts/package-linux.py "${VERSION}"
@@ -278,7 +262,7 @@ jobs:
       - name: Install RPM and its runtime dependencies on Fedora
         run: |
           dnf install -y --setopt=install_weak_deps=False --setopt=tsflags=nodocs \
-            ./packages/*.rpm python3 xorg-x11-server-Xvfb dbus-daemon xorg-x11-xauth
+            ./packages/*.rpm mesa-vulkan-drivers python3 xorg-x11-server-Xvfb dbus-daemon xorg-x11-xauth
           test "$(/usr/bin/onda --version)" = "Onda ${VERSION#v}"
       - name: Smoke-test the installed desktop app
         run: |
@@ -307,7 +291,7 @@ jobs:
       - name: Install RPM and its runtime dependencies on Fedora
         run: |
           dnf install -y --setopt=install_weak_deps=False --setopt=tsflags=nodocs \
-            ./packages/*.rpm python3 xorg-x11-server-Xvfb dbus-daemon xorg-x11-xauth
+            ./packages/*.rpm mesa-vulkan-drivers python3 xorg-x11-server-Xvfb dbus-daemon xorg-x11-xauth
           test "$(/usr/bin/onda --version)" = "Onda ${VERSION#v}"
       - name: Smoke-test the installed desktop app
         run: |
@@ -326,7 +310,7 @@ jobs:
       - name: Prepare Arch test environment
         run: |
           pacman -Syu --noconfirm --noprogressbar --needed git python \
-            xorg-server-xvfb xorg-xauth dbus
+            vulkan-swrast xorg-server-xvfb xorg-xauth dbus
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
         with:
           persist-credentials: false

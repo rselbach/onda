@@ -204,6 +204,20 @@ priv fn recorder(mut v: ui.View<Msg>, s: State) {
             button(mut v, "record", k.record_button_title, send("capture"), .Primary)
             if k.recording { button(mut v, "cancel", "Cancel", send("end_capture")) }
         }
+        if std.os.linux() && k.recording {
+            let st = v.style(ui.Style {
+                pad: ui.Insets.xy(12.0, 10.0), radius: 9.0
+                bg: .Some(tint()), border_w: 1.5, border: .Some(accent())
+            })
+            v.col("shortcut_capture", ui.Box { w: .Fill, style: st }) { mut v =>
+                copy(mut v, "prompt", "Press your shortcut combination (Escape to cancel)", ink(), 13.0)
+            }
+            v.on_input(|move ev| match ev.kind {
+                .Down { .. } | .Key { .. } | .Text { .. } => .Send(.RecorderInput(move ev))
+                .KeyUp { .. } | .Mods => .Take
+                _ => .Pass
+            })
+        }
         copy(mut v, "help", k.help_text)
         copy(mut v, "registration", s.shortcut_status, grey(), 13.0)
         note(mut v, "error", k.message, accent())
@@ -251,7 +265,7 @@ priv fn about_page(mut v: ui.View<Msg>, a: About) {
         v.row("blood", row()) { mut v =>
             label(mut v, "Blood")
             space(mut v)
-            button(mut v, "license", "MIT", send("url", "https://github.com/anomalyco/blood/blob/v0.0.22/LICENSE"))
+            button(mut v, "license", "MIT", send("url", "https://github.com/anomalyco/blood/blob/v0.0.25/LICENSE"))
         }
         for i in 0..a.libraries.len() {
             let lib = a.libraries[i]
@@ -292,5 +306,6 @@ priv fn draw(id: Window, s: State, mut v: ui.View<Msg>) {
         .Notice => notice_window(mut v, s)
         .Meter => meter(mut v, s)
         .StepGuide => step_guide_window(mut v, s)
+        .Alert => alert_window(mut v, s)
     }
 }

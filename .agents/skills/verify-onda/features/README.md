@@ -44,12 +44,12 @@ a private session (see [../LINUX.md](../LINUX.md)).
   `finish setup to dictate` for `--fresh`. Nothing is shared with the user
   or with another run, so several runs can go at once.
 - Driving: the tray through `menu`, dictation through `hotkey`, `ctl`,
-  `say`, and `target`, and windows through `ui tree`, `ui press`, `click`,
+  `say`, and `target`, and Blood windows through `screenshot`, `click`,
   `key`, and `type`. `exec RUN_ID -- COMMAND` covers the rest.
-- Proof: a screenshot and a `ui tree --save` for a window, `menu list` and
-  `status` for the tray, and the side effect checked separately:
-  `target read`, `history`, `log`, `<data>/settings.json`, `requests.log`,
-  or `opened.log`.
+- Proof: a `screenshot` for a Blood window (Blood disables AT-SPI on Linux),
+  `menu list` and `status` for the tray, and the side effect checked
+  separately: `target read`, `history`, `log`, `<data>/settings.json`,
+  `requests.log`, or `opened.log`.
 - Report what a run cannot prove: portal shortcuts, the layer-shell
   overlay, `wtype` paste, and whatever a desktop adds. Name the session
   the claim would need.

@@ -1,13 +1,14 @@
 # Onda on Linux
 
 Onda uses the same Blood desktop and dictation engine on Linux and macOS.
-The Linux host handles portals, the tray, the recording overlay and secure
-input. The Blood renderer needs a Vulkan driver. If it cannot initialize,
-Onda opens GTK4/libadwaita windows.
+The Linux host handles portals, the tray, clipboard preservation, and
+autostart. The Blood renderer needs a Vulkan driver and draws the main window,
+setup wizard, floating recording/download overlay, inline multiline prompt
+editor, masked API key entry, shortcut recorder, and alert dialog.
 
-Blood 0.0.22 lacks an AT-SPI tree. Onda uses GTK windows when the desktop
-reports an active screen reader at launch. Run `GTK_A11Y=atspi onda` to
-select those windows explicitly.
+Blood 0.0.25 still keeps Linux AT-SPI disabled (`UI_LINUX_A11Y_ENABLED = 0`),
+so screen-reader accessibility trees are not yet published on Linux. The GTK4
+fallback UI has been retired to keep one shared UI path across platforms.
 
 Hex informed the portal, clipboard, and compositor integration. The `wtype`
 keymap workaround is adapted under its [MIT license](licenses/hex.txt).
@@ -35,8 +36,8 @@ Official packages build natively on Ubuntu 24.04 runners for each architecture.
 They require Ubuntu 24.04 or a similarly recent desktop; see each package's
 `share/doc/onda/build.json` for its library versions. x86_64 requires AVX2,
 FMA, and F16C. ARM64 targets ARMv8.0-A. The package includes private copies of
-the Blood desktop, wgpu-native and GTK4 Layer Shell. GTK, libadwaita, ALSA, and desktop services come from the system. Keep the
-desktop's existing PipeWire/PulseAudio setup.
+the Blood desktop and wgpu-native. GLib, ALSA, and desktop services come from
+the system. Keep the desktop's existing PipeWire/PulseAudio setup.
 
 Quit Onda before upgrading and restart afterward. Avoid mixing a per-user
 installation with a system package: `~/.local/bin/onda` may shadow
@@ -78,15 +79,6 @@ Release compilation has its own `build/linux-target` directory so CPU settings
 cannot leak in from a development build. Local builds record their host's
 library requirements; Fedora builds are not Ubuntu-baseline release binaries.
 
-On systems without GTK4 Layer Shell, install Meson, Ninja, Wayland development
-files, and `wayland-protocols`, then build the pinned private copy first:
-
-```sh
-scripts/build-linux-layer-shell.sh
-export PKG_CONFIG_PATH="$PWD/build/linux-layer-shell/install/lib/pkgconfig"
-python3 scripts/package-linux.py 3.2.0
-```
-
 The **Linux packages** GitHub Actions workflow can also be run manually with a
 version. It produces downloadable artifacts without publishing a release.
 CI builds and checks all payloads on both architectures, installs the DEB on
@@ -104,10 +96,10 @@ python3 scripts/test-linux-packages.py 3.2.0
 
 ## Build
 
-Install [Blood 0.0.22](https://github.com/anomalyco/blood/releases/tag/v0.0.22)
+Install [Blood 0.0.25](https://github.com/anomalyco/blood/releases/tag/v0.0.25)
 on PATH. Building also requires Rust 1.99+, Clang 19+, a C++ compiler,
-CMake, GTK 4.12+, libadwaita 1.5+, GLib 2.80+, GTK4 Layer Shell, ALSA
-development files and pkg-config.
+CMake, GLib 2.80+, FreeType, HarfBuzz, Fontconfig, ALSA development files, and
+pkg-config.
 
 Run `scripts/setup-linux-renderer.sh` once on the build host. It verifies
 the wgpu-native 29.0.1.1 archive by SHA-256, then installs the headers in
@@ -120,7 +112,7 @@ On Fedora:
 ```sh
 sudo dnf install rust cargo rustfmt clippy gcc-c++ cmake clang clang-devel pkgconf-pkg-config \
   curl git gzip tar unzip libxcb-devel dbus-devel mesa-vulkan-drivers \
-  gtk4-devel libadwaita-devel gtk4-layer-shell-devel alsa-lib-devel \
+  glib2-devel freetype-devel harfbuzz-devel fontconfig-devel alsa-lib-devel \
   openssl-devel libX11-devel libXtst-devel libxkbcommon-devel wayland-devel \
   wl-clipboard wtype xclip xdotool libsecret
 scripts/setup-linux-renderer.sh
@@ -194,6 +186,8 @@ removes your custom prompt. Onda does not accept a blank prompt.
 - **Recording a shortcut:** click **Record Shortcut** on the Hotkey page, or
   under **Another shortcut** in the first-run wizard, and press a key with
   Ctrl, Alt, or Super. Escape cancels. Modifier-only gestures are unavailable.
+  Blood's Linux input backend reports layout-dependent keysyms rather than
+  physical evdev keycodes and reserves `Ctrl+Q`, `F11`, and `Ctrl+Super+F`.
   The desktop keeps some combinations for itself, such as many Super
   shortcuts, and those never reach Onda.
 - **Wayland shortcuts:** `xx-hotkey-v1` directly when the compositor advertises
@@ -224,13 +218,16 @@ removes your custom prompt. Onda does not accept a blank prompt.
   does not cover the target app's later clipboard read. Restoration is
   separate and best effort. Onda waits 500 ms and checks for a newer copy, but
   a copy between that check and the restore can still be overwritten.
-- **Indicator:** a floating panel with the waveform, a clock, the transcribing,
-  notice, and silent-microphone states, and a cancel button. Outside a
-  dictation, the same panel shows a model download or load: its status line, a
-  progress bar, and a button that hides the panel until that download or load
-  ends. It is a layer-shell window, or an X11 window (including XWayland on
-  GNOME). It never takes keyboard focus, and only its button takes clicks.
-  Without either window, use the main window's status.
+- **Indicator:** a floating Blood panel with the waveform, a clock, the
+  transcribing, notice, and silent-microphone states, and a cancel button.
+  Outside a dictation, the same panel shows a model download or load: its
+  status line, a progress bar, and a button that hides the panel until that
+  download or load ends. On Wayland it stages a `zwlr_layer_shell_v1` overlay
+  surface anchored bottom-center with zero keyboard interactivity; on Wayland
+  compositors without `zwlr_layer_shell_v1` (such as GNOME), Onda suppresses the
+  floating overlay rather than opening a focus-stealing toplevel window; on X11
+  it opens an override-redirect panel without focus masks, positioned on the
+  pointer's monitor via Blood's `display_at_pointer` metrics in logical points.
 - **Tray:** optional StatusNotifierItem. Its menu starts and stops dictation,
   cancels a recording, pastes the last or a recent transcript, retries or
   discards a failed dictation, retries or re-downloads a failed model, switches
@@ -314,9 +311,8 @@ Normal data lives in `${XDG_DATA_HOME:-~/.local/share}/onda`. No system-wide
 daemon, input-device permissions, or privileged input injection is required.
 Updates are installed through release packages or by rebuilding. The sidebar
 groups Getting Started, General, Hotkey, Speech, Post-Processing, Replacements,
-History, and About. Settings use native libadwaita groups and follow the desktop's
-light or dark appearance. Apple Intelligence and macOS-specific permissions and
-update controls are unavailable.
+History, and About. All windows use the shared Blood desktop UI. Apple
+Intelligence and macOS-specific permissions and update controls are unavailable.
 
 **Getting Started** lists what is left to set up, with a button for each open
 step, and **Run Setup Again** reopens the first-run wizard. Click the **Try
@@ -339,23 +335,10 @@ cargo test -p onda-domain -p onda-app -p onda-adapters -p onda-audio -p onda-lin
 ```
 
 The `onda-linux` tests include `tests/core_parity.rs`. It fails when a public
-command of the core's `App` has neither a call site under `shell/linux/src` nor
-a line in `tests/uncalled-core-commands.txt`, and when a listed command gains a
-call site. Delete a command's line in the same change that starts calling it.
-
-The real-GUI tests drive the GTK window and are marked `#[ignore]`.
-`scripts/test-linux-gui.sh` finds the ignored X11-compatible tests and runs
-each test in its own process and data directory. The tests use Xvfb, a private
-D-Bus session, and a private keyring. CI runs the script on every push. The
-tests check the first-run wizard, the Getting Started checklist with a model
-missing and installed, a paste into its try-it field, provider switching, key
-storage and deletion, custom model selection, missing-key feedback, prompt
-editing, replacement editing, shortcuts, history search, confirmation dialogs,
-the model update notice, and critical alerts. They never use your credentials
-or normal Onda data. The script also runs the overlay tests described below,
-and the test of the text field reader. That test serves a stand-in accessibility
-bus on the private session bus, with fields, a password field, and applications
-that never answer.
+command of the core's `App` has neither a call site (under `shell/linux/src`,
+`crates/onda-host/src`, or `crates/onda-app/src/desktop.rs`) nor a line in
+`tests/uncalled-core-commands.txt`, and when a listed command gains a call
+site. Delete a command's line in the same change that starts calling it.
 
 Run the Wayland clipboard and output tests inside a private Wayland session
 with one seat and data control. Install `wl-clipboard` in that environment.
@@ -367,47 +350,6 @@ cargo test --locked -p onda-linux --bin onda linux::clipboard::tests:: -- \
 cargo test --locked -p onda-linux --bin onda \
   linux::output::tests::wayland_changed_clipboard_stops_the_portal_paste -- \
   --ignored --exact
-```
-
-The script needs no list of tests. Mark a new real-GUI test `#[ignore]`, and
-start the app with `launch` in `src/linux/ui/integration_tests.rs`. `launch`
-writes the settings the test starts from, and those settings begin no model
-download. The script routes the tests through a local proxy that refuses every
-request, prints the requests each test made, and fails when one names
-`huggingface.co`, the host of the speech models.
-
-The first-run wizard starts the download of the recommended model when the
-user leaves its Language step. The test that walks the wizard therefore puts
-that model's file in its data directory first, with the right size and no
-content, so the wizard finds the model downloaded. The Getting Started test
-with a model installed starts from the same file. To have both tests also load
-the model, name a real copy of the file:
-
-```sh
-ONDA_TEST_SPEECH_MODEL=/path/to/parakeet-tdt-0.6b-v2-Q8_0.gguf \
-  scripts/test-linux-gui.sh
-```
-
-Set `ONDA_TEST_SCREENSHOT_DIR` to capture the pages in light and dark appearances.
-Run it as a regular user:
-
-```sh
-sudo dnf install xorg-x11-server-Xvfb dbus-daemon dbus-tools gnome-keyring \
-  libsecret xclip xdotool python3
-scripts/test-linux-gui.sh
-```
-
-The overlay tests show the overlay's X11 window in Xvfb, above a focused
-window. They check that each recording state and the download overlay are on
-screen as drawn, that only the button takes a press, that the press cancels a
-recording and hides a download, that a recording takes the panel from a
-download, and that the focus never moves. Set `ONDA_TEST_SCREENSHOT_DIR` to
-capture each state. The layer-shell window needs a compositor that offers the
-protocol, so these tests do not cover it.
-
-```sh
-sudo dnf install xorg-x11-server-Xvfb
-scripts/test-linux-overlay.sh
 ```
 
 The real dictation smoke test uses an isolated D-Bus session, Xvfb, a PipeWire
@@ -470,9 +412,9 @@ Desktop testing must include physical portal shortcuts and permission dialogs
 on the supported GNOME/KDE versions. Headless X11 tests do not establish that
 Wayland grants, focus, or paste work on every compositor.
 
-These compositors were exercised with the real binary in private headless
-sessions, with keys and clicks sent through each compositor's own virtual
-input. No physical keyboard, screen, or microphone was involved:
+These compositors were exercised historically with the retired GTK4 shell in
+private headless sessions, with keys and clicks sent through each compositor's
+own virtual input. No physical keyboard, screen, or microphone was involved:
 
 | Session | What ran |
 | --- | --- |
@@ -481,26 +423,19 @@ input. No physical keyboard, screen, or microphone was involved:
 | KWin 6.6.6 with Plasma 6.6.6, Wayland | The GlobalShortcuts portal grant and refusal, a dictation held on the granted shortcut, both sound cues, and Dolphin 25.12 coming to the front for a recording whose folder it already shows. Plasma binds none of Onda's three shortcut presets by default. |
 | Dolphin 25.12, X11 | Dolphin selecting a recording from History. |
 
-What those sessions showed that a user will notice:
+What those historical GTK4-shell sessions showed (and what changed with Blood):
 
-- **GNOME's shortcut dialog belongs to Onda's window.** Onda gives the portal
-  its window as the dialog's parent, so **Add Keyboard Shortcuts** opens
-  above the window and blocks it until it is answered. This held in nine of
-  nine launches and for a shortcut changed on the Hotkey page. Started with
-  `--background`, Onda has no window to give, and the dialog opens on its
-  own.
+- **Portal dialog parenting (changed):** the retired GTK4 shell gave the
+  portal its window as parent so **Add Keyboard Shortcuts** opened above it.
+  The current Blood-only host passes `None` as the portal parent window.
 - **A refused shortcut is not blamed on another application.** When the user
   cancels the desktop's dialog, or the portal fails, the notification says
   "The desktop did not grant it." The Hotkey row gives the reason. On X11,
   where another application can hold the keys, the notification still says
   the hotkey "may be in use by another application".
-- **Dolphin comes to the front, and GNOME Files does not a second time.**
-  "Show Recording in Folder" passes the file manager an activation token.
-  On KWin, Dolphin then came to the front with the recording selected, where
-  without the token it stayed behind Onda. GNOME's compositor honors the
-  token while Onda's window has the focus, but Files 50.2 uses it only for
-  a window it opens. For a folder that is already open, that window stays
-  behind Onda and the shell shows a "Files" notification.
+- **File manager activation (changed):** the retired GTK4 shell passed the
+  file manager an activation token so Dolphin came to the front on KWin. The
+  current Blood-only host passes an empty activation token.
 - **The first paste on GNOME and KDE waits for consent.** The desktop shows
   its remote-control dialog, and the overlay stays on "Transcribing…" until
   it is answered. Refused, the transcript stays on the clipboard and the
@@ -549,8 +484,8 @@ for an X11 target.
 
 ## Text before the caret
 
-Onda reads the focused field over AT-SPI with the D-Bus access GTK already
-gives it. It needs no library or package of its own. The read works for an
+Onda reads the focused field over AT-SPI with the D-Bus access GLib/GIO
+already gives it. It needs no library or package of its own. The read works for an
 application that is on the accessibility bus and keeps its focus there. For
 any other application Onda finds no field and delivers the transcript
 unchanged, as it did before it could read fields.
@@ -651,5 +586,5 @@ fonts. Verified fixed with `gnome-control-center-50.4-1.fc44`, whose bundled
 sudo dnf upgrade gnome-control-center
 ```
 
-Close the old dialog and restart Onda after updating. Changing Onda's GTK
+Close the old dialog and restart Onda after updating. Changing Onda's
 renderer does not change this separately running GNOME helper.

@@ -48,7 +48,7 @@ session (for example right after launch with a fresh binary).
 
 ## On Linux
 
-In a run the overlay is the X11 window `onda-recording`, 400x104, at the
+In a run the overlay is the X11 window `Onda Dictation`, 420x106, at the
 bottom center of the display. The same window shows a model download or
 load.
 
@@ -71,17 +71,19 @@ Driving it:
   shows the words so far above the waveform, and `log RUN_ID` has
   `preview decode` lines with `chars=` above zero.
 - Cancel button: `windows RUN_ID` gives the overlay's `x` and `y`. The
-  button is at `x+378, y+52`, and `click RUN_ID X Y` there ends the session
+  button is at `x+368, y+53`, and `click RUN_ID X Y` there ends the session
   with no text and no history row.
 - Focus: `target RUN_ID read` after a dictation proves the text reached the
   target, so the overlay took no focus.
-- Download overlay: `ui RUN_ID press "Download & Use"` on Speech. The
+- Download overlay: open Speech with a sidebar `click` and click
+  `Download & Use` from the screenshot. The
   overlay and the tray show `preparing speech model, 0 percent` while Onda
   retries, `requests.log` gains `CONNECT huggingface.co:443`, and nothing
   is written under `<data>/Models`. That is as far as a run goes.
 
 Gotchas:
 
-- The overlay is drawn, not built from widgets, so `ui tree` shows nothing
-  of it. Proof is the screenshot, the window list, and the log.
+- Blood keeps AT-SPI disabled on Linux (`UI_LINUX_A11Y_ENABLED = 0`), so
+  `ui tree` sees nothing of the overlay. Proof is the screenshot, the window
+  list, and the log.
 - On Wayland the overlay is a layer-shell surface. A run cannot prove it.

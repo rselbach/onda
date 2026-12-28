@@ -27,10 +27,6 @@ def verify(prefix, version, kind="tar.gz"):
     assert run(str(binary), "--version", env=env).decode().strip() == f"Onda {version}"
     linked = run("ldd", str(binary), env=env).decode()
     assert "not found" not in linked, linked
-    layer = next(
-        line for line in linked.splitlines() if "libgtk4-layer-shell.so.0" in line
-    )
-    assert str(prefix) in layer, layer
     assert "$ORIGIN/../lib/onda" in run("readelf", "-d", str(binary)).decode()
     desktop = prefix / "lib/onda/libOndaDesktop.so"
     linked = run("ldd", str(desktop), env=env).decode()
@@ -43,7 +39,6 @@ def verify(prefix, version, kind="tar.gz"):
         "share/icons/hicolor/256x256/apps/com.rselbach.onda.png",
         "share/doc/onda/copyright",
         "share/doc/onda/THIRD-PARTY.txt",
-        "share/doc/onda/licenses/gtk4-layer-shell.txt",
         "share/doc/onda/build.json",
     ):
         assert (prefix / path).is_file(), path
@@ -94,6 +89,8 @@ def main():
                 f"Architecture: {'arm64' if arch == 'arm64' else 'amd64'}\n" in metadata
             ), metadata
             assert "Depends:" in metadata, metadata
+            for dependency in ("libfontconfig1", "libharfbuzz0b", "libfreetype6"):
+                assert dependency in metadata, metadata
         verify(work / "deb/usr", version, "deb")
 
         rpm = directory / f"{name}.rpm"
@@ -102,7 +99,7 @@ def main():
             run("rpm", "-qp", "--queryformat", "%{NAME} %{ARCH}", str(rpm)).decode()
             == f"onda {rpm_arch}"
         )
-        assert b"libgtk-4.so.1()(64bit)" in run("rpm", "-qp", "--requires", str(rpm))
+        assert b"libglib-2.0.so.0()(64bit)" in run("rpm", "-qp", "--requires", str(rpm))
         rpm_root = work / "rpm"
         rpm_root.mkdir()
         payload = run("rpm2cpio", str(rpm))
@@ -124,7 +121,15 @@ def main():
             assert f"arch = {rpm_arch}\n" in metadata, metadata
             pkgver = version.replace("-", "", 1).replace("-", "_")
             assert f"pkgver = {pkgver}-1\n" in metadata, metadata
-            for dependency in ("glibc>=", "gcc-libs>=", "gtk4>=", "libadwaita>="):
+            for dependency in (
+                "glibc>=",
+                "gcc-libs>=",
+                "glib2>=",
+                "alsa-lib>=",
+                "fontconfig",
+                "harfbuzz",
+                "freetype2",
+            ):
                 assert f"depend = {dependency}" in metadata, metadata
             assert "optdepend = gnome-keyring\n" in metadata, metadata
             tar.extractall(work / "archlinux", filter="data")

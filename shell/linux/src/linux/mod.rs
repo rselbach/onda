@@ -5,24 +5,22 @@ mod core;
 #[allow(unsafe_code)]
 mod desktop;
 mod field;
+mod host;
 mod hotkeys;
 mod media;
 mod output;
-mod overlay;
 mod portal;
 mod process;
 mod speech;
 mod system;
 mod target;
 mod tray;
-mod ui;
 mod updates;
 
 use std::cell::RefCell;
 use std::rc::Rc;
 
-use adw::prelude::*;
-use gtk::{gio, glib};
+use gio::prelude::*;
 
 const APP_ID: &str = "com.rselbach.onda";
 
@@ -38,17 +36,9 @@ enum Message {
     /// The desktop refused the dictation shortcut; the text says why, and
     /// the status tells the core whether another application holds it.
     ShortcutUnavailable(String, i32),
-    /// Asks for the window's handle, which a portal takes as the parent of
-    /// its dialog. No answer when the window is closed or not on Wayland.
-    DialogParent(tokio::sync::oneshot::Sender<String>),
-    /// The dialog that had the window with this handle as its parent is over.
-    DialogParentReleased(String),
-    /// Asks for a token that lets another application raise its window.
-    ActivationToken(std::sync::mpsc::Sender<Option<String>>),
     Notice(String, String),
     Inhibit(Option<String>),
     Tray(tray::Command),
-    Overlay(overlay::Press),
 }
 
 fn send(sender: &async_channel::Sender<Message>, message: Message) {
@@ -99,11 +89,11 @@ pub fn run() -> glib::ExitCode {
     if control_only {
         flags |= gio::ApplicationFlags::IS_LAUNCHER;
     }
-    let application = adw::Application::builder()
+    let application = gio::Application::builder()
         .application_id(id)
         .flags(flags)
         .build();
-    let state: Rc<RefCell<Option<Rc<ui::Window>>>> = Rc::default();
+    let state: Rc<RefCell<Option<Rc<host::Host>>>> = Rc::default();
     let holder: Rc<RefCell<Option<gio::ApplicationHoldGuard>>> = Rc::default();
     let command_state = state.clone();
     application.connect_command_line(move |application, command| {
@@ -122,7 +112,7 @@ pub fn run() -> glib::ExitCode {
             return glib::ExitCode::FAILURE;
         }
         if command_state.borrow().is_none() {
-            match ui::Window::new(application) {
+            match host::Host::new(application) {
                 Ok(window) => {
                     *holder.borrow_mut() = Some(application.hold());
                     *command_state.borrow_mut() = Some(window);

@@ -44,7 +44,7 @@ declare -rA MODEL_FILES=(
 declare -rA WINDOW_NAMES=(
   [main]='^Onda$'
   [onboarding]='^Set Up Onda$'
-  [overlay]='^onda-recording$'
+  [overlay]='^Onda Dictation$'
   [target]='^Greendale dictation target$'
 )
 

@@ -7,6 +7,7 @@ fn main() {
     println!("cargo:rustc-env=ONDA_VERSION={version}");
     if std::env::var("CARGO_CFG_TARGET_OS").as_deref() == Ok("linux") {
         build_desktop();
+        println!("cargo:rustc-link-lib=xkbcommon");
         println!("cargo:rustc-link-arg-bin=onda=-Wl,-rpath,$ORIGIN/../lib/onda");
     }
 }

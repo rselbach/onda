@@ -167,4 +167,6 @@ priv struct Overlay { visible: bool, content: Recording, trailing: Option<Contro
 @derive(std.Json)
 priv struct GuideStep { text: str, note: Option<str> }
 @derive(std.Json)
+priv struct HostAlert { title: str, message: str, button: str }
+@derive(std.Json)
 priv struct StepGuide { title: str, subtitle: str, steps: Vec<GuideStep>, privacy_note: str, active_step: u64 }

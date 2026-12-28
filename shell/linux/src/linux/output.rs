@@ -16,7 +16,7 @@ use onda_app::ports::{CopyOutcome, Delivery, FieldText, InsertOutcome, Target, T
 use onda_settings::Settings;
 use tokio::sync::OwnedMutexGuard;
 
-use super::{Message, clipboard::Paste, field, hotkeys::HeldKeys, process, target};
+use super::{clipboard::Paste, field, hotkeys::HeldKeys, process, target};
 
 pub fn needs_portal_keyboard() -> bool {
     process::wayland()
@@ -30,7 +30,6 @@ pub fn needs_portal_keyboard() -> bool {
 
 pub struct Output {
     runtime: tokio::runtime::Handle,
-    events: async_channel::Sender<Message>,
     token: PathBuf,
     needs_portal: bool,
     portal: Arc<tokio::sync::Mutex<Option<Grant>>>,
@@ -51,7 +50,6 @@ struct Grant {
 impl Output {
     pub fn new(
         runtime: tokio::runtime::Handle,
-        events: async_channel::Sender<Message>,
         root: &std::path::Path,
         needs_portal: bool,
         held: Arc<HeldKeys>,
@@ -59,7 +57,6 @@ impl Output {
     ) -> Self {
         Self {
             runtime,
-            events,
             token: root.join("remote-desktop-token"),
             needs_portal,
             portal: Arc::default(),
@@ -100,7 +97,6 @@ impl Output {
             self.portal.clone(),
             self.active_grant.clone(),
             self.token.clone(),
-            Some(self.events.clone()),
         )) {
             tracing::warn!(%error, "paste access request did not complete");
         }
@@ -126,7 +122,6 @@ impl Output {
                 self.portal.clone(),
                 self.active_grant.clone(),
                 self.token.clone(),
-                None,
             ),
             delivery,
         )
@@ -278,12 +273,11 @@ async fn grant(
     portal: Arc<tokio::sync::Mutex<Option<Grant>>>,
     active_grant: Arc<AtomicBool>,
     token: PathBuf,
-    events: Option<async_channel::Sender<Message>>,
 ) -> anyhow::Result<(OwnedMutexGuard<Option<Grant>>, bool)> {
     let mut grant = portal.clone().lock_owned().await;
     let fresh = grant.is_none();
     if fresh {
-        *grant = Some(open_grant(&token, events.as_ref()).await?);
+        *grant = Some(open_grant(&token).await?);
         active_grant.store(true, Ordering::Release);
         tokio::spawn(async move {
             loop {
@@ -311,10 +305,7 @@ async fn grant(
     Ok((grant, fresh))
 }
 
-async fn open_grant(
-    path: &Path,
-    events: Option<&async_channel::Sender<Message>>,
-) -> anyhow::Result<Grant> {
+async fn open_grant(path: &Path) -> anyhow::Result<Grant> {
     let portal = RemoteDesktop::with_connection(super::portal::connection().await?).await?;
     let session = portal.create_session(Default::default()).await?;
     let start = tokio::time::timeout(Duration::from_secs(120), async {
@@ -329,18 +320,7 @@ async fn open_grant(
                 .set_restore_token(token.as_deref());
         }
         portal.select_devices(&session, options).await?.response()?;
-        let parent = match events {
-            Some(events) => super::portal::DialogParent::ask(events).await,
-            None => None,
-        };
-        let started = portal
-            .start(
-                &session,
-                parent.as_ref().map(|parent| &parent.window),
-                Default::default(),
-            )
-            .await;
-        drop(parent);
+        let started = portal.start(&session, None, Default::default()).await;
         let devices = match started.and_then(|request| request.response()) {
             Ok(devices) => devices,
             Err(error) => {
@@ -542,10 +522,8 @@ mod tests {
     // only once it holds the lock, so a cancel meanwhile copies nothing
     fn a_copy_cancelled_while_queued_copies_nothing() {
         let runtime = tokio::runtime::Runtime::new().expect("test runtime");
-        let (events, _) = async_channel::unbounded();
         let output = Arc::new(Output::new(
             runtime.handle().clone(),
-            events,
             Path::new("/nonexistent/greendale"),
             false,
             Arc::default(),
@@ -571,10 +549,8 @@ mod tests {
     fn wayland_changed_clipboard_stops_the_portal_paste() {
         assert!(process::wayland());
         let runtime = tokio::runtime::Runtime::new().unwrap();
-        let (events, _) = async_channel::unbounded();
         let output = Output::new(
             runtime.handle().clone(),
-            events,
             Path::new("/nonexistent/greendale"),
             true,
             Arc::default(),
@@ -621,11 +597,9 @@ mod tests {
     fn keyboard_access_granted_tracks_portal_requirement_token_and_active_grant() {
         let temp = tempfile::tempdir().expect("temp dir");
         let runtime = tokio::runtime::Runtime::new().expect("test runtime");
-        let (events, _) = async_channel::unbounded();
 
         let no_portal = Output::new(
             runtime.handle().clone(),
-            events.clone(),
             temp.path(),
             false,
             Arc::default(),
@@ -635,7 +609,6 @@ mod tests {
 
         let portal = Output::new(
             runtime.handle().clone(),
-            events,
             temp.path(),
             true,
             Arc::default(),

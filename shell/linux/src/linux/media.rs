@@ -11,7 +11,7 @@ use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use anyhow::Context;
-use gtk::{gio, glib, glib::prelude::*};
+use glib::prelude::*;
 use onda_app::ports::{MediaControl, NowPlaying};
 use serde::{Deserialize, de::DeserializeOwned};
 

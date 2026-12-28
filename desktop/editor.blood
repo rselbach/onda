@@ -1,0 +1,525 @@
+namespace onda
+
+@derive(Copy, Eq)
+priv enum FocusTarget { Prompt, ApiKey, Recorder }
+
+priv enum ClipOp {
+    None
+    Copy(str)
+    PastePrompt
+    PasteKey
+}
+
+priv fn prompt_input_id() -> ui.Id {
+    ui.Id.root()
+        .child("root")
+        .child("PostProcessing")
+        .child("content")
+        .child("prompt")
+        .child("prompt_input")
+}
+
+priv fn key_input_id() -> ui.Id {
+    ui.Id.root()
+        .child("root")
+        .child("PostProcessing")
+        .child("content")
+        .child("providers")
+        .child("key_input")
+}
+
+priv fn recorder_capture_id(page: str, step: str) -> ui.Id {
+    if !step.is_empty() {
+        return ui.Id.root()
+            .child("setup")
+            .child(step)
+            .child("body")
+            .child("custom")
+            .child("shortcut_capture")
+    }
+    ui.Id.root()
+        .child("root")
+        .child(page)
+        .child("content")
+        .child("hotkey")
+        .child("shortcut_capture")
+}
+
+priv fn clamp_boundary(text: str, pos: u64) -> u64 {
+    if pos >= text.len() { return text.len() }
+    text.floor_char_boundary(pos)
+}
+
+priv fn selection_range(text: str, anchor: u64, caret: u64) -> (u64, u64) {
+    let a = clamp_boundary(text, anchor)
+    let b = clamp_boundary(text, caret)
+    if a <= b { (a, b) } else { (b, a) }
+}
+
+priv fn splice_text(text: str, lo: u64, hi: u64, insert: str) -> str {
+    let a = clamp_boundary(text, lo)
+    let b = clamp_boundary(text, hi)
+    "${text[0..a]}${insert}${text[b..text.len()]}"
+}
+
+priv fn grapheme_count(text: str) -> u64 {
+    let count: u64 = 0
+    let pos: u64 = 0
+    while pos < text.len() {
+        let next = std.text.next_grapheme(text, pos)
+        if next <= pos { break }
+        pos = next
+        count += 1
+    }
+    count
+}
+
+priv fn masked_key(draft: str, focused: bool) -> str {
+    let out: str = ""
+    let n = grapheme_count(draft)
+    for _ in 0..n {
+        out.push("•")
+    }
+    if focused { out.push("│") }
+    out
+}
+
+priv fn render_prompt_with_caret(text: str, caret: u64, focused: bool) -> str {
+    if !focused { return text.clone() }
+    let pos = clamp_boundary(text, caret)
+    "${text[0..pos]}│${text[pos..text.len()]}"
+}
+
+priv fn normalize_newlines(text: str) -> str {
+    text.replace("\r\n", "\n").replace("\r", "\n")
+}
+
+priv fn sanitize_key_paste(text: str) -> str {
+    let out: str = ""
+    let trimmed = text.trim()
+    let pos: u64 = 0
+    while pos < trimmed.len() {
+        let d = std.text.decode_char(trimmed, pos)
+        if d.len == 0 { break }
+        pos += d.len
+        if d.c >= 32u32 && d.c != 127u32 {
+            out.push(std.text.from_scalar(d.c))
+        }
+    }
+    out
+}
+
+priv fn line_start(text: str, pos: u64) -> u64 {
+    let i = clamp_boundary(text, pos)
+    while i > 0 {
+        if text.byte(i - 1) == '\n' { return i }
+        i -= 1
+    }
+    0
+}
+
+priv fn line_end(text: str, pos: u64) -> u64 {
+    let i = clamp_boundary(text, pos)
+    while i < text.len() {
+        if text.byte(i) == '\n' { return i }
+        i += 1
+    }
+    text.len()
+}
+
+priv fn column_at(text: str, start: u64, pos: u64) -> u64 {
+    let target = clamp_boundary(text, pos)
+    let col: u64 = 0
+    let i = clamp_boundary(text, start)
+    while i < target {
+        let next = std.text.next_grapheme(text, i)
+        if next <= i { break }
+        i = next
+        col += 1
+    }
+    col
+}
+
+priv fn advance_columns(text: str, start: u64, end: u64, col: u64) -> u64 {
+    let i = clamp_boundary(text, start)
+    let limit = clamp_boundary(text, end)
+    let moved: u64 = 0
+    while i < limit && moved < col {
+        let next = std.text.next_grapheme(text, i)
+        if next <= i || next > limit { break }
+        i = next
+        moved += 1
+    }
+    i
+}
+
+priv fn move_vertical(text: str, pos: u64, down: bool) -> u64 {
+    let start = line_start(text, pos)
+    let end = line_end(text, pos)
+    let col = column_at(text, start, pos)
+    if down {
+        if end >= text.len() { return text.len() }
+        let next_start = end + 1
+        let next_end = line_end(text, next_start)
+        return advance_columns(text, next_start, next_end, col)
+    }
+    if start == 0 { return 0 }
+    let prev_end = start - 1
+    let prev_start = line_start(text, prev_end)
+    advance_columns(text, prev_start, prev_end, col)
+}
+
+priv fn clear_prompt_draft(mut s: State) {
+    s.prompt_draft = ""
+    s.prompt_rev = 0
+    s.prompt_caret = 0
+    s.prompt_anchor = 0
+    s.prompt_focused = false
+}
+
+priv fn clear_key_draft(mut s: State) {
+    s.editing_key = false
+    s.key_draft = ""
+    s.key_focused = false
+}
+
+priv fn sync_prompt_from_cleanup(mut s: State, c: Cleanup) {
+    if c.details is .Some(d) {
+        if d.dialog is .Some(dialog) {
+            if dialog.key is .None { clear_key_draft(mut s) }
+        } else {
+            clear_key_draft(mut s)
+        }
+        if d.prompt.editor is .Some(e) {
+            if e.revision != s.prompt_rev {
+                let opening = s.prompt_rev == 0
+                s.prompt_draft = e.text.clone()
+                s.prompt_rev = e.revision
+                s.prompt_caret = s.prompt_draft.len()
+                s.prompt_anchor = s.prompt_caret
+                if opening { s.focus_pending = .Some(.Prompt) }
+            }
+        } else {
+            clear_prompt_draft(mut s)
+        }
+    } else {
+        clear_key_draft(mut s)
+        clear_prompt_draft(mut s)
+    }
+}
+
+priv fn replace_prompt_selection(mut s: State, insert: str) {
+    let (lo, hi) = selection_range(s.prompt_draft, s.prompt_anchor, s.prompt_caret)
+    s.prompt_draft = splice_text(s.prompt_draft, lo, hi, insert)
+    let next = lo + insert.len()
+    s.prompt_caret = next
+    s.prompt_anchor = next
+    s.pending.push(["prompt", "", s.prompt_draft.clone()])
+}
+
+priv fn move_prompt_caret(mut s: State, next: u64, extend: bool) {
+    let clamped = clamp_boundary(s.prompt_draft, next)
+    s.prompt_caret = clamped
+    if !extend { s.prompt_anchor = clamped }
+}
+
+priv fn handle_prompt_input(mut s: State, move ev: ui.InputEvent) {
+    let mods = ev.mods
+    match move ev.kind {
+        .Down { .. } | .Focus => s.prompt_focused = true
+        .Blur => s.prompt_focused = false
+        .Text { text } => {
+            if !mods.cmd && !mods.ctrl {
+                replace_prompt_selection(mut s, normalize_newlines(text))
+            }
+        }
+        .Key { key, .. } => {
+            if key is .Escape {
+                s.pending.push(["cancel_prompt", "", ""])
+                return
+            }
+            if mods.cmd && !mods.opt && !mods.ctrl {
+                match key {
+                    .Char { ch } => {
+                        if ch == 's' || ch == 'S' {
+                            s.pending.push(["save_prompt", "", ""])
+                            return
+                        }
+                        if ch == 'a' || ch == 'A' {
+                            s.prompt_anchor = 0
+                            s.prompt_caret = s.prompt_draft.len()
+                            return
+                        }
+                        if ch == 'c' || ch == 'C' {
+                            let (lo, hi) = selection_range(s.prompt_draft, s.prompt_anchor, s.prompt_caret)
+                            let text = if lo < hi { s.prompt_draft[lo..hi].clone() } else { s.prompt_draft.clone() }
+                            s.clip = .Copy(move text)
+                            return
+                        }
+                        if ch == 'x' || ch == 'X' {
+                            let (lo, hi) = selection_range(s.prompt_draft, s.prompt_anchor, s.prompt_caret)
+                            if lo < hi {
+                                let text = s.prompt_draft[lo..hi].clone()
+                                s.clip = .Copy(move text)
+                                replace_prompt_selection(mut s, "")
+                            }
+                            return
+                        }
+                        if ch == 'v' || ch == 'V' {
+                            s.clip = .PastePrompt
+                            return
+                        }
+                    }
+                    _ => {}
+                }
+            }
+            if mods.cmd || mods.ctrl { return }
+            match key {
+                .Enter => replace_prompt_selection(mut s, "\n")
+                .Space => replace_prompt_selection(mut s, " ")
+                .Tab => replace_prompt_selection(mut s, "    ")
+                .Backspace => {
+                    let (lo, hi) = selection_range(s.prompt_draft, s.prompt_anchor, s.prompt_caret)
+                    if lo < hi {
+                        replace_prompt_selection(mut s, "")
+                    } else if lo > 0 {
+                        let prev = std.text.prev_grapheme(s.prompt_draft, lo)
+                        s.prompt_draft = splice_text(s.prompt_draft, prev, lo, "")
+                        s.prompt_caret = prev
+                        s.prompt_anchor = prev
+                        s.pending.push(["prompt", "", s.prompt_draft.clone()])
+                    }
+                }
+                .Delete => {
+                    let (lo, hi) = selection_range(s.prompt_draft, s.prompt_anchor, s.prompt_caret)
+                    if lo < hi {
+                        replace_prompt_selection(mut s, "")
+                    } else if hi < s.prompt_draft.len() {
+                        let next = std.text.next_grapheme(s.prompt_draft, hi)
+                        s.prompt_draft = splice_text(s.prompt_draft, hi, next, "")
+                        s.prompt_caret = hi
+                        s.prompt_anchor = hi
+                        s.pending.push(["prompt", "", s.prompt_draft.clone()])
+                    }
+                }
+                .Left => {
+                    if !mods.shift && s.prompt_anchor != s.prompt_caret {
+                        let (lo, _) = selection_range(s.prompt_draft, s.prompt_anchor, s.prompt_caret)
+                        move_prompt_caret(mut s, lo, false)
+                    } else if s.prompt_caret > 0 {
+                        let prev = std.text.prev_grapheme(s.prompt_draft, s.prompt_caret)
+                        move_prompt_caret(mut s, prev, mods.shift)
+                    } else {
+                        move_prompt_caret(mut s, 0, mods.shift)
+                    }
+                }
+                .Right => {
+                    if !mods.shift && s.prompt_anchor != s.prompt_caret {
+                        let (_, hi) = selection_range(s.prompt_draft, s.prompt_anchor, s.prompt_caret)
+                        move_prompt_caret(mut s, hi, false)
+                    } else if s.prompt_caret < s.prompt_draft.len() {
+                        let next = std.text.next_grapheme(s.prompt_draft, s.prompt_caret)
+                        move_prompt_caret(mut s, next, mods.shift)
+                    } else {
+                        move_prompt_caret(mut s, s.prompt_draft.len(), mods.shift)
+                    }
+                }
+                .Home => move_prompt_caret(mut s, line_start(s.prompt_draft, s.prompt_caret), mods.shift)
+                .End => move_prompt_caret(mut s, line_end(s.prompt_draft, s.prompt_caret), mods.shift)
+                .Up => move_prompt_caret(mut s, move_vertical(s.prompt_draft, s.prompt_caret, false), mods.shift)
+                .Down => move_prompt_caret(mut s, move_vertical(s.prompt_draft, s.prompt_caret, true), mods.shift)
+                _ => {}
+            }
+        }
+        _ => {}
+    }
+}
+
+priv fn submit_key_draft(mut s: State) {
+    let key = s.key_draft.trim()
+    if key.is_empty() { return }
+    s.pending.push(["api_key", "", key])
+    clear_key_draft(mut s)
+}
+
+priv fn handle_key_input(mut s: State, move ev: ui.InputEvent) {
+    let mods = ev.mods
+    match move ev.kind {
+        .Down { .. } | .Focus => s.key_focused = true
+        .Blur => s.key_focused = false
+        .Text { text } => {
+            if !mods.cmd && !mods.ctrl {
+                s.key_draft.push(sanitize_key_paste(text))
+            }
+        }
+        .Key { key, .. } => {
+            if mods.cmd && !mods.opt && !mods.ctrl {
+                match key {
+                    .Char { ch } => {
+                        if ch == 'v' || ch == 'V' {
+                            s.clip = .PasteKey
+                        }
+                        // Block Copy/Cut so the secret never leaves via clipboard shortcuts.
+                    }
+                    _ => {}
+                }
+                return
+            }
+            if mods.cmd || mods.ctrl { return }
+            match key {
+                .Escape => clear_key_draft(mut s)
+                .Enter => submit_key_draft(mut s)
+                .Backspace => {
+                    if !s.key_draft.is_empty() {
+                        let prev = std.text.prev_grapheme(s.key_draft, s.key_draft.len())
+                        s.key_draft = s.key_draft[0..prev].clone()
+                    }
+                }
+                .Space => s.key_draft.push(" ")
+                _ => {}
+            }
+        }
+        _ => {}
+    }
+}
+
+priv fn linux_mods_csv(mods: ui.Mods) -> str {
+    let parts: Vec<str> = []
+    // Blood's Linux shell maps Ctrl -> MOD_PRIMARY (mods.cmd) and Super -> MOD_SUPER (mods.ctrl).
+    if mods.cmd { parts.push("Control") }
+    if mods.opt { parts.push("Alt") }
+    if mods.shift { parts.push("Shift") }
+    if mods.ctrl { parts.push("Meta") }
+    std.text.join(parts, ",")
+}
+
+priv fn char_to_recorder_id(ch: u32) -> Option<str> {
+    if ch == 32u32 { return .Some("Space") }
+    if ch > 32u32 && ch != 127u32 { return .Some("Char:${ch}") }
+    .None
+}
+
+priv fn key_in_to_recorder_id(key: ui.KeyIn) -> Option<str> {
+    match key {
+        .Escape => .Some("Escape")
+        .Space => .Some("Space")
+        .Tab => .Some("Tab")
+        .Enter => .Some("Enter")
+        .Backspace => .Some("Backspace")
+        .Delete => .Some("Delete")
+        .Insert => .Some("Insert")
+        .Home => .Some("Home")
+        .End => .Some("End")
+        .PageUp => .Some("PageUp")
+        .PageDown => .Some("PageDown")
+        .Left => .Some("ArrowLeft")
+        .Right => .Some("ArrowRight")
+        .Up => .Some("ArrowUp")
+        .Down => .Some("ArrowDown")
+        .F { n } => if n >= 1u8 && n <= 12u8 { .Some("F${n}") } else { .None }
+        .Char { ch } => char_to_recorder_id(ch)
+        _ => .None
+    }
+}
+
+priv fn linux_recorder_command(ev: ui.InputEvent) -> Option<(str, str)> {
+    let mods = linux_mods_csv(ev.mods)
+    match ev.kind {
+        .Key { key, repeat } => {
+            if repeat { return .None }
+            let .Some(code) = key_in_to_recorder_id(key) else { return .None }
+            .Some((move code, move mods))
+        }
+        .Text { text } => {
+            if text.is_empty() { return .None }
+            let d = std.text.decode_char(text, 0)
+            if d.len == 0 { return .None }
+            let .Some(code) = char_to_recorder_id(d.c) else { return .None }
+            .Some((move code, move mods))
+        }
+        _ => .None
+    }
+}
+
+priv fn key_ev(move kind: ui.InputKind, mods: ui.Mods = ui.Mods {}) -> ui.InputEvent {
+    ui.InputEvent { kind: move kind, x: 0.0, y: 0.0, rect: ui.Rect.zero(), mods, time_ns: 0u64 }
+}
+
+test "prompt editor handles multiline edits, caret motion, selection, and revision sync" {
+    let s = State {}
+    let post = r#"{"kind":"PostProcessingChanged","data":{"enabled":{"label":"Post-process transcripts","on":true,"enabled":true},"details":{"provider_name":"OpenRouter","model_name":"GPT Luna","dialog":null,"caption":"","prompt":{"name":"Custom","preview":"","status":null,"editor":{"intro":"","text":"Troy\nAbed","revision":1,"status":"","character_count":"","help_title":"","help":"","restore":{"title":"Restore","enabled":true},"save":{"title":"Save","enabled":false}}},"test_button":{"title":"Test","enabled":true},"test_result":null,"test_error":null}}}"#
+    s.page = "PostProcessing"
+    sync_prompt_from_cleanup(mut s, std.json.Cursor.new(post).field("data")?.decode<Cleanup>()?)
+    assert s.prompt_draft == "Troy\nAbed"
+    assert s.prompt_rev == 1
+    assert s.prompt_caret == 9
+    s.pending.clear()
+    handle_prompt_input(mut s, key_ev(.Key { key: .Up, repeat: false }))
+    assert s.prompt_caret == 4
+    handle_prompt_input(mut s, key_ev(.Key { key: .Enter, repeat: false }))
+    handle_prompt_input(mut s, key_ev(.Text { text: "Barnes" }))
+    assert s.prompt_draft == "Troy\nBarnes\nAbed"
+    assert s.pending[s.pending.len() - 1][0] == "prompt"
+    assert s.pending[s.pending.len() - 1][2] == "Troy\nBarnes\nAbed"
+    handle_prompt_input(mut s, key_ev(.Key { key: .Home, repeat: false }))
+    handle_prompt_input(mut s, key_ev(.Key { key: .End, repeat: false }, ui.Mods { shift: true }))
+    assert s.prompt_anchor == 5
+    assert s.prompt_caret == 11
+    handle_prompt_input(mut s, key_ev(.Text { text: "Dean" }))
+    assert s.prompt_draft == "Troy\nDean\nAbed"
+    handle_prompt_input(mut s, key_ev(.Key { key: .Char { ch: 's' }, repeat: false }, ui.Mods { cmd: true }))
+    assert s.pending[s.pending.len() - 1][0] == "save_prompt"
+    handle_prompt_input(mut s, key_ev(.Key { key: .Escape, repeat: false }))
+    assert s.pending[s.pending.len() - 1][0] == "cancel_prompt"
+    handle_prompt_input(mut s, key_ev(.Key { key: .Char { ch: 'a' }, repeat: false }, ui.Mods { cmd: true }))
+    handle_prompt_input(mut s, key_ev(.Key { key: .Backspace, repeat: false }))
+    assert s.prompt_draft.is_empty()
+    // Same revision must not overwrite active local edits.
+    sync_prompt_from_cleanup(mut s, std.json.Cursor.new(post).field("data")?.decode<Cleanup>()?)
+    assert s.prompt_draft.is_empty()
+    // Leaving the editor clears the draft.
+    let closed = r#"{"kind":"PostProcessingChanged","data":{"enabled":{"label":"Post-process transcripts","on":true,"enabled":true},"details":{"provider_name":"OpenRouter","model_name":"GPT Luna","dialog":null,"caption":"","prompt":{"name":"Custom","preview":"","status":null,"editor":null},"test_button":{"title":"Test","enabled":true},"test_result":null,"test_error":null}}}"#
+    sync_prompt_from_cleanup(mut s, std.json.Cursor.new(closed).field("data")?.decode<Cleanup>()?)
+    assert s.prompt_draft.is_empty()
+    assert s.prompt_rev == 0
+}
+
+test "linux shortcut capture maps normalized modifiers and keys to recorder IDs" {
+    let .Some((c1, m1)) = linux_recorder_command(key_ev(.Key { key: .Space, repeat: false }, ui.Mods { cmd: true, opt: true })) else {
+        assert false
+        return
+    }
+    assert c1 == "Space" && m1 == "Control,Alt"
+
+    let .Some((c2, m2)) = linux_recorder_command(key_ev(.Key { key: .Char { ch: 'g' }, repeat: false }, ui.Mods { ctrl: true, shift: true })) else {
+        assert false
+        return
+    }
+    assert c2 == "Char:103" && m2 == "Shift,Meta"
+
+    let .Some((c3, m3)) = linux_recorder_command(key_ev(.Text { text: "k" }, ui.Mods { opt: true })) else {
+        assert false
+        return
+    }
+    assert c3 == "Char:107" && m3 == "Alt"
+
+    let .Some((c3b, m3b)) = linux_recorder_command(key_ev(.Text { text: "é" }, ui.Mods { cmd: true })) else {
+        assert false
+        return
+    }
+    assert c3b == "Char:233" && m3b == "Control"
+
+    let .Some((c4, m4)) = linux_recorder_command(key_ev(.Key { key: .Escape, repeat: false })) else {
+        assert false
+        return
+    }
+    assert c4 == "Escape" && m4.is_empty()
+
+    let .Some((c5, m5)) = linux_recorder_command(key_ev(.Key { key: .F { n: 5u8 }, repeat: false })) else {
+        assert false
+        return
+    }
+    assert c5 == "F5" && m5.is_empty()
+
+    assert linux_recorder_command(key_ev(.Key { key: .Space, repeat: true }, ui.Mods { cmd: true })) is .None
+}

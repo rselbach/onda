@@ -1,6 +1,6 @@
 ---
 name: verify-onda
-description: Launch, drive, and capture proof from the real Onda app against scratch data. On macOS that is Onda.app, the menu-bar dictation app (Swift shell over the Rust core). On Linux it is the GTK `onda` binary inside a private desktop session. Use after changing dictation, hotkeys, the overlays, the status or tray menu, onboarding, main-window pages, models, or history, when the proof must come from the running app rather than Rust or Swift tests.
+description: Launch, drive, and capture proof from the real Onda app against scratch data. On macOS that is Onda.app, the menu-bar dictation app (Rust host with Blood UI). On Linux it is the `onda` binary (Rust host with Blood UI) inside a private desktop session. Use after changing dictation, hotkeys, the overlays, the status or tray menu, onboarding, main-window pages, models, or history, when the proof must come from the running app rather than Rust or Swift tests.
 ---
 
 # Verify Onda

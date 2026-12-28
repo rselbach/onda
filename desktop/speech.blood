@@ -113,9 +113,34 @@ priv fn model_dialog(mut v: ui.View<Msg>, s: State, d: Providers) {
         copy(mut v, "privacy", d.privacy_note)
         note(mut v, "status", d.status_message)
         if d.key is .Some(key) {
-            v.row("api", row()) { mut v =>
-                button(mut v, "key", "Edit API Key", send("key"), .Normal, !key.loading)
-                button(mut v, "url", "Get a key ↗", send("url", key.get_key_url), .Quiet)
+            if s.editing_key {
+                let border_color = if s.key_focused { accent() } else { ui.Color.srgb(210, 202, 215, 1.0) }
+                let st = v.style(ui.Style {
+                    bg: .Some(white()), pad: ui.Insets.xy(12.0, 9.0), radius: 9.0
+                    border_w: if s.key_focused { 1.5 } else { 1.0 }, border: .Some(border_color)
+                })
+                v.col("key_input", ui.Box { w: .Fill, h: .Hug, pad: ui.Insets.xy(12.0, 9.0), justify: .Center, style: st }) { mut v =>
+                    if s.key_draft.is_empty() && !s.key_focused {
+                        label(mut v, "Paste or type API key", 14.0, grey())
+                    } else {
+                        copy(mut v, "masked", masked_key(s.key_draft, s.key_focused), ink())
+                    }
+                }
+                v.on_input(|move ev| match ev.kind {
+                    .Down { .. } | .Focus | .Blur | .Key { .. } | .Text { .. } => .Send(.KeyInput(move ev))
+                    _ => .Pass
+                })
+                v.row("api_actions", row()) { mut v =>
+                    button(mut v, "save_key", "Save", .SaveKey, .Primary, !s.key_draft.trim().is_empty())
+                    button(mut v, "cancel_key", "Cancel", .CancelKey)
+                    space(mut v)
+                    button(mut v, "remove_key", "Remove Key", .RemoveKey, .Danger, !key.loading)
+                }
+            } else {
+                v.row("api", row()) { mut v =>
+                    button(mut v, "key", "Edit API Key", .StartKeyEdit, .Normal, !key.loading)
+                    button(mut v, "url", "Get a key ↗", send("url", key.get_key_url), .Quiet)
+                }
             }
             copy(mut v, "storage", key.note, grey(), 13.0)
             note(mut v, "keyError", key.error, accent())
@@ -148,14 +173,34 @@ priv fn model_dialog(mut v: ui.View<Msg>, s: State, d: Providers) {
     }
 }
 
-priv fn prompt_editor(mut v: ui.View<Msg>, e: Editor) {
+priv fn prompt_editor(mut v: ui.View<Msg>, s: State, e: Editor) {
     v.col("prompt", card(mut v)) { mut v =>
         label(mut v, "Post-processing prompt", 17.0, ink(), 2)
         copy(mut v, "intro", e.intro)
-        v.col("draft", ui.Box { pad: ui.Insets.all(14.0), style: v.style(surface(cream(), 10.0)) }) { mut v =>
-            copy(mut v, "text", e.text, ink())
+        let border_color = if s.prompt_focused { accent() } else { ui.Color.srgb(210, 202, 215, 1.0) }
+        let box_st = v.style(ui.Style {
+            bg: .Some(cream()), radius: 10.0
+            border_w: if s.prompt_focused { 1.5 } else { 1.0 }, border: .Some(border_color)
+        })
+        v.col("prompt_input", ui.Box { w: .Fill, style: box_st }) { mut v =>
+            v.scroll("prompt_scroll", ui.Box { h: .Fixed { pt: 240.0 } }) { mut v =>
+                v.col("prompt_box", ui.Box { w: .Fill, pad: ui.Insets.all(14.0) }) { mut v =>
+                    if s.prompt_draft.is_empty() && !s.prompt_focused {
+                        copy(mut v, "placeholder", "Enter prompt instructions…", grey())
+                    } else {
+                        copy(mut v, "text", render_prompt_with_caret(s.prompt_draft, s.prompt_caret, s.prompt_focused), ink())
+                    }
+                }
+            }
         }
-        button(mut v, "write", "Edit Text…", send("edit_text", "", e.text))
+        v.on_input(|move ev| match ev.kind {
+            .Down { .. } | .Focus | .Blur | .Key { .. } | .Text { .. } => .Send(.PromptInput(move ev))
+            _ => .Pass
+        })
+        let (sel_lo, sel_hi) = selection_range(s.prompt_draft, s.prompt_anchor, s.prompt_caret)
+        if sel_lo < sel_hi {
+            copy(mut v, "selection", "${grapheme_count(s.prompt_draft[sel_lo..sel_hi])} selected", grey(), 12.0)
+        }
         copy(mut v, "count", e.character_count)
         copy(mut v, "status", e.status)
         v.row("actions", row()) { mut v =>
@@ -176,7 +221,7 @@ priv fn cleanup_page(mut v: ui.View<Msg>, s: State, p: Cleanup) {
             return
         }
         if d.prompt.editor is .Some(e) {
-            prompt_editor(mut v, e)
+            prompt_editor(mut v, s, e)
             return
         }
     }

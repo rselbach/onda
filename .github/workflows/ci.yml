@@ -99,10 +99,9 @@ jobs:
       - name: Shell lint
         run: |
           shellcheck shell/linux/blood-cc.sh scripts/setup-linux-renderer.sh scripts/build-mediaremote-adapter.sh scripts/build-linux.sh \
-            scripts/build-linux-layer-shell.sh scripts/bundle-app.sh \
+            scripts/bundle-app.sh \
             scripts/deploy-site.sh scripts/install-linux.sh \
             scripts/release.sh scripts/test-linux-dictation.sh \
-            scripts/test-linux-gui.sh scripts/test-linux-overlay.sh \
             shell/linux/packaging/install.sh \
             .agents/skills/verify-onda/scripts/verify-onda \
             .agents/skills/verify-onda/scripts/verify-onda-linux
@@ -121,9 +120,6 @@ jobs:
     timeout-minutes: 20
     container:
       image: fedora:44
-      # The real-GUI tests start gnome-keyring-daemon. As root it keeps only
-      # CAP_IPC_LOCK and aborts without it, and Docker withholds it by default.
-      options: --cap-add IPC_LOCK
     steps:
       - name: Checkout
         uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
@@ -133,10 +129,10 @@ jobs:
       - name: Install Linux dependencies
         run: |
           dnf install -y rust cargo clippy gcc-c++ cmake clang clang-devel git tar gzip unzip libxcb-devel dbus-devel mesa-vulkan-drivers \
-            pkgconf-pkg-config gtk4-devel libadwaita-devel gtk4-layer-shell-devel \
+            pkgconf-pkg-config glib2-devel freetype-devel harfbuzz-devel fontconfig-devel \
             alsa-lib-devel openssl-devel libX11-devel libXtst-devel \
             libxkbcommon-devel wayland-devel xorg-x11-server-Xvfb \
-            dbus-daemon dbus-tools gnome-keyring libsecret xclip xdotool \
+            dbus-daemon dbus-tools libsecret xclip xdotool \
             python3
 
       - uses: ./.github/actions/setup-blood
@@ -157,8 +153,37 @@ jobs:
           cargo test --locked -p onda-settings
           cargo test --locked -p onda-linux -- --test-threads=1
 
-      - name: Linux real-GUI tests
-        run: scripts/test-linux-gui.sh
+      - name: Linux X11 and accessibility bus tests
+        run: |
+          set -euo pipefail
+          unset WAYLAND_DISPLAY
+          export LANG=C.UTF-8
+          dbus-run-session \
+            --config-file=shell/linux/tests/dbus-session.conf \
+            -- bash -euo pipefail -c '
+              work="$(mktemp -d)"
+              xvfb_pid=""
+              cleanup() {
+                if [[ -n "${xvfb_pid}" ]]; then
+                  kill "${xvfb_pid}" 2>/dev/null || true
+                  wait "${xvfb_pid}" 2>/dev/null || true
+                fi
+                rm -rf "${work}"
+              }
+              trap cleanup EXIT
+              Xvfb -displayfd 3 -screen 0 1440x1000x24 3>"${work}/display" >"${work}/xvfb.log" 2>&1 &
+              xvfb_pid=$!
+              for _ in $(seq 1 50); do
+                [[ -s "${work}/display" ]] && break
+                sleep 0.1
+              done
+              test -s "${work}/display"
+              export DISPLAY=":$(cat "${work}/display")"
+              dbus-update-activation-environment DISPLAY
+              out="$(cargo test --locked -p onda-linux --bin onda -- --ignored --skip ::tests::wayland_ --test-threads=1)"
+              printf "%s\n" "${out}"
+              grep -Eq "test result: ok\. [1-9][0-9]* passed; 0 failed" <<< "${out}"
+            '
 
       - name: Linux build
         run: scripts/build-linux.sh

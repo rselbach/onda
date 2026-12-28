@@ -15,11 +15,13 @@ const LIST: &str = "shell/linux/tests/uncalled-core-commands.txt";
 const CORE: &str = "crates/onda-app/src";
 const SHELL: &str = "shell/linux/src";
 const HOST: &str = "crates/onda-host/src";
+const DESKTOP: &str = "crates/onda-app/src/desktop.rs";
 
 /// One shell source file, reduced to the text that can hold a call.
 struct Source {
     path: String,
     code: String,
+    self_receiver: bool,
 }
 
 /// The public methods of every `impl App` block in one core source file.
@@ -67,16 +69,24 @@ fn code(source: &str) -> String {
         .collect()
 }
 
-fn calls(code: &str, command: &str) -> bool {
+fn calls(source: &Source, command: &str) -> bool {
+    let code = &source.code;
     if code.contains(&format!("App::{command}(")) {
         return true;
     }
-    let call = format!("app.{command}(");
-    code.match_indices(&call).any(|(at, _)| {
-        !code[..at]
-            .chars()
-            .next_back()
-            .is_some_and(|c| c.is_alphanumeric() || c == '_')
+    let receivers: &[&str] = if source.self_receiver {
+        &["app", "self"]
+    } else {
+        &["app"]
+    };
+    receivers.iter().any(|receiver| {
+        let call = format!("{receiver}.{command}(");
+        code.match_indices(&call).any(|(at, _)| {
+            !code[..at]
+                .chars()
+                .next_back()
+                .is_some_and(|c| c.is_alphanumeric() || c == '_')
+        })
     })
 }
 
@@ -123,7 +133,7 @@ fn problems(commands: &BTreeSet<String>, shell: &[Source], list: &str) -> Vec<St
     };
     let mut problems = Vec::new();
     for command in commands {
-        let caller = shell.iter().find(|source| calls(&source.code, command));
+        let caller = shell.iter().find(|source| calls(source, command));
         match (caller, listed.get(command.as_str())) {
             (Some(_), None) => {}
             (None, Some(_)) => {}
@@ -192,6 +202,7 @@ fn every_core_command_is_called_or_listed() {
     .map(|(path, text)| Source {
         path,
         code: code(&text),
+        self_receiver: false,
     })
     .collect();
     shell.extend(
@@ -202,8 +213,15 @@ fn every_core_command_is_called_or_listed() {
         .map(|(path, text)| Source {
             path,
             code: code(&text),
+            self_receiver: false,
         }),
     );
+    let desktop_text = fs::read_to_string(root.join(DESKTOP)).expect("readable desktop bridge");
+    shell.push(Source {
+        path: DESKTOP.to_owned(),
+        code: code(&desktop_text),
+        self_receiver: true,
+    });
     let list = fs::read_to_string(root.join(LIST)).expect("the list of uncalled commands");
 
     let problems = problems(&commands, &shell, &list);
@@ -332,6 +350,7 @@ impl Other {
         let shell = [Source {
             path: "ui.rs".into(),
             code: code(tc.shell),
+            self_receiver: false,
         }];
         let got = problems(&commands, &shell, tc.list);
         assert_eq!(got.len(), tc.want.len(), "{name}: {got:#?}");

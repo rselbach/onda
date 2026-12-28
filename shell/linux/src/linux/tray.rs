@@ -10,7 +10,7 @@ use onda_domain::updates::UpdateAction;
 
 use super::{Message, send};
 
-/// What a tray choice asks for. `ui::Window::tray` maps each to its core call.
+/// What a tray choice asks for. `host::Host::tray` maps each to its core call.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Command {
     /// A click on the icon itself.

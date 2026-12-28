@@ -8,26 +8,29 @@ For this archive, run ./install.sh to install into ~/.local. Ensure ~/.local/bin
 is in your desktop session's PATH, then launch Onda from the application menu.
 An optional prefix is supported: ./install.sh /path/to/prefix. You can also run
 ./bin/onda directly; install the desktop entry before using desktop portals.
-Keep bin/ and lib/ together. Onda loads its private Blood desktop, wgpu-native
-and GTK4 Layer Shell libraries relative to the executable. Install a Vulkan
-driver for the Blood UI. For screen readers, run GTK_A11Y=atspi onda.
+Keep bin/ and lib/ together. Onda loads its private Blood desktop and
+wgpu-native libraries relative to the executable. Install a Vulkan driver for
+the Blood UI.
 
 Official builds target Ubuntu 24.04 or newer, or a comparably recent Linux
-desktop with GTK 4.14+, libadwaita 1.5+, GLib 2.80+, and glibc 2.39+.
+desktop with GLib 2.80+ and glibc 2.39+.
 x86_64 requires AVX2, FMA, and F16C; ARM64 requires ARMv8.0-A.
 The exact library versions used by each build are in share/doc/onda/build.json.
 Packages made locally on newer distributions require those newer libraries.
 
 Archive runtime dependencies on Ubuntu:
-  sudo apt install libgtk-4-1 libadwaita-1-0 libasound2t64 libstdc++6 \
+  sudo apt install libglib2.0-0t64 libasound2t64 libstdc++6 \
+    libfontconfig1 libharfbuzz0b libfreetype6 libwayland-client0 libxkbcommon0 libdbus-1-3 \
     libsecret-tools libxcb-randr0 libvulkan1 wl-clipboard wtype xclip xdg-desktop-portal
 
 Archive runtime dependencies on Fedora:
-  sudo dnf install gtk4 libadwaita alsa-lib libstdc++ libsecret vulkan-loader \
+  sudo dnf install glib2 alsa-lib libstdc++ fontconfig harfbuzz freetype \
+    libwayland-client libxkbcommon libxcb dbus-libs libsecret vulkan-loader \
     wl-clipboard wtype xclip xdg-desktop-portal
 
 Archive runtime dependencies on Arch Linux:
-  sudo pacman -S --needed gtk4 libadwaita alsa-lib gcc-libs libsecret libxcb vulkan-icd-loader \
+  sudo pacman -S --needed glib2 alsa-lib gcc-libs fontconfig harfbuzz freetype2 \
+    wayland libxkbcommon dbus libsecret libxcb vulkan-icd-loader \
     wl-clipboard wtype xclip xdg-desktop-portal
 
 Muting other audio while you dictate also needs pactl, from pulseaudio-utils

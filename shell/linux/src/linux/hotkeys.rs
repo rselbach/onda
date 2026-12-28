@@ -270,6 +270,170 @@ impl HotkeySource for Hotkeys {
     }
 }
 
+/// Resolves a recorder identifier sent by the Blood desktop to a physical W3C
+/// `KeyboardEvent.code`. `Char:<scalar>` entries are resolved against the
+/// active X11 keymap on X11 so non-US layouts bind the pressed physical key.
+pub fn resolve_recorder_key(id: &str) -> Option<String> {
+    let Some(raw) = id.strip_prefix("Char:") else {
+        return Some(id.to_owned());
+    };
+    let ch: u32 = raw.parse().ok()?;
+    if ch < 32 || ch == 127 {
+        return None;
+    }
+    if !super::process::wayland() {
+        resolve_x11_char_to_w3c(ch)
+            .or_else(|| ascii_scalar_to_w3c_code(ch))
+            .map(str::to_owned)
+    } else {
+        ascii_scalar_to_w3c_code(ch).map(str::to_owned)
+    }
+}
+
+#[allow(unsafe_code)]
+fn keysym_to_utf32(keysym: u32) -> u32 {
+    unsafe extern "C" {
+        fn xkb_keysym_to_utf32(keysym: u32) -> u32;
+    }
+    // SAFETY: `xkb_keysym_to_utf32` is a pure lookup in `libxkbcommon` that
+    // accepts any `u32` keysym and returns `0` for non-character keysyms.
+    unsafe { xkb_keysym_to_utf32(keysym) }
+}
+
+fn resolve_x11_char_to_w3c(ch: u32) -> Option<&'static str> {
+    use x11rb::connection::RequestConnection as _;
+    use x11rb::protocol::xkb::{self, ConnectionExt as _};
+
+    let (connection, _) = x11rb::connect(None).ok()?;
+    if !connection
+        .xkb_use_extension(1, 0)
+        .ok()?
+        .reply()
+        .ok()?
+        .supported
+    {
+        return None;
+    }
+    let device = xkb::ID::USE_CORE_KBD.into();
+    let map = connection
+        .send_trait_request_with_reply(xkb::GetMapRequest {
+            device_spec: device,
+            full: xkb::MapPart::KEY_SYMS | xkb::MapPart::MODIFIER_MAP,
+            ..Default::default()
+        })
+        .ok()?
+        .reply()
+        .ok()?;
+    let state = xkb::get_state(&connection, device).ok()?.reply().ok()?;
+    resolve_xkb_char_in_map(
+        &map.map,
+        map.first_key_sym,
+        u8::from(state.group),
+        ch,
+        keysym_to_utf32,
+    )
+}
+
+fn resolve_xkb_char_in_map(
+    map: &x11rb::protocol::xkb::GetMapMap,
+    first_key: x11rb::protocol::xproto::Keycode,
+    active_group: u8,
+    ch: u32,
+    keysym_to_utf32: impl Fn(u32) -> u32,
+) -> Option<&'static str> {
+    let target = char::from_u32(ch)?;
+    let symbols = map.syms_rtrn.as_deref()?;
+    let modifiers = map.modmap_rtrn.as_deref().unwrap_or_default();
+    let max_width = symbols
+        .iter()
+        .map(|key| usize::from(key.width))
+        .max()
+        .unwrap_or(0);
+    for level in 0..max_width {
+        for (offset, key) in symbols.iter().enumerate() {
+            let Ok(offset_u8) = u8::try_from(offset) else {
+                continue;
+            };
+            let Some(keycode) = first_key.checked_add(offset_u8) else {
+                continue;
+            };
+            if modifiers.iter().any(|m| m.keycode == keycode) {
+                continue;
+            }
+            let group_count = usize::from(key.group_info & 0x0f);
+            if group_count == 0 {
+                continue;
+            }
+            let group = if usize::from(active_group) < group_count {
+                usize::from(active_group)
+            } else {
+                match key.group_info & 0xc0 {
+                    0x40 => group_count - 1,
+                    0x80 => {
+                        let redirect = usize::from((key.group_info >> 4) & 0x03);
+                        if redirect < group_count { redirect } else { 0 }
+                    }
+                    _ => usize::from(active_group) % group_count,
+                }
+            };
+            let width = usize::from(key.width);
+            if level >= width {
+                continue;
+            }
+            if key.syms.get(group * width + level).is_some_and(|&sym| {
+                let sym_ch = keysym_to_utf32(sym);
+                sym_ch != 0
+                    && char::from_u32(sym_ch)
+                        .is_some_and(|c| c == target || c.to_lowercase().eq(target.to_lowercase()))
+            }) && let Some(code) = keys::code(u32::from(keycode))
+            {
+                return Some(code);
+            }
+        }
+    }
+    None
+}
+
+fn ascii_scalar_to_w3c_code(ch: u32) -> Option<&'static str> {
+    let byte = u8::try_from(ch).ok()?;
+    let code = match byte {
+        b'a'..=b'z' | b'A'..=b'Z' => {
+            let upper = byte.to_ascii_uppercase();
+            return keys::codes().find(|name| {
+                name.len() == 4 && name.starts_with("Key") && name.as_bytes()[3] == upper
+            });
+        }
+        b'0'..=b'9' => {
+            return keys::codes().find(|name| {
+                name.len() == 6 && name.starts_with("Digit") && name.as_bytes()[5] == byte
+            });
+        }
+        b'!' => "Digit1",
+        b'@' => "Digit2",
+        b'#' => "Digit3",
+        b'$' => "Digit4",
+        b'%' => "Digit5",
+        b'^' => "Digit6",
+        b'&' => "Digit7",
+        b'*' => "Digit8",
+        b'(' => "Digit9",
+        b')' => "Digit0",
+        b'-' | b'_' => "Minus",
+        b'=' | b'+' => "Equal",
+        b'[' | b'{' => "BracketLeft",
+        b']' | b'}' => "BracketRight",
+        b'\\' | b'|' => "Backslash",
+        b';' | b':' => "Semicolon",
+        b'\'' | b'"' => "Quote",
+        b'`' | b'~' => "Backquote",
+        b',' | b'<' => "Comma",
+        b'.' | b'>' => "Period",
+        b'/' | b'?' => "Slash",
+        _ => return None,
+    };
+    Some(code)
+}
+
 fn xkb_key_name(code: &str) -> anyhow::Result<String> {
     if let Some(letter) = code.strip_prefix("Key")
         && letter.len() == 1
@@ -496,12 +660,10 @@ async fn portal(
         let mut signals = portal.receive_all_signals().await?;
         let mut closed = session.receive_closed().await?;
         let shortcuts = [NewShortcut::new(shortcut_id.clone(), "Dictate with Onda").preferred_trigger(trigger.as_str())];
-        let parent = super::portal::DialogParent::ask(events).await;
         let bound = tokio::select! {
-            result = portal.bind_shortcuts(&session, &shortcuts, parent.as_ref().map(|parent| &parent.window), Default::default()) => result?.response()?,
+            result = portal.bind_shortcuts(&session, &shortcuts, None, Default::default()) => result?.response()?,
             _ = changes.changed() => return Ok(()),
         };
-        drop(parent);
         let describe = |shortcuts: &[ashpd::desktop::global_shortcuts::Shortcut]| {
             let description = shortcuts
                 .iter()
@@ -708,7 +870,10 @@ mod tests {
     use onda_domain::hotkey::{KeyCode, Modifier, ModifierSet, Shortcut};
     use onda_domain::platform::Platform;
 
-    use super::{HeldKeys, keys, run_worker, trigger, xkb_key_name, xkb_keysym};
+    use super::{
+        HeldKeys, ascii_scalar_to_w3c_code, keys, keysym_to_utf32, resolve_xkb_char_in_map,
+        run_worker, trigger, xkb_key_name, xkb_keysym,
+    };
 
     #[test]
     fn every_preset_linux_offers_has_a_trigger() {
@@ -772,6 +937,57 @@ mod tests {
             let shortcut = Shortcut::new(parsed, modifiers).expect("valid combo");
             assert_eq!(trigger(&shortcut).expect("mapped trigger"), want, "{code}");
         }
+    }
+
+    #[test]
+    fn azerty_and_cyrillic_recorder_chars_resolve_to_physical_x11_key_codes() {
+        use x11rb::protocol::xkb;
+
+        let key = |syms: Vec<_>| xkb::KeySymMap {
+            group_info: 1,
+            width: syms.len() as u8,
+            syms,
+            ..Default::default()
+        };
+        let mut syms = vec![xkb::KeySymMap::default(); 31];
+        // Hardware keycode 11 (evdev 3, Digit2) produces 'é' / '2' on AZERTY.
+        syms[0] = key(vec![0x00e9, 0x0032]);
+        // Hardware keycode 24 (evdev 16, KeyQ) produces 'a' / 'A' on AZERTY.
+        syms[13] = key(vec![0x0061, 0x0041]);
+        // Hardware keycode 38 (evdev 30, KeyA) produces 'q' / 'Q' on AZERTY.
+        syms[27] = key(vec![0x0071, 0x0051]);
+        // Hardware keycode 41 (evdev 33, KeyF) produces Cyrillic 'а' / 'А'.
+        syms[30] = key(vec![0x06c1, 0x06e1]);
+        let map = xkb::GetMapMap {
+            syms_rtrn: Some(syms),
+            ..Default::default()
+        };
+        assert_eq!(
+            resolve_xkb_char_in_map(&map, 11, 0, u32::from('a'), keysym_to_utf32),
+            Some("KeyQ")
+        );
+        assert_eq!(
+            resolve_xkb_char_in_map(&map, 11, 0, u32::from('A'), keysym_to_utf32),
+            Some("KeyQ")
+        );
+        assert_eq!(
+            resolve_xkb_char_in_map(&map, 11, 0, u32::from('q'), keysym_to_utf32),
+            Some("KeyA")
+        );
+        assert_eq!(
+            resolve_xkb_char_in_map(&map, 11, 0, u32::from('é'), keysym_to_utf32),
+            Some("Digit2")
+        );
+        assert_eq!(
+            resolve_xkb_char_in_map(&map, 11, 0, u32::from('а'), keysym_to_utf32),
+            Some("KeyF")
+        );
+        assert_eq!(
+            resolve_xkb_char_in_map(&map, 11, 0, u32::from('А'), keysym_to_utf32),
+            Some("KeyF")
+        );
+        assert_eq!(ascii_scalar_to_w3c_code(u32::from('g')), Some("KeyG"));
+        assert_eq!(ascii_scalar_to_w3c_code(u32::from('é')), None);
     }
 
     #[test]

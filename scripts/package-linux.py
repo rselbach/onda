@@ -109,15 +109,15 @@ def third_party_notices(stage, target):
     notices_path.chmod(0o644)
 
 
-def dependencies(binary, library, desktop, renderer):
+def dependencies(binary, desktop, renderer):
     # Record the build host's library versions. A build on a newer distribution
     # must not advertise the lower requirements of the official Ubuntu builds.
     versions = {
         name: output("pkg-config", "--modversion", name)
-        for name in ("gtk4", "libadwaita-1", "glib-2.0", "alsa")
+        for name in ("glib-2.0", "alsa")
     }
     symbols = "\n".join(
-        output("readelf", "--version-info", str(p)) for p in (binary, library, desktop, renderer)
+        output("readelf", "--version-info", str(p)) for p in (binary, desktop, renderer)
     )
     glibc = max(
         re.findall(r"\bGLIBC_(\d+(?:\.\d+)+)", symbols),
@@ -131,7 +131,7 @@ def dependencies(binary, library, desktop, renderer):
     )
     cxx = output(*compiler, "-dumpfullversion", "-dumpversion") if is_gcc else None
     needed_sonames = []
-    for path in (binary, library, desktop, renderer):
+    for path in (binary, desktop, renderer):
         needed_sonames.extend(
             re.findall(
                 r"\(NEEDED\).*?\[(.*?)\]", output("readelf", "-d", str(path))
@@ -158,18 +158,20 @@ def dependencies(binary, library, desktop, renderer):
         f"libc6 (>= {glibc})",
         *deb_cxx,
         "libgcc-s1",
-        f"libgtk-4-1 (>= {versions['gtk4']})",
-        f"libadwaita-1-0 (>= {versions['libadwaita-1']})",
         f"libglib2.0-0t64 (>= {versions['glib-2.0']})",
         f"libasound2t64 (>= {versions['alsa']})",
+        "libfontconfig1",
+        "libharfbuzz0b",
+        "libfreetype6",
+        "libwayland-client0",
+        "libxkbcommon0",
+        "libdbus-1-3",
         "libsecret-tools",
         "libxcb-randr0",
         "libvulkan1",
     ]
     rpm = common + [
         f"glibc >= {glibc}",
-        f"gtk4 >= {versions['gtk4']}",
-        f"libadwaita >= {versions['libadwaita-1']}",
         f"glib2 >= {versions['glib-2.0']}",
         f"alsa-lib >= {versions['alsa']}",
         "libsecret",
@@ -178,10 +180,12 @@ def dependencies(binary, library, desktop, renderer):
     archlinux = common + [
         f"glibc>={glibc}",
         *arch_cxx,
-        f"gtk4>={versions['gtk4']}",
-        f"libadwaita>={versions['libadwaita-1']}",
         f"glib2>={versions['glib-2.0']}",
         f"alsa-lib>={versions['alsa']}",
+        "fontconfig",
+        "harfbuzz",
+        "freetype2",
+        "dbus",
         "libsecret",
         "libx11",
         "libxtst",
@@ -192,7 +196,7 @@ def dependencies(binary, library, desktop, renderer):
     ]
     # nFPM does not automatically generate ELF dependency requirements.
     for soname in needed_sonames:
-        if soname not in {"libgtk4-layer-shell.so.0", "libwgpu_native.so"}:
+        if soname != "libwgpu_native.so":
             rpm.append(f"{soname}()(64bit)")
     for symbol in sorted(set(re.findall(r"\b(?:GLIBCXX|CXXABI)_[\d.]+", symbols))):
         rpm.append(f"libstdc++.so.6({symbol})(64bit)")
@@ -201,18 +205,14 @@ def dependencies(binary, library, desktop, renderer):
 
 def package(version, arch, stage, destination, target):
     binary = stage / "bin/onda"
-    library = stage / "lib/onda/libgtk4-layer-shell.so.0"
     copy(ROOT / "build/linux-target/release/onda", binary, 0o755)
-    libdir = Path(output("pkg-config", "--variable=libdir", "gtk4-layer-shell-0"))
-    prefix = Path(output("pkg-config", "--variable=prefix", "gtk4-layer-shell-0"))
-    copy(libdir / "libgtk4-layer-shell.so.0", library, 0o755)
-    desktop = library.with_name("libOndaDesktop.so")
-    renderer = library.with_name("libwgpu_native.so")
+    desktop = stage / "lib/onda/libOndaDesktop.so"
+    renderer = stage / "lib/onda/libwgpu_native.so"
     for path in (desktop, renderer):
         copy(ROOT / "build/linux-target/release" / path.name, path, 0o755)
     copy(ROOT / "desktop/LICENSE-Blood.txt", stage / "share/doc/onda/licenses/Blood.txt")
     copy(ROOT / "shell/linux/licenses/wgpu-native.txt", stage / "share/doc/onda/licenses/wgpu-native.txt")
-    run("strip", "--strip-unneeded", str(binary), str(library), str(desktop))
+    run("strip", "--strip-unneeded", str(binary), str(desktop))
     if output(str(binary), "--version") != f"Onda {version}":
         raise ValueError("Packaged binary has the wrong version")
     copy(
@@ -227,16 +227,9 @@ def package(version, arch, stage, destination, target):
     copy(
         ROOT / "shell/linux/licenses/hex.txt", stage / "share/doc/onda/licenses/hex.txt"
     )
-    layer_license = prefix / "share/licenses/gtk4-layer-shell/LICENSE"
-    if not layer_license.is_file():
-        layer_license = Path("/usr/share/doc/libgtk4-layer-shell0/copyright")
-    copy(
-        layer_license,
-        stage / "share/doc/onda/licenses/gtk4-layer-shell.txt",
-    )
     copy(ROOT / "shell/linux/packaging/README.txt", stage / "share/doc/onda/README.txt")
     third_party_notices(stage, target)
-    deb, rpm, archlinux, versions, glibc = dependencies(binary, library, desktop, renderer)
+    deb, rpm, archlinux, versions, glibc = dependencies(binary, desktop, renderer)
     requirements = {
         "version": version,
         "architecture": arch,

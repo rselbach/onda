@@ -2,10 +2,11 @@ namespace onda
 
 extern service Host {
     fn exchange(address: u64, input: [u8], mut output: [u8]) -> u64 = "onda_exchange"
+    fn stage_meter_layer(enable: u32) = "onda_stage_meter_layer"
 }
 
 @derive(Copy, Eq)
-priv enum Window { Main, Setup, Notice, Meter, StepGuide }
+priv enum Window { Main, Setup, Notice, Meter, StepGuide, Alert }
 
 priv enum Msg {
     Go(str)
@@ -15,6 +16,14 @@ priv enum Msg {
     Edit (str, str, str)
     Picker(str)
     More(str)
+    PromptInput(ui.InputEvent)
+    KeyInput(ui.InputEvent)
+    RecorderInput(ui.InputEvent)
+    StartKeyEdit
+    SaveKey
+    CancelKey
+    RemoveKey
+    Focus(FocusTarget)
 }
 
 priv fn send(action: str, id: str = "", value: str = "") -> Msg {
@@ -36,12 +45,23 @@ priv struct State {
     wizard: Option<Wizard> = .None
     notice: Option<Notice> = .None
     overlay: Option<Overlay> = .None
-    native_meter: bool = false
+    meter_supported: bool = true
     download: str = ""
     percent: Option<f64> = .None
     origin: Option<ui.app.Point> = .None
     step_guide: Option<StepGuide> = .None
     step_guide_origin: Option<ui.app.Point> = .None
+    alert: Option<HostAlert> = .None
+    prompt_draft: str = ""
+    prompt_rev: u64 = 0
+    prompt_caret: u64 = 0
+    prompt_anchor: u64 = 0
+    prompt_focused: bool = false
+    editing_key: bool = false
+    key_draft: str = ""
+    key_focused: bool = false
+    clip: ClipOp = .None
+    focus_pending: Option<FocusTarget> = .None
     status: str = "Starting up"
     activity: str = ""
     shortcut_status: str = ""
@@ -79,6 +99,8 @@ priv fn State.select(mut s: State, page: str) {
     s.query = ""
     s.expanded = ""
     s.error = ""
+    clear_prompt_draft(mut s)
+    clear_key_draft(mut s)
     s.page = page.clone()
     if page.is_empty() {
         s.command("close")
@@ -108,14 +130,28 @@ priv fn State.receive(mut s: State, bytes: [u8]) fails { std.json.Bad } {
         "ShowUpdateNotice" => s.notice = .Some(e.field("data")?.decode<Notice>()?)
         "CloseUpdateNotice" => s.notice = .None
         "OnboardingChanged" => if s.setup { s.wizard = .Some(e.field("data")?.decode<Wizard>()?) }
-        "HotkeyChanged" => s.shortcut = .Some(e.field("data")?.decode<Shortcut>()?)
+        "HotkeyChanged" => {
+            let next = e.field("data")?.decode<Shortcut>()?
+            let was_recording = match s.shortcut {
+                .Some(prev) => prev.recording
+                .None => false
+            }
+            if std.os.linux() && next.recording && !was_recording {
+                s.focus_pending = .Some(.Recorder)
+            }
+            s.shortcut = .Some(move next)
+        }
         "GettingStartedChanged" => if s.page == "GettingStarted" { s.home = .Some(e.field("data")?.decode<Home>()?) }
         "GeneralChanged" => if s.page == "General" { s.general = .Some(e.field("data")?.decode<General>()?) }
         "HotkeyPageChanged" => if s.page == "Hotkey" { s.hotkey = .Some(e.field("data")?.decode<Hotkey>()?) }
         "SpeechChanged" => if s.page == "Speech" { s.speech = .Some(e.field("data")?.decode<Speech>()?) }
         "ReplacementsChanged" => if s.page == "Replacements" { s.rules = .Some(e.field("data")?.decode<Replacements>()?) }
         "HistoryPageChanged" => if s.page == "History" { s.history = .Some(e.field("data")?.decode<History>()?) }
-        "PostProcessingChanged" => if s.page == "PostProcessing" { s.cleanup = .Some(e.field("data")?.decode<Cleanup>()?) }
+        "PostProcessingChanged" => if s.page == "PostProcessing" {
+            let cleanup = e.field("data")?.decode<Cleanup>()?
+            sync_prompt_from_cleanup(mut s, cleanup)
+            s.cleanup = .Some(move cleanup)
+        }
         "AboutChanged" => if s.page == "About" { s.about = .Some(e.field("data")?.decode<About>()?) }
         "ShortcutStatus" => s.shortcut_status = e.field("data")?.as_str()?
         "TerminalPaste" => s.terminal_paste = .Some(e.field("data")?.as_bool()?)
@@ -128,11 +164,11 @@ priv fn State.receive(mut s: State, bytes: [u8]) fails { std.json.Bad } {
                 s.status = "${std.text.upper(status[0..first])}${status[first..]}"
             }
         }
-        "OverlayChanged" | "NativeMeter" => {
-            s.native_meter = kind == "NativeMeter"
+        "OverlayChanged" => {
             let o = e.field("data")?.decode<Overlay>()?
             if o.visible { s.overlay = .Some(move o) } else { s.overlay = .None }
         }
+        "MeterSupported" => s.meter_supported = e.field("data")?.as_bool()?
         "DownloadOverlayChanged" => {
             let d = e.field("data")?
             s.download = d.str_or("status", "")?
@@ -146,6 +182,7 @@ priv fn State.receive(mut s: State, bytes: [u8]) fails { std.json.Bad } {
             s.step_guide = .None
             s.step_guide_origin = .None
         }
+        "ShowAlert" => s.alert = .Some(e.field("data")?.decode<HostAlert>()?)
         "Quit" => s.quit = true
         _ => {}
     }
@@ -166,6 +203,7 @@ priv fn State.act(mut s: State, move msg: Msg) {
             .Notice => s.command("notice", "NotNow")
             .Meter => {}
             .StepGuide => s.command("guide_back")
+            .Alert => s.alert = .None
         }
         .Picker(id) => {
             s.picker = if id == s.picker { "" } else { id.clone() }
@@ -175,7 +213,14 @@ priv fn State.act(mut s: State, move msg: Msg) {
         .Send(action, id, value) => {
             s.picker = ""
             s.query = ""
-            if action == "quit" { s.quit = true } else { s.command(action, id, value) }
+            if action == "provider" || action == "done" { clear_key_draft(mut s) }
+            if action == "dismiss_alert" {
+                s.alert = .None
+            } else if action == "quit" {
+                s.quit = true
+            } else {
+                s.command(action, id, value)
+            }
         }
         .Edit(action, id, value) => match action {
             "trial" => s.trial = move value
@@ -183,6 +228,25 @@ priv fn State.act(mut s: State, move msg: Msg) {
             "filter" => s.query = move value
             _ => s.command(action, id, value)
         }
+        .PromptInput(ev) => handle_prompt_input(mut s, move ev)
+        .KeyInput(ev) => handle_key_input(mut s, move ev)
+        .RecorderInput(ev) => {
+            if linux_recorder_command(ev) is .Some((code, mods)) {
+                s.command("recorder_key", code, mods)
+            }
+        }
+        .StartKeyEdit => {
+            s.editing_key = true
+            s.key_draft = ""
+            s.focus_pending = .Some(.ApiKey)
+        }
+        .SaveKey => submit_key_draft(mut s)
+        .CancelKey => clear_key_draft(mut s)
+        .RemoveKey => {
+            s.command("api_key", "", "")
+            clear_key_draft(mut s)
+        }
+        .Focus(_) => {}
     }
 }
 
@@ -215,7 +279,7 @@ priv fn windows(s: State, mut sh: ui.app.Shell<Window, Msg>) {
         sh.window_with(.Notice, "Onda Update", standard(570.0, 340.0, 510.0, 320.0, true))
         sh.on_close(.Close(.Notice))
     }
-    if (!s.native_meter && s.overlay is .Some(_)) || !s.download.is_empty() {
+    if s.meter_supported && (s.overlay is .Some(_) || !s.download.is_empty()) {
         sh.window_with(.Meter, "Onda Dictation", meter_spec(s.origin))
     }
     if s.step_guide is .Some(_) {
@@ -226,10 +290,28 @@ priv fn windows(s: State, mut sh: ui.app.Shell<Window, Msg>) {
             }
         })
     }
+    if s.alert is .Some(_) {
+        sh.window_with(.Alert, "Onda", standard(440.0, 220.0, 380.0, 180.0, true))
+        sh.on_close(.Close(.Alert))
+    }
 }
 
 priv fn update(mut s: State, move msg: Msg, mut cmds: ui.Cmds<Msg>) {
     if msg is .TryIt(id) { cmds.focus(id) }
+    if msg is .Focus(target) {
+        match target {
+            .Prompt => cmds.focus(prompt_input_id())
+            .ApiKey => cmds.focus(key_input_id())
+            .Recorder => {
+                let step = match s.wizard {
+                    .Some(w) => if s.setup { w.step.clone() } else { "" }
+                    .None => ""
+                }
+                cmds.focus(recorder_capture_id(s.page, step))
+            }
+        }
+        return
+    }
     s.act(move msg)
 }
 
@@ -272,8 +354,61 @@ pub fn run(address: u64) -> i32 {
             s.pending.clear()
             if s.quit { break }
             runner.set_idle_wait_ms(if changed { 0 } else { 50 })
-            if !runner.next(mut s, windows, draw, update) { break }
+            let want_meter = s.meter_supported && (s.overlay is .Some(_) || !s.download.is_empty())
+            let stage_meter = want_meter && !runner.is_open(.Meter)
+            if stage_meter && std.os.linux() {
+                let main_win = runner.window_handle(.Main)
+                if main_win != 0u64 {
+                    let slot: [ui.DisplayMetrics; 1] = [ui.DisplayMetrics.zero()]
+                    if ui.WindowHost.display_at_pointer(main_win, mut slot) == 1u64 {
+                        let m = slot[0u64]
+                        let vis = m.visible_rect()
+                        if vis.w > 0.0 && vis.h > 0.0 {
+                            let raw_x = vis.x + (vis.w - 420.0) / 2.0
+                            let x = if raw_x < vis.x { vis.x } else { raw_x }
+                            let raw_y = if m.top_left_origin() {
+                                vis.y + vis.h - 106.0 - 32.0
+                            } else {
+                                vis.y + 32.0
+                            }
+                            let y = if raw_y < vis.y { vis.y } else { raw_y }
+                            s.origin = .Some(ui.app.Point.new(x, y))
+                        }
+                    }
+                }
+            }
+            if stage_meter { Host.stage_meter_layer(1) }
+            let ok = runner.next(mut s, windows, draw, update)
+            if stage_meter { Host.stage_meter_layer(0) }
+            if !ok { break }
             if runner.open_error_count() != 0 { return 2 }
+            let win = runner.window_handle(.Main)
+            let clip = std.mem.replace(mut s.clip, ClipOp.None)
+            match move clip {
+                .None => {}
+                .Copy(text) => {
+                    if win != 0u64 {
+                        let _ = ui.engine.host_clipboard_write(win, text)
+                    }
+                }
+                .PastePrompt => {
+                    if win != 0u64 && ui.engine.host_clipboard_read(win) is .Some(text) {
+                        replace_prompt_selection(mut s, normalize_newlines(text))
+                        runner.invalidate_all()
+                    }
+                }
+                .PasteKey => {
+                    if win != 0u64 && ui.engine.host_clipboard_read(win) is .Some(text) {
+                        s.key_draft.push(sanitize_key_paste(text))
+                        runner.invalidate_all()
+                    }
+                }
+            }
+            if s.focus_pending is .Some(target) {
+                s.focus_pending = .None
+                let target_win = if target == .Recorder && s.setup { Window.Setup } else { Window.Main }
+                let _ = runner.send(mut s, target_win, Msg.Focus(target), update)
+            }
         }
         return 0
     }
@@ -364,12 +499,20 @@ test "Blood draws a main window and starts and closes the floating meter" {
         r.invalidate_all()
         assert r.next(mut s, windows, draw, update)
         assert r.window_handle(.Meter) == 0
-        // The Linux host already owns the floating surface.
-        s.receive(r#"{"kind":"NativeMeter","data":{"visible":true,"content":{"kind":"Preview","text":"Troy and Abed","levels":[0.05]}}}"#)?
+        s.receive(r#"{"kind":"MeterSupported","data":false}"#)?
+        s.receive(r#"{"kind":"OverlayChanged","data":{"visible":true,"content":{"kind":"Preview","text":"Troy and Abed","levels":[0.05]}}}"#)?
         r.invalidate_all()
         assert r.next(mut s, windows, draw, update)
         assert s.overlay is .Some(_)
         assert r.window_handle(.Meter) == 0
+        s.receive(r#"{"kind":"ShowAlert","data":{"title":"Could not start","message":"Microphone unavailable.","button":"OK"}}"#)?
+        r.invalidate_all()
+        assert r.next(mut s, windows, draw, update)
+        assert r.window_handle(.Alert) != 0
+        s.act(send("dismiss_alert"))
+        r.invalidate_all()
+        assert r.next(mut s, windows, draw, update)
+        assert r.window_handle(.Alert) == 0
         assert r.open_error_count() == 0
     }
 }
@@ -397,4 +540,47 @@ test "step guide renders wrapped steps and closes cleanly" {
         assert r.window_handle(.StepGuide) == 0
         assert r.open_error_count() == 0
     }
+}
+
+test "masked API key entry hides text and clears on save, cancel, remove, and provider switch" {
+    let s = State {}
+    s.editing_key = true
+    handle_key_input(mut s, key_ev(.Text { text: "sk-greendale\n" }))
+    assert s.key_draft == "sk-greendale"
+    assert masked_key(s.key_draft, false) == "••••••••••••"
+    assert masked_key(s.key_draft, true) == "••••••••••••│"
+    // Copy and cut must not leak the secret to the clipboard.
+    handle_key_input(mut s, key_ev(.Key { key: .Char { ch: 'c' }, repeat: false }, ui.Mods { cmd: true }))
+    assert s.clip is .None
+    handle_key_input(mut s, key_ev(.Key { key: .Char { ch: 'x' }, repeat: false }, ui.Mods { cmd: true }))
+    assert s.clip is .None
+    assert s.key_draft == "sk-greendale"
+    handle_key_input(mut s, key_ev(.Key { key: .Enter, repeat: false }))
+    assert s.pending.len() == 1
+    assert s.pending[0][0] == "api_key"
+    assert s.pending[0][2] == "sk-greendale"
+    assert s.key_draft.is_empty()
+    assert !s.editing_key
+
+    s.editing_key = true
+    handle_key_input(mut s, key_ev(.Text { text: "draft" }))
+    handle_key_input(mut s, key_ev(.Key { key: .Escape, repeat: false }))
+    assert s.key_draft.is_empty()
+    assert !s.editing_key
+
+    s.editing_key = true
+    handle_key_input(mut s, key_ev(.Text { text: "draft" }))
+    s.act(.RemoveKey)
+    assert s.pending[1][0] == "api_key"
+    assert s.pending[1][2].is_empty()
+    assert s.key_draft.is_empty()
+    assert !s.editing_key
+
+    s.editing_key = true
+    handle_key_input(mut s, key_ev(.Text { text: "draft" }))
+    s.act(send("provider", "openrouter"))
+    assert s.pending[2][0] == "provider"
+    assert s.pending[2][1] == "openrouter"
+    assert s.key_draft.is_empty()
+    assert !s.editing_key
 }

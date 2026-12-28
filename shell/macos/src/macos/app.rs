@@ -4,7 +4,7 @@ use std::cell::RefCell;
 use std::collections::VecDeque;
 use std::path::{Path, PathBuf};
 use std::ptr::NonNull;
-use std::sync::{Arc, Mutex, PoisonError, Weak};
+use std::sync::{Arc, PoisonError};
 use std::thread;
 use std::time::Duration;
 
@@ -13,15 +13,14 @@ use objc2::rc::Retained;
 use objc2::runtime::ProtocolObject;
 use objc2::{MainThreadMarker, MainThreadOnly, define_class, msg_send};
 use objc2_app_kit::{
-    NSAlert, NSAlertFirstButtonReturn, NSAlertStyle, NSAlertThirdButtonReturn, NSApplication,
-    NSApplicationActivationPolicy, NSApplicationDelegate, NSApplicationDidBecomeActiveNotification,
-    NSApplicationTerminateReply, NSEvent, NSEventModifierFlags, NSEventType, NSScreen,
-    NSScrollView, NSSecureTextField, NSSquareStatusItemLength, NSStatusBar, NSStatusItem,
-    NSTextView, NSWorkspace,
+    NSAlert, NSAlertStyle, NSApplication, NSApplicationActivationPolicy, NSApplicationDelegate,
+    NSApplicationDidBecomeActiveNotification, NSApplicationTerminateReply, NSEvent,
+    NSEventModifierFlags, NSEventType, NSScreen, NSSquareStatusItemLength, NSStatusBar,
+    NSStatusItem, NSWorkspace,
 };
 use objc2_foundation::{
     NSLocale, NSNotification, NSNotificationCenter, NSObject, NSObjectProtocol, NSPoint,
-    NSProcessInfo, NSRect, NSSize, NSString, NSURL,
+    NSProcessInfo, NSString, NSURL,
 };
 use onda_adapters::Keychain;
 use onda_app::ports::{Permissions, SystemSpeech};
@@ -105,10 +104,6 @@ impl AppState {
 
     fn next_snapshot(&mut self) -> Option<Vec<u8>> {
         self.snapshots.pop_front()
-    }
-
-    fn app_weak(&self) -> Option<Weak<Mutex<Option<App>>>> {
-        self.core.as_ref().map(|c| Arc::downgrade(&c.app))
     }
 
     fn with_app(&self, f: impl FnOnce(&App)) {
@@ -391,7 +386,7 @@ impl AppState {
                     ns_app.activateIgnoringOtherApps(true);
                 }
             }
-            Event::ActivateApp => {
+            Event::ShowAlert { .. } | Event::ActivateApp => {
                 #[allow(deprecated)]
                 NSApplication::sharedApplication(self.mtm).activateIgnoringOtherApps(true);
             }
@@ -519,34 +514,13 @@ impl EventSink for AppEventSink {
     fn emit(&self, event: Event) {
         let snapshot = event.desktop_snapshot();
         sys::dispatch_main(move || {
-            let alert = match event {
-                Event::ShowAlert {
-                    title,
-                    message,
-                    button,
-                } => {
-                    let mtm = STATE.with_borrow(|slot| slot.as_ref().map(|s| s.mtm));
-                    mtm.map(|mtm| (mtm, title, message, button))
+            STATE.with_borrow_mut(|slot| {
+                let Some(state) = slot else { return };
+                if let Some(data) = snapshot {
+                    state.enqueue(data);
                 }
-                other => {
-                    STATE.with_borrow_mut(|slot| {
-                        let Some(state) = slot else { return };
-                        if let Some(data) = snapshot {
-                            state.enqueue(data);
-                        }
-                        state.handle_event(other);
-                    });
-                    None
-                }
-            };
-            if let Some((mtm, title, message, button)) = alert {
-                let modal = NSAlert::new(mtm);
-                modal.setAlertStyle(NSAlertStyle::Critical);
-                modal.setMessageText(&NSString::from_str(&title));
-                modal.setInformativeText(&NSString::from_str(&message));
-                modal.addButtonWithTitle(&NSString::from_str(button));
-                modal.runModal();
-            }
+                state.handle_event(event);
+            });
         });
     }
 }
@@ -631,101 +605,13 @@ impl DesktopBridge for HostBridge {
     }
 
     fn on_command(&mut self, args: [String; 3]) {
-        // Modal alerts spin a nested run loop that can re-enter STATE via dispatch_main
-        // or delegate callbacks, so release the RefCell borrow before calling runModal().
-        match args[0].as_str() {
-            "key" => {
-                let ctx = STATE.with_borrow(|slot| {
-                    let state = slot.as_ref()?;
-                    Some((state.mtm, state.app_weak()?))
-                });
-                if let Some((mtm, app_weak)) = ctx {
-                    edit_key(mtm, app_weak);
-                }
-            }
-            "edit_text" => {
-                let ctx = STATE.with_borrow(|slot| {
-                    let state = slot.as_ref()?;
-                    Some((state.mtm, state.app_weak()?))
-                });
-                if let Some((mtm, app_weak)) = ctx {
-                    edit_prompt(mtm, app_weak, &args[2]);
-                }
-            }
-            _ => {
-                let launch_err = STATE.with_borrow_mut(|slot| {
-                    let state = slot.as_mut()?;
-                    state.command(&args[0], &args[1], &args[2]).err()
-                });
-                if let Some((mtm, err)) = launch_err {
-                    fail_to_launch(mtm, &err);
-                }
-            }
-        }
-    }
-}
-
-fn edit_prompt(mtm: MainThreadMarker, app_weak: Weak<Mutex<Option<App>>>, text: &str) {
-    let alert = NSAlert::new(mtm);
-    alert.setMessageText(&NSString::from_str("Edit prompt"));
-    let scroll = NSScrollView::initWithFrame(
-        NSScrollView::alloc(mtm),
-        NSRect::new(NSPoint::new(0.0, 0.0), NSSize::new(510.0, 290.0)),
-    );
-    scroll.setHasVerticalScroller(true);
-    scroll.setBorderType(objc2_app_kit::NSBorderType::BezelBorder);
-    let bounds = scroll.contentView().bounds();
-    let editor = NSTextView::initWithFrame(NSTextView::alloc(mtm), bounds);
-    editor.setRichText(false);
-    editor.setAllowsUndo(true);
-    editor.setVerticallyResizable(true);
-    editor.setAutoresizingMask(objc2_app_kit::NSAutoresizingMaskOptions::ViewWidthSizable);
-    if let Some(container) = unsafe { editor.textContainer() } {
-        unsafe {
-            let _: () = msg_send![&*container, setWidthTracksTextView: true];
-        }
-    }
-    editor.setString(&NSString::from_str(text));
-    scroll.setDocumentView(Some(&editor));
-    alert.setAccessoryView(Some(&scroll));
-    alert.window().setInitialFirstResponder(Some(&editor));
-    alert.addButtonWithTitle(&NSString::from_str("Done"));
-    alert.addButtonWithTitle(&NSString::from_str("Cancel"));
-    if alert.runModal() == NSAlertFirstButtonReturn {
-        let updated = editor.string().to_string();
-        with_app_weak(&app_weak, |app| app.prompt_edited(updated));
-    }
-}
-
-fn edit_key(mtm: MainThreadMarker, app_weak: Weak<Mutex<Option<App>>>) {
-    let alert = NSAlert::new(mtm);
-    alert.setMessageText(&NSString::from_str("Provider API key"));
-    alert.setInformativeText(&NSString::from_str(
-        "Save a new key to Keychain or remove the stored key.",
-    ));
-    let key = NSSecureTextField::initWithFrame(
-        NSSecureTextField::alloc(mtm),
-        NSRect::new(NSPoint::new(0.0, 0.0), NSSize::new(320.0, 24.0)),
-    );
-    alert.setAccessoryView(Some(&key));
-    alert.window().setInitialFirstResponder(Some(&key));
-    alert.addButtonWithTitle(&NSString::from_str("Save"));
-    alert.addButtonWithTitle(&NSString::from_str("Cancel"));
-    alert.addButtonWithTitle(&NSString::from_str("Remove Key"));
-    let result = alert.runModal();
-    let value = key.stringValue().to_string();
-    if result == NSAlertThirdButtonReturn
-        || (result == NSAlertFirstButtonReturn && !value.is_empty())
-    {
-        let submitted = if result == NSAlertThirdButtonReturn {
-            String::new()
-        } else {
-            value
-        };
-        with_app_weak(&app_weak, |app| {
-            app.api_key_edited(submitted);
-            app.api_key_commit();
+        let launch_err = STATE.with_borrow_mut(|slot| {
+            let state = slot.as_mut()?;
+            state.command(&args[0], &args[1], &args[2]).err()
         });
+        if let Some((mtm, err)) = launch_err {
+            fail_to_launch(mtm, &err);
+        }
     }
 }
 

@@ -97,7 +97,6 @@ impl Core {
             build_ports: |ctx: onda_host::runtime::ComposeContext<'_>| {
                 let output = Arc::new(Output::new(
                     ctx.runtime.clone(),
-                    port_events.clone(),
                     ctx.paths.root(),
                     needs_portal,
                     held.clone(),
@@ -135,7 +134,6 @@ impl Core {
                 })
             },
         })?;
-        // Step 2 removes the GTK4 fallback pages that access `core.app` directly.
         let app = host
             .app
             .lock()

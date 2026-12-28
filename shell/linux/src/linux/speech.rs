@@ -78,27 +78,6 @@ pub fn cpus() -> usize {
     std::thread::available_parallelism().map_or(1, usize::from)
 }
 
-/// The Speech page's note on CPU inference and live preview.
-pub fn preview_note(cpus: usize) -> String {
-    if cpus < PREVIEW_MIN_CPUS {
-        return format!(
-            "Linux uses CPU inference. Live preview needs {PREVIEW_MIN_CPUS} CPU cores, and \
-             this computer has {cpus}."
-        );
-    }
-    let catalog = Catalog::gguf();
-    let streaming: Vec<&str> = catalog
-        .models()
-        .iter()
-        .filter(|model| model.live_preview)
-        .map(|model| model.name)
-        .collect();
-    format!(
-        "Linux uses CPU inference. Live preview works with {}.",
-        streaming.join(" and ")
-    )
-}
-
 pub fn engine(id: ModelId, directory: &Path) -> Option<Box<dyn SpeechEngine>> {
     let manifest = manifest(id)?;
     Some(Box::new(Gguf {
@@ -388,27 +367,6 @@ mod tests {
         ];
         for (name, id, cpus, want) in cases {
             assert_eq!(previews(id, cpus), want, "{name}");
-        }
-    }
-
-    #[test]
-    fn speech_page_note_says_where_preview_runs() {
-        let cases = [
-            (
-                8,
-                "Linux uses CPU inference. Live preview works with Parakeet Unified.",
-            ),
-            (
-                4,
-                "Linux uses CPU inference. Live preview works with Parakeet Unified.",
-            ),
-            (
-                2,
-                "Linux uses CPU inference. Live preview needs 4 CPU cores, and this computer has 2.",
-            ),
-        ];
-        for (cpus, want) in cases {
-            assert_eq!(preview_note(cpus), want, "{cpus} CPUs");
         }
     }
 

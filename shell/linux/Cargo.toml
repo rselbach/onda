@@ -1,6 +1,6 @@
 [package]
 name = "onda-linux"
-description = "Linux host and GTK accessibility fallback for Onda’s Blood desktop."
+description = "Linux host for Onda’s shared core and Blood desktop."
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
@@ -12,9 +12,6 @@ name = "onda"
 path = "src/main.rs"
 
 [target.'cfg(target_os = "linux")'.dependencies]
-adw = { package = "libadwaita", version = "0.9", features = ["v1_5"] }
-gtk = { package = "gtk4", version = "0.11", features = ["v4_12"] }
-gtk4-layer-shell = "0.8"
 anyhow = "1"
 ashpd = { version = "0.13", default-features = false, features = ["tokio", "global_shortcuts", "remote_desktop", "screencast"] }
 async-channel = "2"
@@ -43,9 +40,8 @@ wl-clipboard-rs = "0.9"
 rustix = { version = "1", features = ["process", "event"] }
 ksni = { version = "0.3", features = ["blocking"] }
 gio = { version = "0.22", features = ["v2_80"] }
-pangocairo = "0.22"
 gio-unix = "0.22"
-gdk4-wayland = { version = "0.11", features = ["v4_12"] }
+glib = "0.22"
 
 [dev-dependencies]
 hound = "3.5.1"

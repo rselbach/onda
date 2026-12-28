@@ -67,13 +67,12 @@ Permissions…" lands on General.
 
 ## On Linux
 
-One GTK window named `Onda`, 1060x780, with the same sidebar groups. The
-header shows the page name over `Onda` and holds a `Quit` button. Closing
+One Blood window named `Onda`, 1000x720, with the same sidebar groups. Closing
 the window hides it and Onda keeps running.
 
 What differs:
 
-- `win-presence` does not apply. A GTK application has no Dock presence to
+- `win-presence` does not apply. A Linux desktop host has no Dock presence to
   switch.
 - `win-getting-started` shows the Setup checklist with the Speech Model row
   alone, because Linux has no permission rows, then `Run Setup Again` and
@@ -94,21 +93,20 @@ Driving it:
 
 1. `menu RUN_ID press "Open Onda"` or `launch --show-window`, then
    `wait-window RUN_ID main`.
-2. `ui RUN_ID tree --save NAME` and `screenshot RUN_ID NAME` per page. The
-   `[selected]` sidebar row and the header label name the page, and the
-   page's own panel lists its groups, rows, and controls with their states.
+2. `screenshot RUN_ID NAME` per page. The highlighted sidebar row and the
+   page heading name the page.
 3. Change pages with `click RUN_ID X Y` on a sidebar row. Read the row's
-   position from the screenshot. GTK reports no action for a list row.
-4. `ui RUN_ID press "<title>"` flips a switch row or presses a button. Two
-   controls with one name need `--index N`.
-5. A combo row and a text field need `click`, then `key` or `type` once
-   `exec RUN_ID -- xdotool windowfocus <id>` gave the window the keyboard.
-6. Record a shortcut: `ui RUN_ID press "Record Shortcut"`, give the window
-   the keyboard with `exec RUN_ID -- xdotool windowfocus <id>`, then
-   `key RUN_ID ctrl+alt+d`. The tree reads `Current shortcut: Ctrl+Alt+D`,
+   position from the screenshot.
+4. Blood keeps Linux AT-SPI disabled (`UI_LINUX_A11Y_ENABLED = 0`), so toggle
+   switches and press buttons with `click RUN_ID X Y` from the screenshot.
+5. For a picker or text field, `click` it, then send `key` or `type` once
+   `exec RUN_ID -- xdotool windowfocus <id>` gives the window the keyboard.
+6. Record a shortcut: `click` **Record Shortcut** from the screenshot, give
+   the window the keyboard with `exec RUN_ID -- xdotool windowfocus <id>`,
+   then `key RUN_ID ctrl+alt+d`. A follow-up screenshot shows `Ctrl+Alt+D`,
    `hotkey` in `<data>/settings.json` holds `KeyD`, and
    `hotkey RUN_ID hold 2 ctrl+alt+d` shows the overlay.
-7. Prove a setting twice: the control's state in `ui tree`, and the key in
+7. Prove a setting twice: the screenshot of the control, and the key in
    `<data>/settings.json`. `ctl RUN_ID quit` then `relaunch RUN_ID` proves
    that it survives a restart.
 
@@ -119,7 +117,8 @@ Gotchas:
   `~/.config`, and that file is the proof. No login happens.
 - Every window opens at 0,0. The paste target moves itself to 1080,0, so
   it does not cover Onda's window.
-- The alert dialogs are drawn inside the window. `ui tree` shows one as
-  `alert "<title>"` with its buttons.
+- Alert dialogs open as a separate Blood `Onda` window (440x220). Because
+  Blood disables AT-SPI on Linux, verify them with `windows` and
+  `screenshot`.
 - A run uses the default theme of an empty home. Light and dark appearance
   need a desktop.

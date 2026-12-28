@@ -4,9 +4,6 @@
 /// X11 and GDK number a key this far above the kernel's number for it.
 const XKB_OFFSET: u32 = 8;
 
-/// The W3C code the core gets for a key this table does not hold.
-const UNIDENTIFIED: &str = "Unidentified";
-
 /// The kernel's number for each key, from `linux/input-event-codes.h`, and
 /// the key's W3C `KeyboardEvent.code`.
 #[rustfmt::skip]
@@ -37,10 +34,10 @@ const KEYS: &[(u32, &str)] = &[
 ];
 
 /// The W3C code of the key that GDK and X11 report as `keycode`.
-pub fn code(keycode: u32) -> &'static str {
+pub fn code(keycode: u32) -> Option<&'static str> {
     KEYS.iter()
         .find(|(key, _)| Some(*key) == keycode.checked_sub(XKB_OFFSET))
-        .map_or(UNIDENTIFIED, |(_, code)| code)
+        .map(|(_, code)| *code)
 }
 
 /// The keycode X11 reports for the key with the W3C code `code`.
@@ -50,7 +47,6 @@ pub fn keycode(code: &str) -> Option<u8> {
 }
 
 /// Every W3C `KeyboardEvent.code` in the table.
-#[cfg(test)]
 pub fn codes() -> impl Iterator<Item = &'static str> {
     KEYS.iter().map(|(_, code)| *code)
 }
@@ -72,13 +68,13 @@ mod tests {
             ("the last key of the table", 202, "F24"),
         ];
         for (name, hardware, w3c) in cases {
-            assert_eq!(code(hardware), w3c, "{name}");
+            assert_eq!(code(hardware), Some(w3c), "{name}");
             assert_eq!(keycode(w3c), u8::try_from(hardware).ok(), "{name}");
         }
         for unknown in [0, 3, 248, u32::MAX] {
-            assert_eq!(code(unknown), UNIDENTIFIED, "{unknown}");
+            assert_eq!(code(unknown), None, "{unknown}");
         }
-        assert_eq!(keycode(UNIDENTIFIED), None);
+        assert_eq!(keycode("Unidentified"), None);
     }
 
     #[test]

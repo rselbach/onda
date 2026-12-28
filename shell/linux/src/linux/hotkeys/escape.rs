@@ -368,7 +368,7 @@ mod tests {
     }
 
     #[test]
-    #[ignore = "needs an X11 display of its own; run scripts/test-linux-gui.sh"]
+    #[ignore = "needs an X11 display of its own"]
     fn x11_escape_is_claimed_only_while_the_claim_lives() {
         let desktop = Desktop::new();
         let plain = [ModifierSet::EMPTY];
