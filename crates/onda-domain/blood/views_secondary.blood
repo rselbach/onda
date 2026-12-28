@@ -1,0 +1,787 @@
+namespace dictation
+
+// Secondary view builders (WIN-2, WIN-4..WIN-7, WIN-16..WIN-21, REP-8..REP-11, DL-14).
+// Coarse JSON-in / JSON-out exports keep copy tables and view-assembly rules in Blood.
+// All private items are prefixed with VS_ / vs_ to avoid collisions across namespace dictation.
+
+// --- Shared helpers ---
+
+priv const VS_LIB_ALL: u8 = 0
+priv const VS_LIB_MACOS: u8 = 1
+priv const VS_LIB_LINUX: u8 = 2
+
+priv const VS_TAGLINE: str = "Local speech-to-text. Audio is processed on-device; optional transcript refinement runs locally or through a cloud provider."
+priv const VS_COOT_NAME: str = "Coot Scribe 0.8B"
+priv const VS_COOT_ATTRIBUTION: str = "Coot Scribe 0.8B by Coot AI, fine-tuned from Qwen3.5-0.8B (Apache 2.0); GGUF conversion by Coot AI"
+priv const VS_COOT_LICENSE: str = "MIT"
+priv const VS_COOT_URL: str = "https://huggingface.co/Coot-AI/coot-scribe-0.8b/blob/main/LICENSE"
+
+priv const VS_RUN_SETUP_AGAIN: str = "Run Setup Again"
+priv const VS_READY_LINE: str = "Onda is ready"
+
+priv const VS_REPLACEMENTS_TITLE: str = "Instant Replacement"
+priv const VS_REPLACEMENTS_EMPTY: str = "No rules yet. Add a phrase Onda keeps getting wrong and what it should type instead."
+priv const VS_REPLACEMENTS_FOOTER: str = "Runs after transcription and post-processing, right before Onda types. Matching ignores case and only hits whole words. Separate several phrases with commas. Leave With empty to delete the phrase, such as \"um\" or \"you know\"."
+
+priv struct VS_LibEntry {
+    name: str
+    license: str
+    url: str
+    target: u8
+}
+
+priv fn vs_lib_included(target: u8, is_linux: bool) -> bool {
+    match target {
+        VS_LIB_ALL => true
+        VS_LIB_MACOS => !is_linux
+        VS_LIB_LINUX => is_linux
+        _ => false
+    }
+}
+
+priv fn vs_libraries() -> Vec<VS_LibEntry> {
+    let entries = Vec.with_capacity<VS_LibEntry>(26)
+    entries.push(VS_LibEntry { name: "aws-lc-rs", license: "ISC and (Apache-2.0 or ISC)", url: "https://github.com/aws/aws-lc-rs", target: VS_LIB_ALL })
+    entries.push(VS_LibEntry { name: "aws-lc-sys", license: "ISC, Apache-2.0, MIT, and BSD-3-Clause", url: "https://github.com/aws/aws-lc-rs", target: VS_LIB_ALL })
+    entries.push(VS_LibEntry { name: "cpal", license: "Apache-2.0", url: "https://github.com/RustAudio/cpal", target: VS_LIB_ALL })
+    entries.push(VS_LibEntry { name: "ed25519-dalek", license: "BSD-3-Clause", url: "https://github.com/dalek-cryptography/curve25519-dalek", target: VS_LIB_ALL })
+    entries.push(VS_LibEntry { name: "Hex desktop integration", license: "MIT", url: "https://github.com/anomalyco/hex", target: VS_LIB_LINUX })
+    entries.push(VS_LibEntry { name: "jiff", license: "MIT or Unlicense", url: "https://github.com/BurntSushi/jiff", target: VS_LIB_ALL })
+    entries.push(VS_LibEntry { name: "keyring", license: "MIT or Apache-2.0", url: "https://github.com/open-source-cooperative/keyring-rs", target: VS_LIB_MACOS })
+    entries.push(VS_LibEntry { name: "llama.cpp", license: "MIT", url: "https://github.com/ggml-org/llama.cpp", target: VS_LIB_ALL })
+    entries.push(VS_LibEntry { name: "mediaremote-adapter", license: "BSD-3-Clause", url: "https://github.com/ejbills/mediaremote-adapter", target: VS_LIB_MACOS })
+    entries.push(VS_LibEntry { name: "objc2", license: "MIT", url: "https://github.com/madsmtm/objc2", target: VS_LIB_MACOS })
+    entries.push(VS_LibEntry { name: "reqwest", license: "MIT or Apache-2.0", url: "https://github.com/seanmonstar/reqwest", target: VS_LIB_ALL })
+    entries.push(VS_LibEntry { name: "rtrb", license: "MIT or Apache-2.0", url: "https://github.com/mgeier/rtrb", target: VS_LIB_ALL })
+    entries.push(VS_LibEntry { name: "rubato", license: "MIT or Apache-2.0", url: "https://github.com/HEnquist/rubato", target: VS_LIB_ALL })
+    entries.push(VS_LibEntry { name: "rustls", license: "Apache-2.0, ISC, or MIT", url: "https://github.com/rustls/rustls", target: VS_LIB_ALL })
+    entries.push(VS_LibEntry { name: "security-framework", license: "MIT or Apache-2.0", url: "https://github.com/kornelski/rust-security-framework", target: VS_LIB_MACOS })
+    entries.push(VS_LibEntry { name: "serde", license: "MIT or Apache-2.0", url: "https://github.com/serde-rs/serde", target: VS_LIB_ALL })
+    entries.push(VS_LibEntry { name: "serde_json", license: "MIT or Apache-2.0", url: "https://github.com/serde-rs/json", target: VS_LIB_ALL })
+    entries.push(VS_LibEntry { name: "sha2", license: "MIT or Apache-2.0", url: "https://github.com/RustCrypto/hashes", target: VS_LIB_ALL })
+    entries.push(VS_LibEntry { name: "tempfile", license: "MIT or Apache-2.0", url: "https://github.com/Stebalien/tempfile", target: VS_LIB_ALL })
+    entries.push(VS_LibEntry { name: "tokio", license: "MIT", url: "https://github.com/tokio-rs/tokio", target: VS_LIB_ALL })
+    entries.push(VS_LibEntry { name: "tracing", license: "MIT", url: "https://github.com/tokio-rs/tracing", target: VS_LIB_ALL })
+    entries.push(VS_LibEntry { name: "tracing-oslog", license: "Zlib", url: "https://github.com/Absolucy/tracing-oslog", target: VS_LIB_MACOS })
+    entries.push(VS_LibEntry { name: "transcribe.cpp", license: "MIT", url: "https://github.com/handy-computer/transcribe.cpp", target: VS_LIB_ALL })
+    entries.push(VS_LibEntry { name: "unicode-normalization", license: "(MIT or Apache-2.0) and Unicode-3.0", url: "https://github.com/unicode-rs/unicode-normalization", target: VS_LIB_ALL })
+    entries.push(VS_LibEntry { name: "unicode-segmentation", license: "MIT or Apache-2.0", url: "https://github.com/unicode-rs/unicode-segmentation", target: VS_LIB_ALL })
+    entries.push(VS_LibEntry { name: "uuid", license: "MIT or Apache-2.0", url: "https://github.com/uuid-rs/uuid", target: VS_LIB_ALL })
+    entries
+}
+
+// --- About page (WIN-21) ---
+
+@derive(std.Json)
+priv struct VS_AboutModel {
+    name: str
+    attribution: str
+    license_name: str
+    license_url: str
+}
+
+@derive(std.Json)
+priv struct VS_AboutLibrary {
+    name: str
+    license: str
+    url: str
+}
+
+@derive(std.Json)
+priv struct VS_AboutIn {
+    version: str
+    is_linux: bool
+    models: Vec<VS_AboutModel>
+}
+
+@derive(std.Json)
+priv struct VS_AboutOut {
+    app_name: str
+    version: str
+    tagline: str
+    models_title: str
+    models: Vec<VS_AboutModel>
+    libraries_title: str
+    libraries: Vec<VS_AboutLibrary>
+}
+
+priv fn vs_build_about(input: VS_AboutIn) -> VS_AboutOut {
+    let models = Vec.with_capacity<VS_AboutModel>(input.models.len() + 1)
+    for m in input.models {
+        models.push(VS_AboutModel {
+            name: m.name.clone(),
+            attribution: m.attribution.clone(),
+            license_name: m.license_name.clone(),
+            license_url: m.license_url.clone(),
+        })
+    }
+    models.push(VS_AboutModel {
+        name: VS_COOT_NAME,
+        attribution: VS_COOT_ATTRIBUTION,
+        license_name: VS_COOT_LICENSE,
+        license_url: VS_COOT_URL,
+    })
+
+    let libraries = Vec.new<VS_AboutLibrary>()
+    for entry in vs_libraries() {
+        if vs_lib_included(entry.target, input.is_linux) {
+            libraries.push(VS_AboutLibrary {
+                name: entry.name.clone(),
+                license: entry.license.clone(),
+                url: entry.url.clone(),
+            })
+        }
+    }
+
+    VS_AboutOut {
+        app_name: "Onda",
+        version: "Version ${input.version}",
+        tagline: VS_TAGLINE,
+        models_title: "Models",
+        models: move models,
+        libraries_title: "Libraries",
+        libraries: move libraries,
+    }
+}
+
+@export("onda_vs_about")
+pub fn vs_about(json_in: [u8], mut out: [u8]) -> u64 {
+    let input = std.json.decode_bytes<VS_AboutIn>(json_in) ?? return 0
+    write(std.json.encode(vs_build_about(input)), mut out)
+}
+
+// --- Speech page (WIN-18..WIN-20) ---
+
+@derive(std.Json)
+priv struct VS_LangIn {
+    code: str
+    name: str
+}
+
+@derive(std.Json)
+priv struct VS_LangOptionOut {
+    code: str
+    name: str
+    automatic: bool
+    divider_after: bool
+}
+
+@derive(std.Json)
+priv struct VS_NoteAction {
+    model_id: str
+    kind: str
+    title: str
+    enabled: bool
+}
+
+@derive(std.Json)
+priv struct VS_Compatibility {
+    text: str
+    warning: bool
+    action: Option<VS_NoteAction>
+}
+
+@derive(std.Json)
+priv struct VS_SpeechModelIn {
+    id: str
+    name: str
+    selected: bool
+    size_hint: str
+    recommended: bool
+    description: str
+    supported: bool
+    downloading_progress: Option<f64>
+    downloaded: bool
+    deletable: bool
+}
+
+@derive(std.Json)
+priv struct VS_ModelControlOut {
+    kind: str
+    @std.Json(omit_empty)
+    progress: Option<f64>
+    @std.Json(omit_empty)
+    percent: Option<str>
+    @std.Json(omit_empty)
+    cancel_title: Option<str>
+    @std.Json(omit_empty)
+    title: Option<str>
+}
+
+@derive(std.Json)
+priv struct VS_SpeechModelOut {
+    id: str
+    name: str
+    selected: bool
+    size_hint: str
+    recommended: Option<str>
+    description: str
+    unsupported: Option<str>
+    control: VS_ModelControlOut
+    delete_tooltip: Option<str>
+}
+
+@derive(std.Json)
+priv struct VS_SpeechAlert {
+    id: u64
+    title: str
+    message: str
+    confirm: Option<str>
+    dismiss: str
+}
+
+@derive(std.Json)
+priv struct VS_SpeechIn {
+    auto_code: str
+    auto_name: str
+    language_code: str
+    language_display_name: str
+    languages: Vec<VS_LangIn>
+    compatibility: Option<VS_Compatibility>
+    models: Vec<VS_SpeechModelIn>
+    alert: Option<VS_SpeechAlert>
+}
+
+@derive(std.Json)
+priv struct VS_SpeechOut {
+    language_label: str
+    languages: Vec<VS_LangOptionOut>
+    selected_language: str
+    compatibility: Option<VS_Compatibility>
+    models: Vec<VS_SpeechModelOut>
+    alert: Option<VS_SpeechAlert>
+}
+
+priv fn vs_build_speech(move input: VS_SpeechIn) -> VS_SpeechOut {
+    let languages = Vec.with_capacity<VS_LangOptionOut>(input.languages.len() + 1)
+    languages.push(VS_LangOptionOut {
+        code: input.auto_code.clone(),
+        name: input.auto_name.clone(),
+        automatic: true,
+        divider_after: true,
+    })
+    for lang in input.languages {
+        languages.push(VS_LangOptionOut {
+            code: lang.code.clone(),
+            name: lang.name.clone(),
+            automatic: false,
+            divider_after: false,
+        })
+    }
+
+    let models = Vec.with_capacity<VS_SpeechModelOut>(input.models.len())
+    for m in input.models {
+        let is_downloading = m.downloading_progress.is_some()
+        let control = match m.downloading_progress {
+            Option.Some(p) => VS_ModelControlOut {
+                kind: "Downloading",
+                progress: Option.Some(p),
+                percent: Option.Some("${tray_percentage(p)}%"),
+                cancel_title: Option.Some("Cancel"),
+                title: Option.None,
+            }
+            Option.None => {
+                if m.downloaded && m.selected {
+                    VS_ModelControlOut {
+                        kind: "Selected",
+                        progress: Option.None,
+                        percent: Option.None,
+                        cancel_title: Option.None,
+                        title: Option.None,
+                    }
+                } else if m.downloaded {
+                    VS_ModelControlOut {
+                        kind: "Select",
+                        progress: Option.None,
+                        percent: Option.None,
+                        cancel_title: Option.None,
+                        title: Option.Some("Select"),
+                    }
+                } else {
+                    VS_ModelControlOut {
+                        kind: "DownloadAndUse",
+                        progress: Option.None,
+                        percent: Option.None,
+                        cancel_title: Option.None,
+                        title: Option.Some("Download & Use"),
+                    }
+                }
+            }
+        }
+        let recommended: Option<str> = if m.recommended { Option.Some("Recommended") } else { Option.None }
+        let unsupported: Option<str> = if !m.supported {
+            Option.Some("Doesn't support ${input.language_display_name}")
+        } else {
+            Option.None
+        }
+        let delete_tooltip: Option<str> = if !is_downloading && m.downloaded && m.deletable {
+            Option.Some("Delete model")
+        } else {
+            Option.None
+        }
+        models.push(VS_SpeechModelOut {
+            id: m.id.clone(),
+            name: m.name.clone(),
+            selected: m.selected,
+            size_hint: m.size_hint.clone(),
+            recommended: move recommended,
+            description: m.description.clone(),
+            unsupported: move unsupported,
+            control: move control,
+            delete_tooltip: move delete_tooltip,
+        })
+    }
+
+    VS_SpeechOut {
+        language_label: "Language",
+        languages: move languages,
+        selected_language: input.language_code.clone(),
+        compatibility: input.compatibility,
+        models: move models,
+        alert: input.alert,
+    }
+}
+
+@export("onda_vs_speech")
+pub fn vs_speech(json_in: [u8], mut out: [u8]) -> u64 {
+    let input = std.json.decode_bytes<VS_SpeechIn>(json_in) ?? return 0
+    write(std.json.encode(vs_build_speech(move input)), mut out)
+}
+
+// --- Getting Started page (WIN-4..WIN-7) ---
+
+@derive(std.Json)
+priv struct VS_GuideStep {
+    text: str
+    note: Option<str>
+}
+
+@derive(std.Json)
+priv struct VS_StepGuide {
+    title: str
+    subtitle: str
+    steps: Vec<VS_GuideStep>
+    privacy_note: str
+}
+
+@derive(std.Json)
+priv struct VS_SettingsGuide {
+    hint: str
+    accepts_dropped_app: bool
+    step_guide: Option<VS_StepGuide>
+}
+
+@derive(std.Json)
+priv struct VS_ChecklistButton {
+    title: str
+    action: str
+    guide: Option<VS_SettingsGuide>
+}
+
+@derive(std.Json)
+priv struct VS_ChecklistStepIn {
+    step: str
+    title: str
+    status: str
+    message: str
+    button: Option<VS_ChecklistButton>
+}
+
+@derive(std.Json)
+priv struct VS_ChecklistRowOut {
+    step: str
+    title: str
+    status: str
+    message: Option<str>
+    button: Option<VS_ChecklistButton>
+}
+
+@derive(std.Json)
+priv struct VS_GettingStartedIn {
+    steps: Vec<VS_ChecklistStepIn>
+    keycaps: Vec<str>
+    try_it_placeholder: str
+}
+
+@derive(std.Json)
+priv struct VS_GettingStartedOut {
+    ready_line: Option<str>
+    steps: Vec<VS_ChecklistRowOut>
+    run_setup_again_title: str
+    try_it_prefix: str
+    keycaps: Vec<str>
+    try_it_suffix: str
+    try_it_placeholder: str
+}
+
+priv fn vs_build_getting_started(move input: VS_GettingStartedIn) -> VS_GettingStartedOut {
+    let all_complete = true
+    let steps = Vec.with_capacity<VS_ChecklistRowOut>(input.steps.len())
+    for s in input.steps {
+        let complete = s.status == "Complete"
+        if !complete { all_complete = false }
+        let message: Option<str> = if complete { Option.None } else { Option.Some(s.message.clone()) }
+        steps.push(VS_ChecklistRowOut {
+            step: s.step.clone(),
+            title: s.title.clone(),
+            status: s.status.clone(),
+            message: move message,
+            button: s.button.clone(),
+        })
+    }
+    let ready_line: Option<str> = if all_complete { Option.Some(VS_READY_LINE) } else { Option.None }
+    VS_GettingStartedOut {
+        ready_line: move ready_line,
+        steps: move steps,
+        run_setup_again_title: VS_RUN_SETUP_AGAIN,
+        try_it_prefix: "Press",
+        keycaps: input.keycaps,
+        try_it_suffix: "and speak.",
+        try_it_placeholder: input.try_it_placeholder,
+    }
+}
+
+@export("onda_vs_getting_started")
+pub fn vs_getting_started(json_in: [u8], mut out: [u8]) -> u64 {
+    let input = std.json.decode_bytes<VS_GettingStartedIn>(json_in) ?? return 0
+    write(std.json.encode(vs_build_getting_started(move input)), mut out)
+}
+
+// --- Hotkey page (WIN-16, WIN-17) ---
+
+@derive(std.Json)
+priv struct VS_ButtonView {
+    title: str
+    enabled: bool
+}
+
+@derive(std.Json)
+priv struct VS_ActivationOption {
+    mode: str
+    title: str
+}
+
+@derive(std.Json)
+priv struct VS_HotkeyIn {
+    shortcut_equals_default: bool
+    default_display: str
+    hotkey_footer: str
+    activation: str
+}
+
+@derive(std.Json)
+priv struct VS_HotkeyOut {
+    press_to_talk_label: str
+    reset: VS_ButtonView
+    footer: str
+    activation_label: str
+    activation_options: Vec<VS_ActivationOption>
+    activation: str
+    activation_description: str
+}
+
+priv fn vs_activation_description(mode: str) -> str {
+    match mode {
+        "Hold" => "Press and hold to record, release to stop."
+        "Toggle" => "Tap once to start recording, tap again to stop."
+        "Automatic" => "Quick tap toggles recording; holding behaves like push-to-talk."
+        _ => ""
+    }
+}
+
+priv fn vs_build_hotkey(move input: VS_HotkeyIn) -> VS_HotkeyOut {
+    let options = Vec.with_capacity<VS_ActivationOption>(3)
+    options.push(VS_ActivationOption { mode: "Hold", title: "Hold" })
+    options.push(VS_ActivationOption { mode: "Toggle", title: "Toggle" })
+    options.push(VS_ActivationOption { mode: "Automatic", title: "Automatic" })
+    VS_HotkeyOut {
+        press_to_talk_label: "Press to talk",
+        reset: VS_ButtonView {
+            title: "Reset to ${input.default_display}",
+            enabled: !input.shortcut_equals_default,
+        },
+        footer: input.hotkey_footer,
+        activation_label: "Activation",
+        activation_options: move options,
+        activation_description: vs_activation_description(input.activation),
+        activation: move input.activation,
+    }
+}
+
+@export("onda_vs_hotkey")
+pub fn vs_hotkey(json_in: [u8], mut out: [u8]) -> u64 {
+    let input = std.json.decode_bytes<VS_HotkeyIn>(json_in) ?? return 0
+    write(std.json.encode(vs_build_hotkey(move input)), mut out)
+}
+
+// --- Replacements page (REP-8..REP-11) ---
+
+@derive(std.Json)
+priv struct VS_ReplacementRow {
+    id: str
+    triggers: str
+    replacement: str
+}
+
+@derive(std.Json)
+priv struct VS_ReplacementsIn {
+    rows: Vec<VS_ReplacementRow>
+    revision: u64
+}
+
+@derive(std.Json)
+priv struct VS_ReplacementsOut {
+    title: str
+    empty_caption: Option<str>
+    rows: Vec<VS_ReplacementRow>
+    revision: u64
+    replace_label: str
+    with_label: str
+    triggers_placeholder: str
+    replacement_placeholder: str
+    delete_title: str
+    add_title: str
+    footer: str
+}
+
+priv fn vs_build_replacements(move input: VS_ReplacementsIn) -> VS_ReplacementsOut {
+    let empty_caption: Option<str> = if input.rows.is_empty() {
+        Option.Some(VS_REPLACEMENTS_EMPTY)
+    } else {
+        Option.None
+    }
+    VS_ReplacementsOut {
+        title: VS_REPLACEMENTS_TITLE,
+        empty_caption: move empty_caption,
+        rows: input.rows,
+        revision: input.revision,
+        replace_label: "Replace",
+        with_label: "With",
+        triggers_placeholder: "greendale, greendale cc",
+        replacement_placeholder: "Greendale Community College",
+        delete_title: "Delete Rule",
+        add_title: "Add Rule",
+        footer: VS_REPLACEMENTS_FOOTER,
+    }
+}
+
+@export("onda_vs_replacements")
+pub fn vs_replacements(json_in: [u8], mut out: [u8]) -> u64 {
+    let input = std.json.decode_bytes<VS_ReplacementsIn>(json_in) ?? return 0
+    write(std.json.encode(vs_build_replacements(move input)), mut out)
+}
+
+// --- Update notice window (DL-14) ---
+
+@derive(std.Json)
+priv struct VS_NoticeIn {
+    model_name: str
+}
+
+@derive(std.Json)
+priv struct VS_NoticeButtonOut {
+    title: str
+    choice: str
+    shortcut: Option<str>
+}
+
+@derive(std.Json)
+priv struct VS_NoticeOut {
+    title: str
+    body: str
+    buttons: Vec<VS_NoticeButtonOut>
+}
+
+priv fn vs_build_notice(input: VS_NoticeIn) -> VS_NoticeOut {
+    let buttons = Vec.with_capacity<VS_NoticeButtonOut>(3)
+    for i in 0u8..3u8 {
+        let layout = button_layout(i)
+        let choice = match layout.choice {
+            CHOICE_DOWNLOAD => "Download"
+            CHOICE_CHOOSE_ANOTHER => "ChooseAnother"
+            _ => "NotNow"
+        }
+        let shortcut: Option<str> = match layout.shortcut {
+            SHORTCUT_ESCAPE => Option.Some("Escape")
+            SHORTCUT_RETURN => Option.Some("Return")
+            _ => Option.None
+        }
+        buttons.push(VS_NoticeButtonOut {
+            title: notice_label_text(layout.label),
+            choice: choice,
+            shortcut: move shortcut,
+        })
+    }
+    VS_NoticeOut {
+        title: notice_title_text(),
+        body: notice_body_text(input.model_name),
+        buttons: move buttons,
+    }
+}
+
+@export("onda_vs_notice")
+pub fn vs_notice(json_in: [u8], mut out: [u8]) -> u64 {
+    let input = std.json.decode_bytes<VS_NoticeIn>(json_in) ?? return 0
+    write(std.json.encode(vs_build_notice(input)), mut out)
+}
+
+// --- Sidebar (WIN-2) ---
+
+@derive(std.Json)
+priv struct VS_SidebarPage {
+    section: str
+    title: str
+}
+
+@derive(std.Json)
+priv struct VS_SidebarGroup {
+    title: str
+    pages: Vec<VS_SidebarPage>
+}
+
+priv fn vs_sidebar_groups() -> Vec<VS_SidebarGroup> {
+    let setup = Vec.with_capacity<VS_SidebarPage>(1)
+    setup.push(VS_SidebarPage { section: "GettingStarted", title: "Getting Started" })
+
+    let configure = Vec.with_capacity<VS_SidebarPage>(5)
+    configure.push(VS_SidebarPage { section: "General", title: "General" })
+    configure.push(VS_SidebarPage { section: "Hotkey", title: "Hotkey" })
+    configure.push(VS_SidebarPage { section: "Speech", title: "Speech" })
+    configure.push(VS_SidebarPage { section: "PostProcessing", title: "Post-Processing" })
+    configure.push(VS_SidebarPage { section: "Replacements", title: "Replacements" })
+
+    let activity = Vec.with_capacity<VS_SidebarPage>(1)
+    activity.push(VS_SidebarPage { section: "History", title: "History" })
+
+    let help = Vec.with_capacity<VS_SidebarPage>(1)
+    help.push(VS_SidebarPage { section: "About", title: "About" })
+
+    let groups = Vec.with_capacity<VS_SidebarGroup>(4)
+    groups.push(VS_SidebarGroup { title: "Setup", pages: move setup })
+    groups.push(VS_SidebarGroup { title: "Configure", pages: move configure })
+    groups.push(VS_SidebarGroup { title: "Activity", pages: move activity })
+    groups.push(VS_SidebarGroup { title: "Help", pages: move help })
+    groups
+}
+
+@export("onda_vs_sidebar")
+pub fn vs_sidebar(mut out: [u8]) -> u64 {
+    write(std.json.encode(vs_sidebar_groups()), mut out)
+}
+
+// --- Tests ---
+
+test "vs_about filters libraries by platform and appends Coot Scribe" {
+    let mac = vs_build_about(VS_AboutIn {
+        version: "1.2.3",
+        is_linux: false,
+        models: Vec.new<VS_AboutModel>(),
+    })
+    assert mac.app_name == "Onda"
+    assert mac.version == "Version 1.2.3"
+    assert mac.models.len() == 1
+    assert mac.models[0].name == "Coot Scribe 0.8B"
+    assert mac.libraries.len() == 25
+
+    let linux = vs_build_about(VS_AboutIn {
+        version: "1.2.3",
+        is_linux: true,
+        models: Vec.new<VS_AboutModel>(),
+    })
+    assert linux.libraries.len() == 21
+    let has_hex = false
+    let has_objc2 = false
+    for lib in linux.libraries {
+        if lib.name == "Hex desktop integration" { has_hex = true }
+        if lib.name == "objc2" { has_objc2 = true }
+    }
+    assert has_hex && !has_objc2
+}
+
+test "vs_speech prepends automatic language and computes model controls" {
+    let langs = Vec.new<VS_LangIn>()
+    langs.push(VS_LangIn { code: "en", name: "English" })
+    let models = Vec.new<VS_SpeechModelIn>()
+    models.push(VS_SpeechModelIn {
+        id: "m1", name: "M1", selected: false, size_hint: "1 GB", recommended: true,
+        description: "desc", supported: false, downloading_progress: Option.Some(0.42),
+        downloaded: true, deletable: true,
+    })
+    models.push(VS_SpeechModelIn {
+        id: "m2", name: "M2", selected: true, size_hint: "2 GB", recommended: false,
+        description: "desc", supported: true, downloading_progress: Option.None,
+        downloaded: true, deletable: false,
+    })
+    let out = vs_build_speech(VS_SpeechIn {
+        auto_code: "auto", auto_name: "Automatic",
+        language_code: "en", language_display_name: "English",
+        languages: move langs, compatibility: Option.None,
+        models: move models, alert: Option.None,
+    })
+    assert out.languages.len() == 2
+    assert out.languages[0].automatic && out.languages[0].divider_after
+    assert !out.languages[1].automatic && !out.languages[1].divider_after
+    assert out.models[0].control.kind == "Downloading"
+    assert (out.models[0].control.percent ?? "") == "42%"
+    assert out.models[0].delete_tooltip.is_none()
+    assert (out.models[0].recommended ?? "") == "Recommended"
+    assert (out.models[0].unsupported ?? "") == "Doesn't support English"
+    assert out.models[1].control.kind == "Selected"
+    assert out.models[1].unsupported.is_none()
+    let encoded_selected = std.json.encode(out.models[1].control)
+    assert encoded_selected == "{\"kind\":\"Selected\"}"
+    let encoded_dl = std.json.encode(out.models[0].control)
+    assert encoded_dl.contains("\"percent\":\"42%\"") && encoded_dl.contains("\"cancel_title\":\"Cancel\"") && !encoded_dl.contains("\"title\"")
+}
+
+test "vs_getting_started hides complete messages and computes ready line" {
+    let steps = Vec.new<VS_ChecklistStepIn>()
+    steps.push(VS_ChecklistStepIn {
+        step: "Microphone", title: "Microphone", status: "Complete",
+        message: "Hidden", button: Option.None,
+    })
+    let ready = vs_build_getting_started(VS_GettingStartedIn {
+        steps: move steps, keycaps: Vec.new<str>(), try_it_placeholder: "Click here.",
+    })
+    assert (ready.ready_line ?? "") == "Onda is ready"
+    assert ready.steps[0].message.is_none()
+
+    let steps2 = Vec.new<VS_ChecklistStepIn>()
+    steps2.push(VS_ChecklistStepIn {
+        step: "Microphone", title: "Microphone", status: "NeedsAction",
+        message: "Grant access", button: Option.None,
+    })
+    let pending = vs_build_getting_started(VS_GettingStartedIn {
+        steps: move steps2, keycaps: Vec.new<str>(), try_it_placeholder: "Click here.",
+    })
+    assert pending.ready_line.is_none()
+    assert (pending.steps[0].message ?? "") == "Grant access"
+}
+
+test "vs_hotkey, vs_replacements, vs_notice, and vs_sidebar produce expected copy" {
+    let hk = vs_build_hotkey(VS_HotkeyIn {
+        shortcut_equals_default: false,
+        default_display: "Ctrl+Alt+Space",
+        hotkey_footer: "footer",
+        activation: "Toggle",
+    })
+    assert hk.reset.enabled && hk.reset.title == "Reset to Ctrl+Alt+Space"
+    assert hk.activation_options.len() == 3
+    assert hk.activation_description == "Tap once to start recording, tap again to stop."
+
+    let rep = vs_build_replacements(VS_ReplacementsIn { rows: Vec.new<VS_ReplacementRow>(), revision: 7 })
+    assert rep.revision == 7
+    assert rep.empty_caption.is_some()
+    assert rep.triggers_placeholder == "greendale, greendale cc"
+    assert rep.replacement_placeholder == "Greendale Community College"
+
+    let notice = vs_build_notice(VS_NoticeIn { model_name: "Parakeet Ultra" })
+    assert notice.title == "Onda was updated"
+    assert notice.buttons.len() == 3
+    assert notice.buttons[0].choice == "NotNow"
+    assert notice.buttons[2].choice == "Download"
+
+    let groups = vs_sidebar_groups()
+    assert groups.len() == 4
+    assert groups[0].title == "Setup" && groups[1].pages.len() == 5
+}

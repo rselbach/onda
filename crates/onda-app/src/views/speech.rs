@@ -1,5 +1,6 @@
 //! The Speech page (WIN-18..WIN-20).
 
+use super::blood_secondary;
 use onda_domain::languages::{AUTO_CODE, AUTO_NAME, Language, LanguageSetting};
 use onda_domain::model_selection::has_delete_control;
 use onda_domain::models::{Catalog, ModelId};
@@ -7,10 +8,9 @@ use onda_domain::non_dictation_ui::DownloadTracker;
 use onda_domain::routing::{
     ModelAvailability, NoteActionKind, compatibility_note, recommended_model, supports,
 };
-use onda_domain::tray::percent;
 
 /// One "Language" picker entry (WIN-18).
-#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize)]
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct LanguageOption {
     /// Value for `select_language`.
     pub code: String,
@@ -22,13 +22,23 @@ pub struct LanguageOption {
     pub divider_after: bool,
 }
 
+fn de_note_action_kind<'de, D: serde::Deserializer<'de>>(d: D) -> Result<NoteActionKind, D::Error> {
+    blood_secondary::de_variant(d, &["Use", "DownloadAndUse", "Downloading"], |s| match s {
+        "Use" => Some(NoteActionKind::Use),
+        "DownloadAndUse" => Some(NoteActionKind::DownloadAndUse),
+        "Downloading" => Some(NoteActionKind::Downloading),
+        _ => None,
+    })
+}
+
 /// The button under an "unsupported" compatibility note.
-#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize)]
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct NoteActionView {
     /// The recommended model it acts on.
     pub model_id: String,
     /// `Use` calls `select_model`, `DownloadAndUse` calls
     /// `download_and_use`, `Downloading` is disabled.
+    #[serde(deserialize_with = "de_note_action_kind")]
     pub kind: NoteActionKind,
     /// Title.
     pub title: String,
@@ -37,7 +47,7 @@ pub struct NoteActionView {
 }
 
 /// The note under the language picker.
-#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize)]
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct CompatibilityView {
     /// Caption text.
     pub text: String,
@@ -48,7 +58,7 @@ pub struct CompatibilityView {
 }
 
 /// A model row's trailing control (WIN-19).
-#[derive(Debug, Clone, PartialEq, serde::Serialize)]
+#[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize)]
 #[serde(tag = "kind")]
 pub enum ModelRowControl {
     /// Progress bar, percentage, and "Cancel" (`cancel_download`).
@@ -75,7 +85,7 @@ pub enum ModelRowControl {
 }
 
 /// One catalog model (WIN-19).
-#[derive(Debug, Clone, PartialEq, serde::Serialize)]
+#[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize)]
 pub struct ModelRow {
     /// Catalog id.
     pub id: String,
@@ -99,7 +109,7 @@ pub struct ModelRow {
 }
 
 /// An alert on the Speech page; they queue and show one at a time (WIN-20).
-#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize)]
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct SpeechAlert {
     /// Pass to `confirm_speech_alert` or `dismiss_speech_alert`.
     pub id: u64,
@@ -114,7 +124,7 @@ pub struct SpeechAlert {
 }
 
 /// The Speech page view model.
-#[derive(Debug, Clone, PartialEq, serde::Serialize)]
+#[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize)]
 pub struct SpeechPage {
     /// "Language".
     pub language_label: String,
@@ -153,18 +163,9 @@ pub struct SpeechInputs<'a> {
 pub fn speech_page(inputs: SpeechInputs<'_>) -> SpeechPage {
     let availability = |model: ModelId| availability(&inputs, model);
     let recommended = recommended_model(inputs.catalog, inputs.language);
-    let mut languages = vec![LanguageOption {
-        code: AUTO_CODE.to_owned(),
-        name: AUTO_NAME.to_owned(),
-        automatic: true,
-        divider_after: true,
-    }];
-    languages.extend(Language::all().map(|language| LanguageOption {
-        code: language.code().to_owned(),
-        name: language.name().to_owned(),
-        automatic: false,
-        divider_after: false,
-    }));
+    let languages: Vec<_> = Language::all()
+        .map(|language| serde_json::json!({ "code": language.code(), "name": language.name() }))
+        .collect();
     let compatibility = compatibility_note(
         inputs.catalog,
         inputs.language,
@@ -182,51 +183,42 @@ pub fn speech_page(inputs: SpeechInputs<'_>) -> SpeechPage {
             enabled: action.enabled,
         }),
     });
-    let models = inputs
+    let models: Vec<_> = inputs
         .catalog
         .models()
         .into_iter()
         .map(|info| {
-            let selected = info.id == inputs.selected_model;
-            let control = match availability(info.id) {
-                ModelAvailability::Downloading { progress } => ModelRowControl::Downloading {
-                    progress,
-                    percent: format!("{}%", percent(progress)),
-                    cancel_title: "Cancel".to_owned(),
+            serde_json::json!({
+                "id": info.id.as_str(),
+                "name": info.name,
+                "selected": info.id == inputs.selected_model,
+                "size_hint": info.size_hint,
+                "recommended": recommended == Some(info.id),
+                "description": info.description,
+                "supported": supports(inputs.catalog, inputs.language, info.id),
+                "downloading_progress": match availability(info.id) {
+                    ModelAvailability::Downloading { progress } => Some(progress),
+                    _ => None,
                 },
-                ModelAvailability::Downloaded if selected => ModelRowControl::Selected,
-                ModelAvailability::Downloaded => ModelRowControl::Select {
-                    title: "Select".to_owned(),
-                },
-                ModelAvailability::NotDownloaded => ModelRowControl::DownloadAndUse {
-                    title: "Download & Use".to_owned(),
-                },
-            };
-            let deletable = !matches!(control, ModelRowControl::Downloading { .. })
-                && inputs.downloaded.contains(&info.id)
-                && has_delete_control(inputs.catalog, info.id);
-            ModelRow {
-                id: info.id.as_str().to_owned(),
-                name: info.name.to_owned(),
-                selected,
-                size_hint: info.size_hint.to_owned(),
-                recommended: (recommended == Some(info.id)).then(|| "Recommended".to_owned()),
-                description: info.description.to_owned(),
-                unsupported: (!supports(inputs.catalog, inputs.language, info.id))
-                    .then(|| format!("Doesn't support {}", inputs.language.display_name())),
-                control,
-                delete_tooltip: deletable.then(|| "Delete model".to_owned()),
-            }
+                "downloaded": inputs.downloaded.contains(&info.id),
+                "deletable": has_delete_control(inputs.catalog, info.id),
+            })
         })
         .collect();
-    SpeechPage {
-        language_label: "Language".to_owned(),
-        languages,
-        selected_language: inputs.language.code().to_owned(),
-        compatibility,
-        models,
-        alert: inputs.alert.cloned(),
-    }
+    blood_secondary::call_json(
+        &serde_json::json!({
+            "auto_code": AUTO_CODE,
+            "auto_name": AUTO_NAME,
+            "language_code": inputs.language.code(),
+            "language_display_name": inputs.language.display_name(),
+            "languages": languages,
+            "compatibility": compatibility,
+            "models": models,
+            "alert": inputs.alert,
+        }),
+        8192,
+        blood_secondary::onda_vs_speech,
+    )
 }
 
 fn availability(inputs: &SpeechInputs<'_>, model: ModelId) -> ModelAvailability {

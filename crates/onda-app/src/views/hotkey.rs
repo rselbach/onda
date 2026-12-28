@@ -1,14 +1,13 @@
 //! The Hotkey page beyond the recorder (WIN-16, WIN-17). The shortcut,
 //! recorder, and Fn warning arrive in `HotkeyChanged`.
 
+use super::blood_secondary;
 use onda_domain::hotkey::Shortcut;
 use onda_domain::platform::Platform;
 use onda_domain::types::ActivationMode;
 
-use super::ButtonView;
-
 /// One activation mode in the picker (WIN-17).
-#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize)]
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct ActivationOption {
     /// The mode.
     pub mode: ActivationMode,
@@ -17,13 +16,13 @@ pub struct ActivationOption {
 }
 
 /// The Hotkey page view model.
-#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize)]
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct HotkeyPage {
     /// "Press to talk", the row with the keycaps.
     pub press_to_talk_label: String,
     /// "Reset to ⌥ Space", naming the platform's default shortcut.
     /// Disabled when already the default.
-    pub reset: ButtonView,
+    pub reset: super::ButtonView,
     /// Footer under the shortcut section.
     pub footer: String,
     /// "Activation".
@@ -43,26 +42,16 @@ pub fn hotkey_page(
     activation: ActivationMode,
     platform: Platform,
 ) -> HotkeyPage {
-    let names = platform.key_names;
-    let default = platform.default_shortcut;
-    HotkeyPage {
-        press_to_talk_label: "Press to talk".to_owned(),
-        reset: ButtonView::new(
-            &format!("Reset to {}", default.display(names)),
-            shortcut != default,
-        ),
-        footer: names.hotkey_footer.to_owned(),
-        activation_label: "Activation".to_owned(),
-        activation_options: ActivationMode::ALL
-            .into_iter()
-            .map(|mode| ActivationOption {
-                mode,
-                title: mode.display_name().to_owned(),
-            })
-            .collect(),
-        activation,
-        activation_description: activation.description().to_owned(),
-    }
+    blood_secondary::call_json(
+        &serde_json::json!({
+            "shortcut_equals_default": shortcut == platform.default_shortcut,
+            "default_display": platform.default_shortcut.display(platform.key_names),
+            "hotkey_footer": platform.key_names.hotkey_footer,
+            "activation": activation,
+        }),
+        1024,
+        blood_secondary::onda_vs_hotkey,
+    )
 }
 
 #[cfg(test)]

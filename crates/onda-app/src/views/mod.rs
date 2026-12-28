@@ -6,6 +6,8 @@
 //! cross as timestamps or calendar days for the shell to localize.
 
 mod about;
+#[allow(unsafe_code)]
+mod blood_secondary;
 mod general;
 mod getting_started;
 mod history;
@@ -100,7 +102,7 @@ impl MainWindowSection {
 }
 
 /// One sidebar page (WIN-2).
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, serde::Deserialize)]
 pub struct SidebarPage {
     /// The page.
     pub section: MainWindowSection,
@@ -109,7 +111,7 @@ pub struct SidebarPage {
 }
 
 /// One sidebar group with its header (WIN-2).
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, serde::Deserialize)]
 pub struct SidebarGroup {
     /// "Setup", "Configure", "Activity", or "Help".
     pub title: String,
@@ -119,29 +121,7 @@ pub struct SidebarGroup {
 
 /// The main window sidebar, top to bottom (WIN-2).
 pub fn sidebar() -> Vec<SidebarGroup> {
-    use MainWindowSection::*;
-    let groups: [(&str, &[MainWindowSection]); 4] = [
-        ("Setup", &[GettingStarted]),
-        (
-            "Configure",
-            &[General, Hotkey, Speech, PostProcessing, Replacements],
-        ),
-        ("Activity", &[History]),
-        ("Help", &[About]),
-    ];
-    groups
-        .into_iter()
-        .map(|(title, pages)| SidebarGroup {
-            title: title.to_owned(),
-            pages: pages
-                .iter()
-                .map(|&section| SidebarPage {
-                    section,
-                    title: section.title().to_owned(),
-                })
-                .collect(),
-        })
-        .collect()
+    blood_secondary::sidebar()
 }
 
 /// A toggle with its label.
@@ -166,7 +146,7 @@ impl ToggleView {
 }
 
 /// A button with its title.
-#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize)]
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct ButtonView {
     /// Title.
     pub title: String,
@@ -204,7 +184,7 @@ pub struct PermissionFixButton {
 }
 
 /// What the window shows beside System Settings during a grant (ONB-6).
-#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize)]
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct SettingsGuideView {
     /// Replaces the card's detail until the permission is granted.
     pub hint: String,
@@ -215,7 +195,7 @@ pub struct SettingsGuideView {
 }
 
 /// One step in the floating System Settings guide (macOS 27.3+).
-#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize)]
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct SettingsGuideStepView {
     /// Instruction copy; `**…**` highlights macOS UI labels.
     pub text: String,
@@ -224,7 +204,7 @@ pub struct SettingsGuideStepView {
 }
 
 /// The floating step-by-step guide beside System Settings (macOS 27.3+).
-#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize)]
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct SettingsStepGuideView {
     /// Short panel title ("Typing Access").
     pub title: String,

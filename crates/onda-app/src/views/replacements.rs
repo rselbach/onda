@@ -1,13 +1,9 @@
 //! The Replacements page (REP-8..REP-11).
 
-/// Footer under the rules (REP-11).
-const FOOTER: &str = "Runs after transcription and post-processing, right before Onda types. \
-                      Matching ignores case and only hits whole words. Separate several \
-                      phrases with commas. Leave With empty to delete the phrase, such as \"um\" \
-                      or \"you know\".";
+use super::blood_secondary;
 
 /// One rule row (REP-9), with the trigger text exactly as typed.
-#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize)]
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct ReplacementRowView {
     /// Pass to the row commands.
     pub id: String,
@@ -18,7 +14,7 @@ pub struct ReplacementRowView {
 }
 
 /// The Replacements page view model.
-#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize)]
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct ReplacementsPage {
     /// "Instant Replacement".
     pub title: String,
@@ -47,22 +43,11 @@ pub struct ReplacementsPage {
 
 /// Builds the page.
 pub fn replacements_page(rows: Vec<ReplacementRowView>, revision: u64) -> ReplacementsPage {
-    ReplacementsPage {
-        title: "Instant Replacement".to_owned(),
-        empty_caption: rows.is_empty().then(|| {
-            "No rules yet. Add a phrase Onda keeps getting wrong and what it should type instead."
-                .to_owned()
-        }),
-        rows,
-        revision,
-        replace_label: "Replace".to_owned(),
-        with_label: "With".to_owned(),
-        triggers_placeholder: "greendale, greendale cc".to_owned(),
-        replacement_placeholder: "Greendale Community College".to_owned(),
-        delete_title: "Delete Rule".to_owned(),
-        add_title: "Add Rule".to_owned(),
-        footer: FOOTER.to_owned(),
-    }
+    blood_secondary::call_json(
+        &serde_json::json!({ "rows": rows, "revision": revision }),
+        2048,
+        blood_secondary::onda_vs_replacements,
+    )
 }
 
 #[cfg(test)]

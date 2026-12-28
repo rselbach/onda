@@ -3,211 +3,14 @@
 use onda_domain::models::Catalog;
 use onda_domain::platform::Platform;
 
+use super::blood_secondary;
+
 /// The one-line description under the version (WIN-21).
 pub const ABOUT_TAGLINE: &str = "Local speech-to-text. Audio is processed on-device; optional \
                                  transcript refinement runs locally or through a cloud provider.";
 
-#[derive(Clone, Copy, PartialEq, Eq)]
-enum LibraryTarget {
-    All,
-    MacOs,
-    Linux,
-}
-
-impl LibraryTarget {
-    fn included_on(self, platform: Platform) -> bool {
-        match self {
-            Self::All => true,
-            Self::MacOs => platform.os_name != "Linux",
-            Self::Linux => platform.os_name == "Linux",
-        }
-    }
-}
-
-struct LibraryEntry {
-    name: &'static str,
-    license: &'static str,
-    url: &'static str,
-    target: LibraryTarget,
-}
-
-const fn lib(
-    name: &'static str,
-    license: &'static str,
-    url: &'static str,
-    target: LibraryTarget,
-) -> LibraryEntry {
-    LibraryEntry {
-        name,
-        license,
-        url,
-        target,
-    }
-}
-
-/// Third-party components Onda ships, with their licenses as their projects
-/// declare them (WIN-21), tagged by target platform.
-const LIBRARIES: &[LibraryEntry] = &[
-    lib(
-        "aws-lc-rs",
-        "ISC and (Apache-2.0 or ISC)",
-        "https://github.com/aws/aws-lc-rs",
-        LibraryTarget::All,
-    ),
-    lib(
-        "aws-lc-sys",
-        "ISC, Apache-2.0, MIT, and BSD-3-Clause",
-        "https://github.com/aws/aws-lc-rs",
-        LibraryTarget::All,
-    ),
-    lib(
-        "cpal",
-        "Apache-2.0",
-        "https://github.com/RustAudio/cpal",
-        LibraryTarget::All,
-    ),
-    lib(
-        "ed25519-dalek",
-        "BSD-3-Clause",
-        "https://github.com/dalek-cryptography/curve25519-dalek",
-        LibraryTarget::All,
-    ),
-    lib(
-        "Hex desktop integration",
-        "MIT",
-        "https://github.com/anomalyco/hex",
-        LibraryTarget::Linux,
-    ),
-    lib(
-        "jiff",
-        "MIT or Unlicense",
-        "https://github.com/BurntSushi/jiff",
-        LibraryTarget::All,
-    ),
-    lib(
-        "keyring",
-        "MIT or Apache-2.0",
-        "https://github.com/open-source-cooperative/keyring-rs",
-        LibraryTarget::MacOs,
-    ),
-    lib(
-        "llama.cpp",
-        "MIT",
-        "https://github.com/ggml-org/llama.cpp",
-        LibraryTarget::All,
-    ),
-    lib(
-        "mediaremote-adapter",
-        "BSD-3-Clause",
-        "https://github.com/ejbills/mediaremote-adapter",
-        LibraryTarget::MacOs,
-    ),
-    lib(
-        "objc2",
-        "MIT",
-        "https://github.com/madsmtm/objc2",
-        LibraryTarget::MacOs,
-    ),
-    lib(
-        "reqwest",
-        "MIT or Apache-2.0",
-        "https://github.com/seanmonstar/reqwest",
-        LibraryTarget::All,
-    ),
-    lib(
-        "rtrb",
-        "MIT or Apache-2.0",
-        "https://github.com/mgeier/rtrb",
-        LibraryTarget::All,
-    ),
-    lib(
-        "rubato",
-        "MIT or Apache-2.0",
-        "https://github.com/HEnquist/rubato",
-        LibraryTarget::All,
-    ),
-    lib(
-        "rustls",
-        "Apache-2.0, ISC, or MIT",
-        "https://github.com/rustls/rustls",
-        LibraryTarget::All,
-    ),
-    lib(
-        "security-framework",
-        "MIT or Apache-2.0",
-        "https://github.com/kornelski/rust-security-framework",
-        LibraryTarget::MacOs,
-    ),
-    lib(
-        "serde",
-        "MIT or Apache-2.0",
-        "https://github.com/serde-rs/serde",
-        LibraryTarget::All,
-    ),
-    lib(
-        "serde_json",
-        "MIT or Apache-2.0",
-        "https://github.com/serde-rs/json",
-        LibraryTarget::All,
-    ),
-    lib(
-        "sha2",
-        "MIT or Apache-2.0",
-        "https://github.com/RustCrypto/hashes",
-        LibraryTarget::All,
-    ),
-    lib(
-        "tempfile",
-        "MIT or Apache-2.0",
-        "https://github.com/Stebalien/tempfile",
-        LibraryTarget::All,
-    ),
-    lib(
-        "tokio",
-        "MIT",
-        "https://github.com/tokio-rs/tokio",
-        LibraryTarget::All,
-    ),
-    lib(
-        "tracing",
-        "MIT",
-        "https://github.com/tokio-rs/tracing",
-        LibraryTarget::All,
-    ),
-    lib(
-        "tracing-oslog",
-        "Zlib",
-        "https://github.com/Absolucy/tracing-oslog",
-        LibraryTarget::MacOs,
-    ),
-    lib(
-        "transcribe.cpp",
-        "MIT",
-        "https://github.com/handy-computer/transcribe.cpp",
-        LibraryTarget::All,
-    ),
-    lib(
-        "unicode-normalization",
-        "(MIT or Apache-2.0) and Unicode-3.0",
-        "https://github.com/unicode-rs/unicode-normalization",
-        LibraryTarget::All,
-    ),
-    lib(
-        "unicode-segmentation",
-        "MIT or Apache-2.0",
-        "https://github.com/unicode-rs/unicode-segmentation",
-        LibraryTarget::All,
-    ),
-    lib(
-        "uuid",
-        "MIT or Apache-2.0",
-        "https://github.com/uuid-rs/uuid",
-        LibraryTarget::All,
-    ),
-];
-
 /// A catalog model's credit (WIN-21).
-#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize)]
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct AboutModel {
     /// Display name.
     pub name: String,
@@ -220,7 +23,7 @@ pub struct AboutModel {
 }
 
 /// A third-party component (WIN-21).
-#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize)]
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct AboutLibrary {
     /// Name.
     pub name: String,
@@ -231,7 +34,7 @@ pub struct AboutLibrary {
 }
 
 /// The About page view model.
-#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize)]
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct AboutPage {
     /// "Onda".
     pub app_name: String,
@@ -251,38 +54,21 @@ pub struct AboutPage {
 
 /// Builds the About page for `version` and `platform`.
 pub fn about_page(catalog: &Catalog, version: &str, platform: Platform) -> AboutPage {
-    AboutPage {
-        app_name: "Onda".to_owned(),
-        version: format!("Version {version}"),
-        tagline: ABOUT_TAGLINE.to_owned(),
-        models_title: "Models".to_owned(),
-        models: catalog
-            .models()
-            .into_iter()
-            .map(|model| AboutModel {
-                name: model.name.to_owned(),
-                attribution: model.attribution.to_owned(),
-                license_name: model.license_name.to_owned(),
-                license_url: model.license_url.to_owned(),
-            })
-            .chain(std::iter::once(AboutModel {
-                name: "Coot Scribe 0.8B".to_owned(),
-                attribution: "Coot Scribe 0.8B by Coot AI, fine-tuned from Qwen3.5-0.8B (Apache 2.0); GGUF conversion by Coot AI".to_owned(),
-                license_name: "MIT".to_owned(),
-                license_url: "https://huggingface.co/Coot-AI/coot-scribe-0.8b/blob/main/LICENSE".to_owned(),
-            }))
-            .collect(),
-        libraries_title: "Libraries".to_owned(),
-        libraries: LIBRARIES
-            .iter()
-            .filter(|entry| entry.target.included_on(platform))
-            .map(|entry| AboutLibrary {
-                name: entry.name.to_owned(),
-                license: entry.license.to_owned(),
-                url: entry.url.to_owned(),
-            })
-            .collect(),
-    }
+    let models: Vec<AboutModel> = catalog
+        .models()
+        .into_iter()
+        .map(|model| AboutModel {
+            name: model.name.to_owned(),
+            attribution: model.attribution.to_owned(),
+            license_name: model.license_name.to_owned(),
+            license_url: model.license_url.to_owned(),
+        })
+        .collect();
+    blood_secondary::call_json(
+        &serde_json::json!({ "version": version, "is_linux": platform.os_name == "Linux", "models": models }),
+        4096,
+        blood_secondary::onda_vs_about,
+    )
 }
 
 #[cfg(test)]

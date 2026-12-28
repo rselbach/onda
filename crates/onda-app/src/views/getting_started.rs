@@ -1,5 +1,6 @@
 //! The Getting Started page (WIN-4..WIN-7).
 
+use super::{SettingsGuideView, blood_secondary};
 use onda_domain::hotkey::KeyNames;
 use onda_domain::privacy_naming::PrivacyNaming;
 use onda_domain::setup::{
@@ -7,20 +8,39 @@ use onda_domain::setup::{
 };
 use onda_domain::types::OutputMode;
 
-use super::SettingsGuideView;
+fn de_step_id<'de, D: serde::Deserializer<'de>>(d: D) -> Result<SetupStepId, D::Error> {
+    blood_secondary::de_variant(
+        d,
+        &["Microphone", "Accessibility", "SpeechModel"],
+        |s| match s {
+            "Microphone" => Some(SetupStepId::Microphone),
+            "Accessibility" => Some(SetupStepId::Accessibility),
+            "SpeechModel" => Some(SetupStepId::SpeechModel),
+            _ => None,
+        },
+    )
+}
 
-/// "Run Setup Again" (WIN-4).
-const RUN_SETUP_AGAIN: &str = "Run Setup Again";
+fn de_step_status<'de, D: serde::Deserializer<'de>>(d: D) -> Result<SetupStepStatus, D::Error> {
+    blood_secondary::de_variant(d, &["Complete", "NeedsAction", "InProgress"], |s| match s {
+        "Complete" => Some(SetupStepStatus::Complete),
+        "NeedsAction" => Some(SetupStepStatus::NeedsAction),
+        "InProgress" => Some(SetupStepStatus::InProgress),
+        _ => None,
+    })
+}
 
 /// One checklist row (WIN-5).
-#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize)]
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct ChecklistRow {
     /// Which requirement.
+    #[serde(deserialize_with = "de_step_id")]
     pub step: SetupStepId,
     /// Row title.
     pub title: String,
     /// Status, which also picks the icon: green check, orange exclamation,
     /// blue down-arrow.
+    #[serde(deserialize_with = "de_step_status")]
     pub status: SetupStepStatus,
     /// Message, shown only while not complete.
     pub message: Option<String>,
@@ -29,7 +49,7 @@ pub struct ChecklistRow {
 }
 
 /// A checklist row's button; pass `action` to `setup_action`.
-#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize)]
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct ChecklistButton {
     /// Title.
     pub title: String,
@@ -40,7 +60,7 @@ pub struct ChecklistButton {
 }
 
 /// The Getting Started page view model.
-#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize)]
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct GettingStartedPage {
     /// Green "Onda is ready" line on top, when every row is complete.
     pub ready_line: Option<String>,
@@ -67,17 +87,16 @@ pub fn getting_started_page(
     names: &KeyNames,
     naming: PrivacyNaming,
 ) -> GettingStartedPage {
-    GettingStartedPage {
-        ready_line: checklist.ready_line().map(str::to_owned),
-        steps: checklist
-            .steps
-            .iter()
-            .map(|step| ChecklistRow {
-                step: step.id,
-                title: step.title.to_owned(),
-                status: step.status,
-                message: step.visible_message().map(str::to_owned),
-                button: step.button.map(|button| ChecklistButton {
+    let steps: Vec<_> = checklist
+        .steps
+        .iter()
+        .map(|step| {
+            serde_json::json!({
+                "step": step.id,
+                "title": step.title,
+                "status": step.status,
+                "message": step.message,
+                "button": step.button.map(|button| ChecklistButton {
                     title: button.title.to_owned(),
                     action: button.action,
                     guide: button
@@ -87,11 +106,15 @@ pub fn getting_started_page(
                         .map(SettingsGuideView::from_guide),
                 }),
             })
-            .collect(),
-        run_setup_again_title: RUN_SETUP_AGAIN.to_owned(),
-        try_it_prefix: "Press".to_owned(),
-        keycaps,
-        try_it_suffix: "and speak.".to_owned(),
-        try_it_placeholder: try_it_placeholder(output_mode, names),
-    }
+        })
+        .collect();
+    blood_secondary::call_json(
+        &serde_json::json!({
+            "steps": steps,
+            "keycaps": keycaps,
+            "try_it_placeholder": try_it_placeholder(output_mode, names),
+        }),
+        4096,
+        blood_secondary::onda_vs_getting_started,
+    )
 }
