@@ -1,5 +1,7 @@
 //! Borrowed-slice ABI of the Blood dictation engine. No pointer escapes a call.
 //! Keep these declarations in sync with `blood build --emit-header`.
+pub(crate) mod model_catalog;
+
 use crate::hotkey::{
     FailureMailbox, LoneModifierGesture, PressRouter, RegistrationRetry, ShortcutRecorder,
     StreamReenablePolicy,
@@ -56,7 +58,10 @@ fn transform(text: &str, call: impl FnMut(&mut [u8]) -> u64) -> String {
     render(text.len() + 16, call).unwrap_or_else(|| text.to_owned())
 }
 
-pub(crate) fn render_bytes(capacity: usize, mut call: impl FnMut(&mut [u8]) -> u64) -> Option<Vec<u8>> {
+pub(crate) fn render_bytes(
+    capacity: usize,
+    mut call: impl FnMut(&mut [u8]) -> u64,
+) -> Option<Vec<u8>> {
     let mut out = vec![0; capacity];
     for _ in 0..2 {
         let Some(size) = call(&mut out)

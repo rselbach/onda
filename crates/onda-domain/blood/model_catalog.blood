@@ -1,0 +1,243 @@
+namespace dictation
+
+// Static GGUF catalog facts, error and validation copy, and manifest
+// formatting. Model handles are catalog positions plus one.
+priv const MC_TDT_V2: u8 = 1
+priv const MC_ULTRA: u8 = 2
+priv const MC_JAPANESE: u8 = 3
+priv const MC_UNIFIED: u8 = 4
+priv const MC_COHERE: u8 = 5
+priv const MC_SYSTEM: u8 = 6
+
+priv struct MC_Model {
+    name: str
+    description: str
+    size_hint: str
+    live_preview: bool
+    license_name: str
+    license_url: str
+    attribution: str
+    languages: Vec<str>
+}
+
+priv fn mc_languages(codes: [str]) -> Vec<str> {
+    let list = Vec.new<str>()
+    for code in codes { list.push(code.clone()) }
+    list
+}
+
+priv fn mc_catalog() -> Vec<MC_Model> {
+    let models = Vec.new<MC_Model>()
+    models.push(MC_Model {
+        name: "Parakeet TDT v2",
+        description: "English only",
+        size_hint: "~730MB",
+        live_preview: false,
+        license_name: "CC BY 4.0",
+        license_url: "https://creativecommons.org/licenses/by/4.0/",
+        attribution: "Parakeet TDT 0.6B v2 by NVIDIA; GGUF conversion by handy-computer",
+        languages: mc_languages(["en"]),
+    })
+    models.push(MC_Model {
+        name: "Parakeet Ultra",
+        description: "25 European languages",
+        size_hint: "~740MB",
+        live_preview: false,
+        license_name: "CC BY 4.0",
+        license_url: "https://creativecommons.org/licenses/by/4.0/",
+        attribution: "Parakeet Ultra by Moondream, post-trained from NVIDIA Parakeet TDT 0.6B v3; GGUF conversion by handy-computer",
+        languages: mc_languages([
+            "be", "bg", "bs", "cs", "da", "de", "el", "en", "es", "et", "fi", "fr", "hr", "hu",
+            "it", "lt", "lv", "mt", "nl", "pl", "pt", "ro", "ru", "sk", "sl", "sr", "sv", "uk",
+        ]),
+    })
+    models.push(MC_Model {
+        name: "Parakeet Japanese",
+        description: "Japanese only",
+        size_hint: "~733MB",
+        live_preview: false,
+        license_name: "CC BY 4.0",
+        license_url: "https://creativecommons.org/licenses/by/4.0/",
+        attribution: "Parakeet 0.6B Japanese by NVIDIA; GGUF conversion by ASRISEx",
+        languages: mc_languages(["ja"]),
+    })
+    models.push(MC_Model {
+        name: "Parakeet Unified",
+        description: "English with streaming preview",
+        size_hint: "~731MB",
+        live_preview: true,
+        license_name: "NVIDIA Open Model License",
+        license_url: "https://www.nvidia.com/en-us/agreements/enterprise-software/nvidia-open-model-license/",
+        attribution: "Parakeet Unified 0.6B by NVIDIA; GGUF conversion by handy-computer",
+        languages: mc_languages(["en"]),
+    })
+    models.push(MC_Model {
+        name: "Cohere Transcribe 2 Nano",
+        description: "14 languages, no live preview",
+        size_hint: "~528MB",
+        live_preview: false,
+        license_name: "Apache 2.0",
+        license_url: "https://www.apache.org/licenses/LICENSE-2.0",
+        attribution: "Cohere Transcribe 2 Nano by Cohere; GGUF conversion by handy-computer",
+        languages: mc_languages([
+            "ar", "de", "el", "en", "es", "fr", "it", "ja", "ko", "nl", "pl", "pt", "vi", "zh",
+        ]),
+    })
+    models
+}
+
+// Each row is [name, description, size_hint, preview, license_name,
+// license_url, attribution, language codes...].
+@export("onda_mc_catalog")
+pub fn catalog_json(mut out: [u8]) -> u64 {
+    let rows = Vec.new<Vec<str>>()
+    for model in mc_catalog() {
+        let row = Vec.new<str>()
+        row.push(model.name.clone())
+        row.push(model.description.clone())
+        row.push(model.size_hint.clone())
+        if model.live_preview { row.push("1") } else { row.push("0") }
+        row.push(model.license_name.clone())
+        row.push(model.license_url.clone())
+        row.push(model.attribution.clone())
+        for code in model.languages { row.push(code.clone()) }
+        rows.push(move row)
+    }
+    write(std.json.encode(rows), mut out)
+}
+
+priv fn mc_error_text(kind: u8, model_id: str, details: str) -> str {
+    match kind {
+        0 => "Cannot delete the currently active model. Please select a different model first.",
+        1 => {
+            let text = "Model '"
+            text.push(model_id)
+            text.push("' is incomplete: ")
+            text.push(details)
+            text.push(".")
+            text
+        }
+        2 => {
+            let text = "Model '"
+            text.push(model_id)
+            text.push("' not found or already deleted.")
+            text
+        }
+        _ => {
+            let text = "Download timed out for model '"
+            text.push(model_id)
+            text.push("'.")
+            text
+        }
+    }
+}
+
+// Flags: bit 0 folder exists, bit 1 read error present, bit 2 missing files,
+// bit 3 weights present.
+priv fn mc_validation_text(flags: u8, read_error: str, missing: str) -> str {
+    let exists = (flags & 1) != 0
+    let has_error = (flags & 2) != 0
+    let has_missing = (flags & 4) != 0
+    let has_weights = (flags & 8) != 0
+    if exists && !has_error && !has_missing && has_weights { return "" }
+    let text = ""
+    if !exists { text.push("folder does not exist") }
+    if has_error {
+        if !text.is_empty() { text.push("; ") }
+        text.push("could not read folder: ")
+        text.push(read_error)
+    }
+    if has_missing {
+        if !text.is_empty() { text.push("; ") }
+        text.push("missing files: ")
+        text.push(missing)
+    }
+    if !has_weights {
+        if !text.is_empty() { text.push("; ") }
+        text.push("missing model weights")
+    }
+    text
+}
+
+// The low nibble of spec is the kind: 0..3 format ModelError, 4 formats
+// folder validation, and 5 joins a manifest URL. The high nibble holds
+// validation flags. The input is a JSON array of the two string arguments.
+@export("onda_mc_format")
+pub fn format_message(spec: u8, input: [u8], mut out: [u8]) -> u64 {
+    let kind = spec & 0x0f
+    let flags = spec >> 4
+    let args = std.json.decode_bytes<Vec<str>>(input) ?? return 0
+    if args.len() < 2 { return 0 }
+    let text = match kind {
+        0 | 1 | 2 | 3 => mc_error_text(kind, args[0], args[1]),
+        4 => mc_validation_text(flags, args[0], args[1]),
+        _ => {
+            let url = args[0].clone()
+            url.push("/")
+            url.push(args[1])
+            url
+        }
+    }
+    if text.is_empty() { return 0 }
+    write(text, mut out)
+}
+
+@export("onda_mc_manifest_total")
+pub fn manifest_total(sizes: [u64]) -> u64 {
+    let total: u64 = 0
+    for size in sizes { total += size }
+    total
+}
+
+test "catalog encodes model facts, preview flag, and languages" {
+    let models = mc_catalog()
+    assert models.len() == 5
+    assert models[0].name == "Parakeet TDT v2"
+    assert models[0].description == "English only"
+    assert models[0].size_hint == "~730MB"
+    assert !models[0].live_preview && models[3].live_preview
+    assert models[1].license_url == "https://creativecommons.org/licenses/by/4.0/"
+    assert models[3].license_name == "NVIDIA Open Model License"
+    assert models[4].languages.len() == 14
+    assert models[1].languages.contains("uk") && !models[1].languages.contains("ja")
+    let out: [u8; 4096] = [0u8; 4096]
+    let n = catalog_json(mut out)
+    assert n > 1
+    let json = std.text.from_utf8_slice(out[0..n - 1]) ?? ""
+    let rows = std.json.decode<Vec<Vec<str>>>(json) ?? Vec.new<Vec<str>>()
+    assert rows.len() == 5
+    assert rows[0][0] == "Parakeet TDT v2"
+    assert rows[3][3] == "1"
+    assert rows[1][7] == "be"
+    assert rows[1].len() == 7 + 28
+}
+
+test "model errors and validation details format their inputs" {
+    let out: [u8; 192] = [0u8; 192]
+    let n = format_message(0, r#"["",""]"#, mut out)
+    assert (std.text.from_utf8_slice(out[0..n - 1]) ?? "") ==
+        "Cannot delete the currently active model. Please select a different model first."
+    let m = format_message(1, r#"["base","missing files: vocab.json"]"#, mut out)
+    assert (std.text.from_utf8_slice(out[0..m - 1]) ?? "") ==
+        "Model 'base' is incomplete: missing files: vocab.json."
+    let k = format_message(3, r#"["base",""]"#, mut out)
+    assert (std.text.from_utf8_slice(out[0..k - 1]) ?? "") ==
+        "Download timed out for model 'base'."
+    assert format_message(4 | (9 << 4), r#"["",""]"#, mut out) == 0
+    let v = format_message(4 | (4 << 4), r#"["","vocab.json, Encoder.mlmodelc"]"#, mut out)
+    assert (std.text.from_utf8_slice(out[0..v - 1]) ?? "") ==
+        "folder does not exist; missing files: vocab.json, Encoder.mlmodelc; missing model weights"
+    let r = format_message(4 | (11 << 4), r#"["permission denied",""]"#, mut out)
+    assert (std.text.from_utf8_slice(out[0..r - 1]) ?? "") ==
+        "could not read folder: permission denied"
+    let u = format_message(5, r#"["https://example.test/rev","model.gguf"]"#, mut out)
+    assert (std.text.from_utf8_slice(out[0..u - 1]) ?? "") ==
+        "https://example.test/rev/model.gguf"
+}
+
+test "manifest totals sum file sizes" {
+    let sizes: [u64; 3] = [10, 20, 30]
+    assert manifest_total(sizes) == 60
+    let none: [u64; 0] = []
+    assert manifest_total(none) == 0
+}

@@ -27,11 +27,11 @@ pub struct ModelManifest {
 impl ModelManifest {
     /// Download URL for `file`.
     pub fn url(&self, file: &ManifestFile) -> String {
-        format!("{}/{}", self.base_url, file.path)
+        crate::blood::model_catalog::format(5, 0, self.base_url, file.path).unwrap_or_default()
     }
 
     /// Total download size in bytes (MOD-2).
     pub fn total_size(&self) -> u64 {
-        self.files.iter().map(|file| file.size).sum()
+        crate::blood::model_catalog::manifest_total(self.files)
     }
 }

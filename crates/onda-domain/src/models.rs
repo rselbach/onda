@@ -162,31 +162,19 @@ pub struct ModelInfo<'a> {
     pub attribution: &'a str,
     /// Downloaded or platform-provided.
     pub source: ModelSource,
-    languages: LanguageSet<'a>,
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum LanguageSet<'a> {
-    Static(&'static [&'static str]),
-    Shell(&'a [String]),
+    pub(crate) languages: &'a [String],
 }
 
 impl ModelInfo<'_> {
     /// Whether `code` is in the model's language set. `auto` is not a member;
     /// see `routing::supports` for LANG-7.
     pub fn has_language(&self, code: &str) -> bool {
-        match self.languages {
-            LanguageSet::Static(codes) => codes.contains(&code),
-            LanguageSet::Shell(codes) => codes.iter().any(|c| c == code),
-        }
+        self.languages.iter().any(|c| c == code)
     }
 
     /// The model's language codes.
     pub fn language_codes(&self) -> Vec<&str> {
-        match self.languages {
-            LanguageSet::Static(codes) => codes.to_vec(),
-            LanguageSet::Shell(codes) => codes.iter().map(String::as_str).collect(),
-        }
+        self.languages.iter().map(String::as_str).collect()
     }
 
     /// True for platform-provided engines.
@@ -207,80 +195,8 @@ pub const COHERE_TRANSCRIBE_LANGUAGES: &[&str] = &[
     "ar", "de", "el", "en", "es", "fr", "it", "ja", "ko", "nl", "pl", "pt", "vi", "zh",
 ];
 
-const CC_BY_4: &str = "CC BY 4.0";
-const CC_BY_4_URL: &str = "https://creativecommons.org/licenses/by/4.0/";
-const APACHE_2: &str = "Apache 2.0";
-const APACHE_2_URL: &str = "https://www.apache.org/licenses/LICENSE-2.0";
-
 // size hints are each download's total in decimal MB; a test in onda-asr-gguf
 // checks them against the backend's manifests (MOD-2).
-const STATIC_MODELS: [ModelInfo<'static>; 5] = [
-    ModelInfo {
-        id: ModelId::ParakeetTdtV2,
-        family: ModelFamily::ParakeetTdt,
-        name: "Parakeet TDT v2",
-        description: "English only",
-        size_hint: "~730MB",
-        live_preview: false,
-        license_name: CC_BY_4,
-        license_url: CC_BY_4_URL,
-        attribution: "Parakeet TDT 0.6B v2 by NVIDIA; GGUF conversion by handy-computer",
-        source: ModelSource::Downloaded,
-        languages: LanguageSet::Static(&["en"]),
-    },
-    ModelInfo {
-        id: ModelId::ParakeetUltra,
-        family: ModelFamily::ParakeetTdt,
-        name: "Parakeet Ultra",
-        description: "25 European languages",
-        size_hint: "~740MB",
-        live_preview: false,
-        license_name: CC_BY_4,
-        license_url: CC_BY_4_URL,
-        attribution: "Parakeet Ultra by Moondream, post-trained from NVIDIA Parakeet TDT 0.6B v3; GGUF conversion by handy-computer",
-        source: ModelSource::Downloaded,
-        languages: LanguageSet::Static(PARAKEET_ULTRA_LANGUAGES),
-    },
-    ModelInfo {
-        id: ModelId::ParakeetJapanese,
-        family: ModelFamily::ParakeetTdt,
-        name: "Parakeet Japanese",
-        description: "Japanese only",
-        size_hint: "~733MB",
-        live_preview: false,
-        license_name: CC_BY_4,
-        license_url: CC_BY_4_URL,
-        attribution: "Parakeet 0.6B Japanese by NVIDIA; GGUF conversion by ASRISEx",
-        source: ModelSource::Downloaded,
-        languages: LanguageSet::Static(&["ja"]),
-    },
-    ModelInfo {
-        id: ModelId::ParakeetUnified,
-        family: ModelFamily::ParakeetUnified,
-        name: "Parakeet Unified",
-        description: "English with streaming preview",
-        size_hint: "~731MB",
-        live_preview: true,
-        license_name: "NVIDIA Open Model License",
-        license_url: "https://www.nvidia.com/en-us/agreements/enterprise-software/nvidia-open-model-license/",
-        attribution: "Parakeet Unified 0.6B by NVIDIA; GGUF conversion by handy-computer",
-        source: ModelSource::Downloaded,
-        languages: LanguageSet::Static(&["en"]),
-    },
-    ModelInfo {
-        id: ModelId::CohereTranscribe2Nano,
-        family: ModelFamily::CohereTranscribe,
-        name: "Cohere Transcribe 2 Nano",
-        description: "14 languages, no live preview",
-        size_hint: "~528MB",
-        live_preview: false,
-        license_name: APACHE_2,
-        license_url: APACHE_2_URL,
-        attribution: "Cohere Transcribe 2 Nano by Cohere; GGUF conversion by handy-computer",
-        source: ModelSource::Downloaded,
-        languages: LanguageSet::Static(COHERE_TRANSCRIBE_LANGUAGES),
-    },
-];
 
 /// The model catalog for this run: the static GGUF models plus the
 /// system engine when the shell provides one (MOD-3, MOD-4).
@@ -310,8 +226,8 @@ impl Catalog {
 
     /// The entry for `id`, or `None` when this catalog has no such backend.
     pub fn model(&self, id: ModelId) -> Option<ModelInfo<'_>> {
-        if let Some(info) = STATIC_MODELS.iter().find(|m| m.id == id) {
-            return Some(info.clone());
+        if let Some(info) = crate::blood::model_catalog::static_model(id) {
+            return Some(info);
         }
         let system = self.system_speech.as_ref()?;
         Some(ModelInfo {
@@ -325,7 +241,7 @@ impl Catalog {
             license_url: &system.license_url,
             attribution: &system.attribution,
             source: ModelSource::PlatformProvided,
-            languages: LanguageSet::Shell(&system.languages),
+            languages: &system.languages,
         })
     }
 
@@ -391,20 +307,17 @@ pub enum ModelError {
 
 impl fmt::Display for ModelError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        match self {
-            ModelError::CannotDeleteActiveModel => f.write_str(
-                "Cannot delete the currently active model. Please select a different model first.",
-            ),
-            ModelError::IncompleteInstallation { model_id, details } => {
-                write!(f, "Model '{model_id}' is incomplete: {details}.")
+        let (kind, model_id, details) = match self {
+            Self::CannotDeleteActiveModel => (0, "", ""),
+            Self::IncompleteInstallation { model_id, details } => {
+                (1, model_id.as_str(), details.as_str())
             }
-            ModelError::NotFound { model_id } => {
-                write!(f, "Model '{model_id}' not found or already deleted.")
-            }
-            ModelError::DownloadTimedOut { model_id } => {
-                write!(f, "Download timed out for model '{model_id}'.")
-            }
-        }
+            Self::NotFound { model_id } => (2, model_id.as_str(), ""),
+            Self::DownloadTimedOut { model_id } => (3, model_id.as_str(), ""),
+        };
+        f.write_str(
+            &crate::blood::model_catalog::format(kind, 0, model_id, details).unwrap_or_default(),
+        )
     }
 }
 
@@ -435,23 +348,13 @@ impl FolderValidation {
 
     /// Problems joined with "; ", or `None` when complete.
     pub fn failure_details(&self) -> Option<String> {
-        if self.is_complete() {
-            return None;
-        }
-        let mut problems = Vec::new();
-        if !self.folder_exists {
-            problems.push("folder does not exist".to_string());
-        }
-        if let Some(error) = &self.read_error {
-            problems.push(format!("could not read folder: {error}"));
-        }
-        if !self.missing_files.is_empty() {
-            problems.push(format!("missing files: {}", self.missing_files.join(", ")));
-        }
-        if !self.has_weights {
-            problems.push("missing model weights".to_string());
-        }
-        Some(problems.join("; "))
+        let missing = self.missing_files.join(", ");
+        let error = self.read_error.as_deref().unwrap_or("");
+        let flags = u8::from(self.folder_exists)
+            | u8::from(self.read_error.is_some()) << 1
+            | u8::from(!self.missing_files.is_empty()) << 2
+            | u8::from(self.has_weights) << 3;
+        crate::blood::model_catalog::format(4, flags, error, &missing)
     }
 }
 
