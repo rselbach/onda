@@ -199,12 +199,6 @@ const LIBRARIES: &[LibraryEntry] = &[
         LibraryTarget::Linux,
     ),
     lib(
-        "UniFFI",
-        "MPL-2.0",
-        "https://github.com/mozilla/uniffi-rs",
-        LibraryTarget::MacOs,
-    ),
-    lib(
         "unicode-normalization",
         "(MIT or Apache-2.0) and Unicode-3.0",
         "https://github.com/unicode-rs/unicode-normalization",
@@ -355,7 +349,6 @@ mod tests {
             ("tokio", "MIT"),
             ("tracing", "MIT"),
             ("tracing-oslog", "Zlib"),
-            ("UniFFI", "MPL-2.0"),
             (
                 "unicode-normalization",
                 "(MIT or Apache-2.0) and Unicode-3.0",
@@ -391,7 +384,6 @@ mod tests {
             "objc2",
             "security-framework",
             "tracing-oslog",
-            "UniFFI",
         ] {
             assert!(
                 !names.contains(&mac_lib),

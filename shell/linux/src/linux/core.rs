@@ -1,17 +1,15 @@
 //! Composes portable Onda services with Linux desktop ports.
 
 use std::path::{Path, PathBuf};
-use std::sync::Arc;
+use std::sync::{Arc, PoisonError};
 use std::time::Duration;
 
-use onda_adapters::{
-    CloudCleanup, DataPaths, DownloadListener, History, Microphone, Models, SettingsAdapter,
-    forward_audio_events, forward_download_events,
-};
-use onda_app::{App, Event, EventSink, Ports};
-use onda_audio::{AudioCapture, AudioDeviceEvents, DeviceSelection, PollingDeviceEvents};
-use onda_domain::{models::Catalog, platform::Platform};
-use onda_history::{HistoryHooks, HistoryStore};
+use onda_app::{App, Event, EventSink};
+use onda_domain::models::Catalog;
+use onda_domain::platform::Platform;
+use onda_history::HistoryHooks;
+use onda_host::runtime::{ComposeParams, ComposedApp, PlatformPorts, compose_app};
+use onda_host::sounds::Sounds;
 use onda_settings::Settings;
 
 use super::{
@@ -30,7 +28,7 @@ pub struct Core {
     pub output: Arc<Output>,
     hotkeys: Arc<Hotkeys>,
     pub runtime: tokio::runtime::Runtime,
-    _devices: PollingDeviceEvents,
+    _host: ComposedApp,
 }
 
 impl Drop for Core {
@@ -57,114 +55,103 @@ pub fn data_dir() -> anyhow::Result<PathBuf> {
 
 impl Core {
     pub fn new(events: async_channel::Sender<Message>) -> anyhow::Result<Self> {
-        let paths = DataPaths::new(data_dir()?);
-        std::fs::create_dir_all(paths.root())?;
-        let settings = Arc::new(Settings::open(paths.settings_file()));
-        settings.canonicalize()?;
         let platform = if super::output::needs_portal_keyboard() {
             Platform::linux_with_paste_permission()
         } else {
             Platform::linux()
         };
-        let catalog = Catalog::gguf();
         let language = std::env::var("LANG")
             .ok()
             .and_then(|locale| locale.split(['_', '.', '-']).next().map(str::to_owned));
-        let source = Arc::new(SettingsAdapter::new(
-            settings.clone(),
-            catalog.clone(),
-            language,
-            platform.default_shortcut,
-        ));
         let runtime = tokio::runtime::Builder::new_multi_thread()
             .worker_threads(2)
             .enable_all()
             .build()?;
-        let (manager, downloads) =
-            onda_models::ModelManager::new(paths.models_dir(), speech::manifest)?;
-        let download_events = events.clone();
-        let listener: DownloadListener =
-            Arc::new(move |update| send(&download_events, Message::Download(update)));
-        forward_download_events(runtime.handle(), downloads, listener.clone());
-        let models = Models::new(
-            manager,
-            catalog.clone(),
-            Box::new(speech::engine),
-            runtime.handle().clone(),
-            listener,
-        );
-        let (capture, audio_events) =
-            AudioCapture::new(DeviceSelection::from_setting(&settings.input_device_uid()))?;
-        let mut devices = PollingDeviceEvents::new(Duration::from_secs(2));
-        let device_events = events.clone();
-        devices.subscribe(
-            capture
-                .device_change_sink()
-                .with_listener(Arc::new(move |_| {
-                    send(&device_events, Message::DevicesChanged)
-                })),
-        );
         let held = Arc::new(HeldKeys::default());
         let needs_portal = platform.typing_permission.is_some();
-        let output = Arc::new(Output::new(
-            runtime.handle().clone(),
-            events.clone(),
-            paths.root(),
-            needs_portal,
-            held.clone(),
-            settings.clone(),
-        ));
-        let desktop = Arc::new(Desktop {
-            events: events.clone(),
-            output: output.clone(),
-        });
-        let hotkeys = Arc::new(Hotkeys::new(runtime.handle(), events.clone(), held));
-        let updater = super::updates::Updates::new(paths.root(), events.clone(), runtime.handle())?;
-        let app = App::start_on(
-            runtime.handle(),
-            Ports {
-                text_output: output.clone(),
-                permissions: desktop.clone(),
-                media: Some(super::media::start(paths.root())),
-                sounds: Arc::new(super::sounds::start()),
-                power: desktop.clone(),
-                hotkeys: hotkeys.clone(),
-                notifier: desktop.clone(),
-                login_item: desktop.clone(),
-                updater: Arc::new(updater),
-                files: desktop,
-                audio: Arc::new(Microphone::new(capture)),
-                models: Arc::new(models),
-                catalog,
-                history: Arc::new(History::new(
-                    Arc::new(HistoryStore::new(
-                        paths.history_dir(),
-                        Hooks(events.clone()),
-                    )),
-                    settings.clone(),
-                )),
-                cleanup: Arc::new(CloudCleanup::new(
-                    onda_cleanup::CleanupClient::new()?,
-                    None,
-                    platform.computer_term,
-                )),
-                secrets: Arc::new(Secrets {
-                    application: super::application_id(),
-                }),
-                settings: source,
-                platform,
-                app_version: env!("ONDA_VERSION").into(),
+        let download_events = events.clone();
+        let device_events = events.clone();
+        let port_events = events.clone();
+        let sink_events = events;
+        let mut built_output: Option<Arc<Output>> = None;
+        let mut built_hotkeys: Option<Arc<Hotkeys>> = None;
+        let host = compose_app(ComposeParams {
+            data_dir: data_dir()?,
+            os_language: language,
+            platform,
+            catalog: Catalog::gguf(),
+            app_version: env!("ONDA_VERSION").into(),
+            runtime: runtime.handle().clone(),
+            device_poll_interval: Duration::from_secs(2),
+            manifest: speech::manifest,
+            prepare_models_dir: |_: &Path| {},
+            engine_factory: |_| Box::new(speech::engine) as onda_adapters::EngineFactory,
+            on_download: move |_| {
+                Arc::new(move |update| send(&download_events, Message::Download(update)))
+                    as onda_adapters::DownloadListener
             },
-            Arc::new(Sink(events)),
-        );
-        forward_audio_events(audio_events, app.audio_signals());
+            on_devices_changed: move |_| {
+                Arc::new(move |_| send(&device_events, Message::DevicesChanged))
+                    as Arc<dyn Fn(onda_audio::DeviceChange) + Send + Sync>
+            },
+            build_ports: |ctx: onda_host::runtime::ComposeContext<'_>| {
+                let output = Arc::new(Output::new(
+                    ctx.runtime.clone(),
+                    port_events.clone(),
+                    ctx.paths.root(),
+                    needs_portal,
+                    held.clone(),
+                    ctx.settings.clone(),
+                ));
+                let desktop = Arc::new(Desktop {
+                    events: port_events.clone(),
+                    output: output.clone(),
+                });
+                let hotkeys = Arc::new(Hotkeys::new(ctx.runtime, port_events.clone(), held));
+                let updater = super::updates::Updates::new(
+                    ctx.paths.root(),
+                    port_events.clone(),
+                    ctx.runtime,
+                )?;
+                built_output = Some(output.clone());
+                built_hotkeys = Some(hotkeys.clone());
+                Ok(PlatformPorts {
+                    text_output: output,
+                    permissions: desktop.clone(),
+                    media: Some(super::media::start(ctx.paths.root())),
+                    sounds: Arc::new(Sounds::start()),
+                    power: desktop.clone(),
+                    hotkeys,
+                    notifier: desktop.clone(),
+                    login_item: desktop.clone(),
+                    updater: Arc::new(updater),
+                    files: desktop,
+                    on_device: None,
+                    secrets: Arc::new(Secrets {
+                        application: super::application_id(),
+                    }),
+                    history_hooks: Box::new(Hooks(port_events)),
+                    event_sink: Arc::new(Sink(sink_events)),
+                })
+            },
+        })?;
+        // Step 2 removes the GTK4 fallback pages that access `core.app` directly.
+        let app = host
+            .app
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .take()
+            .ok_or_else(|| anyhow::anyhow!("composed app missing"))?;
+        let settings = host.settings.clone();
+        let output = built_output.ok_or_else(|| anyhow::anyhow!("output port missing"))?;
+        let hotkeys = built_hotkeys.ok_or_else(|| anyhow::anyhow!("hotkeys port missing"))?;
         Ok(Self {
             app,
             settings,
             output,
             hotkeys,
             runtime,
-            _devices: devices,
+            _host: host,
         })
     }
 }

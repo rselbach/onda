@@ -14,6 +14,7 @@ use std::path::Path;
 const LIST: &str = "shell/linux/tests/uncalled-core-commands.txt";
 const CORE: &str = "crates/onda-app/src";
 const SHELL: &str = "shell/linux/src";
+const HOST: &str = "crates/onda-host/src";
 
 /// One shell source file, reduced to the text that can hold a call.
 struct Source {
@@ -184,7 +185,7 @@ fn every_core_command_is_called_or_listed() {
         !commands.is_empty(),
         "found no `impl App {{` block with public methods under {CORE}"
     );
-    let shell: Vec<Source> = rust_files(&root, SHELL, |name| {
+    let mut shell: Vec<Source> = rust_files(&root, SHELL, |name| {
         name != "tests.rs" && !name.ends_with("_tests.rs")
     })
     .into_iter()
@@ -193,6 +194,16 @@ fn every_core_command_is_called_or_listed() {
         code: code(&text),
     })
     .collect();
+    shell.extend(
+        rust_files(&root, HOST, |name| {
+            name != "tests.rs" && !name.ends_with("_tests.rs")
+        })
+        .into_iter()
+        .map(|(path, text)| Source {
+            path,
+            code: code(&text),
+        }),
+    );
     let list = fs::read_to_string(root.join(LIST)).expect("the list of uncalled commands");
 
     let problems = problems(&commands, &shell, &list);

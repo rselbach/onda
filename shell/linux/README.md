@@ -245,10 +245,9 @@ removes your custom prompt. Onda does not accept a blank prompt.
   unmutes when the recording stops. Muting uses `pactl` (`pulseaudio-utils`,
   or `libpulse` on Arch Linux), which works with PipeWire and PulseAudio. A
   mute left behind by a crash is undone at the next launch.
-- **Sounds:** the start and stop cues are the macOS ones, converted to WAV
-  and installed in `share/onda/sounds`. They play through ALSA, so they need
-  no sound theme and no package beyond the ALSA library. A cue file that is
-  missing is logged at launch and stays silent.
+- **Sounds:** the start and stop cues are embedded directly in the binary as
+  16-bit PCM WAV files and played through ALSA on demand, so no external sound
+  files or sound theme packages are needed.
 - **Cancellation:** the window, the overlay's cancel button, the tray, or
   `onda --cancel`. On X11, Escape also cancels: Onda claims the key when a
   dictation starts and gives it back when the dictation ends, so Escape works

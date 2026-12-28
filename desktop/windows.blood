@@ -183,3 +183,53 @@ priv fn meter(mut v: ui.View<Msg>, s: State) {
         }
     }
 }
+
+priv fn step_guide_window(mut v: ui.View<Msg>, s: State) {
+    let .Some(g) = s.step_guide else { return }
+    v.col("step_guide", ui.Box {
+        h: .Fill, gap: 10.0, pad: ui.Insets.all(14.0), style: v.style(surface(cream(), 14.0))
+    }) { mut v =>
+        v.row("guide_head", row()) { mut v =>
+            button(mut v, "guide_back", "‹", send("guide_back"), .Quiet)
+            v.col("guide_titles", ui.Box { gap: 2.0 }) { mut v =>
+                label(mut v, g.title, 13.0, ink(), ui.FACE_SEMIBOLD)
+                copy(mut v, "guide_sub", g.subtitle, grey(), 11.0)
+            }
+        }
+        divider(mut v)
+        v.scroll("guide_steps", ui.Box { h: .Fill }) { mut v =>
+            v.col("guide_list", ui.Box { gap: 6.0 }) { mut v =>
+                for i in 0..g.steps.len() {
+                    let st = g.steps[i]
+                    let active = i == g.active_step
+                    let done = i < g.active_step
+                    let bg = if active { tint() } else { ui.Color.clear() }
+                    let badge_bg = if done { mint() } else if active { accent() } else { line() }
+                    let badge_fg = if done || active { white() } else { ink() }
+                    let badge_txt = if done { "✓" } else { "${i + 1}" }
+                    let box_st = v.style(ui.Style {
+                        pad: ui.Insets.xy(8.0, 6.0), radius: 8.0
+                        bg: .Some(bg), border_w: if active { 1.0 } else { 0.0 }, border: .Some(accent())
+                    })
+                    v.row_ix(i, ui.Box { gap: 8.0, align: .Start, style: box_st }) { mut v =>
+                        v.col("badge", ui.Box {
+                            w: .Fixed { pt: 20.0 }, h: .Fixed { pt: 20.0 }, align: .Center, justify: .Center
+                            style: v.style(surface(badge_bg, 10.0))
+                        }) { mut v =>
+                            label(mut v, badge_txt, 11.0, badge_fg, ui.FACE_SEMIBOLD)
+                        }
+                        v.col("step_copy", ui.Box { w: .Fill, gap: 3.0 }) { mut v =>
+                            copy(mut v, "text", st.text.replace("**", ""), ink(), 12.0)
+                            if active {
+                                note(mut v, "note", st.note, grey())
+                            }
+                        }
+                    }
+                    v.on_click(send("guide_step", "${i}"))
+                }
+            }
+        }
+        divider(mut v)
+        copy(mut v, "guide_privacy", g.privacy_note, grey(), 10.5)
+    }
+}

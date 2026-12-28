@@ -62,7 +62,5 @@ These are the checks CI runs on every pull request and on `main`:
 cargo fmt --all --check
 cargo clippy --workspace --all-targets -- -D warnings
 cargo test --workspace
-swiftformat --lint .
-scripts/build-ffi.sh debug && swift build --package-path shell/macos --arch arm64
 SIGNING_IDENTITY=- scripts/bundle-app.sh release
 ```

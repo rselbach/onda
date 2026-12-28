@@ -164,3 +164,7 @@ priv struct Timer { text: str, warning: bool }
 priv struct Controls { clock: Option<Timer> }
 @derive(std.Json)
 priv struct Overlay { visible: bool, content: Recording, trailing: Option<Controls> }
+@derive(std.Json)
+priv struct GuideStep { text: str, note: Option<str> }
+@derive(std.Json)
+priv struct StepGuide { title: str, subtitle: str, steps: Vec<GuideStep>, privacy_note: str, active_step: u64 }

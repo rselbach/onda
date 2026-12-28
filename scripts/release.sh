@@ -64,7 +64,7 @@ plist_value() {
 }
 
 require_tools() {
-  local tools=(cargo swift xcodebuild codesign hdiutil spctl xcrun ditto openssl)
+  local tools=(cargo xcodebuild codesign hdiutil spctl xcrun ditto openssl)
   local tool
   for tool in "${tools[@]}"; do
     if ! command -v "${tool}" >/dev/null; then

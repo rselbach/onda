@@ -26,8 +26,7 @@ pub enum HotkeyPreset {
 }
 
 impl HotkeyPreset {
-    /// macOS's presets in display order. The Swift shell has a case for
-    /// each, restated in `onda-ffi`, so a new one needs a case there.
+    /// macOS's presets in display order.
     pub const MACOS: [Self; 3] = [Self::OptionSpace, Self::RightOption, Self::Fn];
 
     /// A Linux desktop's presets in display order. Each is a combo, because

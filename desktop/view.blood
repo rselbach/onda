@@ -291,5 +291,6 @@ priv fn draw(id: Window, s: State, mut v: ui.View<Msg>) {
         .Setup => setup_window(mut v, s)
         .Notice => notice_window(mut v, s)
         .Meter => meter(mut v, s)
+        .StepGuide => step_guide_window(mut v, s)
     }
 }

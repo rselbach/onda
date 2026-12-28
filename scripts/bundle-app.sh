@@ -1,11 +1,11 @@
 #!/usr/bin/env bash
 #
-# Builds the Blood desktop, native host and Rust services and assembles a signed
-# build/Onda.app (REL-1, REL-2). Signs with the "Developer ID
-# Application" identity when the keychain has one, so the designated
-# requirement (and with it the TCC grants) survives rebuilds; otherwise
-# signs ad hoc. Override with SIGNING_IDENTITY. VERSION and BUILD, when set,
-# replace the bundle's CFBundleShortVersionString and CFBundleVersion.
+# Builds the Blood desktop, MediaRemote adapter, and Rust macOS host and
+# assembles a signed build/Onda.app (REL-1, REL-2). Signs with the
+# "Developer ID Application" identity when the keychain has one, so the
+# designated requirement (and with it the TCC grants) survives rebuilds;
+# otherwise signs ad hoc. Override with SIGNING_IDENTITY. VERSION and BUILD,
+# when set, replace the bundle's CFBundleShortVersionString and CFBundleVersion.
 #
 # Usage: scripts/bundle-app.sh [debug|release]
 
@@ -15,6 +15,7 @@ ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 readonly ROOT
 readonly SHELL_DIR="${ROOT}/shell/macos"
 readonly BUILD_DIR="${ROOT}/build"
+readonly ADAPTER_DIR="${BUILD_DIR}/mediaremote-adapter"
 readonly APP="${BUILD_DIR}/Onda.app"
 readonly ENTITLEMENTS="${SHELL_DIR}/Onda.entitlements"
 readonly DEVELOPER_ID="Developer ID Application"
@@ -46,50 +47,16 @@ signing_identity() {
   echo "-"
 }
 
-swift_common_flags() {
-  local configuration="$1"
-  local scratch="${SWIFTPM_SCRATCH_PATH:-${SHELL_DIR}/.build}"
-  swift_flags=(
-    --package-path "${SHELL_DIR}"
-    --scratch-path "${scratch}"
-    -c "${configuration}"
-    --arch arm64
-  )
-  if [[ -d "${scratch}/checkouts" && -f "${SHELL_DIR}/Package.resolved" ]]; then
-    swift_flags+=(--disable-automatic-resolution --skip-update)
-  fi
-}
-
-# kept out of command substitutions, which would ignore a failed build and
-# bundle the previous binary. SwiftPM records the deployment target as the
-# SDK version, so newer macOS would run Onda in compatibility mode; record
-# the SDK actually used instead.
 build_shell() {
   local configuration="$1"
   local minimum
-  local sdk
-  local sdk_path
-  local swift_flags=()
   minimum="$(/usr/libexec/PlistBuddy -c 'Print :LSMinimumSystemVersion' \
     "${SHELL_DIR}/Info.plist")"
-  sdk="$(xcrun --sdk macosx --show-sdk-version)"
-  sdk_path="$(xcrun --sdk macosx --show-sdk-path)"
-  swift_common_flags "${configuration}"
+  local cargo_flags=(--locked --manifest-path "${ROOT}/Cargo.toml" -p onda-macos)
   if [[ "${configuration}" == "release" ]]; then
-    swift_flags+=(--disable-index-store)
+    cargo_flags+=(--release)
   fi
-  SDKROOT="${sdk_path}" swift build "${swift_flags[@]}" \
-    -Xlinker -platform_version -Xlinker macos \
-    -Xlinker "${minimum}" -Xlinker "${sdk}"
-}
-
-shell_bin_dir() {
-  local configuration="$1"
-  local sdk_path
-  local swift_flags=()
-  sdk_path="$(xcrun --sdk macosx --show-sdk-path)"
-  swift_common_flags "${configuration}"
-  SDKROOT="${sdk_path}" swift build "${swift_flags[@]}" --show-bin-path
+  MACOSX_DEPLOYMENT_TARGET="${minimum}" cargo build "${cargo_flags[@]}"
 }
 
 compile_icon() {
@@ -104,14 +71,11 @@ compile_icon() {
 # the media helper's dylib and script (MEDIA-1); the executable finds the
 # dylib through @executable_path/../Frameworks
 embed_frameworks() {
-  local bin_dir="$1"
   local contents="${APP}/Contents"
-  local adapter_script="${bin_dir}/MediaRemoteAdapter_MediaRemoteAdapter.bundle"
-  adapter_script+="/Contents/Resources/run.pl"
   mkdir -p "${contents}/Frameworks" "${contents}/Resources/MediaRemoteAdapter"
   cp "${STAGING}/libOndaDesktop.dylib" "${contents}/Frameworks/"
-  cp "${bin_dir}/libMediaRemoteAdapter.dylib" "${contents}/Frameworks/"
-  cp "${adapter_script}" "${contents}/Resources/MediaRemoteAdapter/run.pl"
+  cp "${ADAPTER_DIR}/libMediaRemoteAdapter.dylib" "${contents}/Frameworks/"
+  cp "${ADAPTER_DIR}/run.pl" "${contents}/Resources/MediaRemoteAdapter/run.pl"
 }
 
 stamp_version() {
@@ -126,19 +90,18 @@ stamp_version() {
 }
 
 assemble() {
-  local bin_dir="$1"
+  local binary="$1"
   local contents="${APP}/Contents"
   rm -rf "${APP}"
   mkdir -p "${contents}/MacOS" "${contents}/Resources"
-  cp "${bin_dir}/Onda" "${contents}/MacOS/Onda"
+  cp "${binary}" "${contents}/MacOS/Onda"
   cp "${SHELL_DIR}/Info.plist" "${contents}/Info.plist"
   stamp_version "${contents}/Info.plist"
   printf 'APPL????' >"${contents}/PkgInfo"
-  cp "${ROOT}"/assets/sounds/*.m4a "${contents}/Resources/"
   cp "${ROOT}/desktop/LICENSE-Blood.txt" "${contents}/Resources/"
   cp "${ROOT}"/assets/providers/*.svg "${contents}/Resources/"
   compile_icon "${contents}/Resources"
-  embed_frameworks "${bin_dir}"
+  embed_frameworks
 }
 
 # Apple's timestamp server drops requests occasionally in CI.
@@ -163,8 +126,12 @@ codesign_run() {
 sign() {
   local identity="$1"
   local profile="$2"
-  local flags=(--force --options runtime --sign "${identity}")
+  local flags=(--force --sign "${identity}")
   local retries=1
+  if [[ "${identity}" != "-" ]]; then
+    # Hardened Runtime enforces Library Validation, which rejects ad-hoc dylibs.
+    flags+=(--options runtime)
+  fi
   if [[ "${identity}" != "-" && "${profile}" == "release" ]]; then
     flags+=(--timestamp)
     retries=5
@@ -208,11 +175,10 @@ main() {
     blood build onda ${flags[@]+"${flags[@]}"} --emit cdylib \
       -o "${STAGING}/libOndaDesktop.dylib"
   )
-  "${ROOT}/scripts/build-ffi.sh" "${profile}"
+  "${ROOT}/scripts/build-mediaremote-adapter.sh" "${ADAPTER_DIR}"
   build_shell "${profile}"
-  local bin_dir
-  bin_dir="$(shell_bin_dir "${profile}")"
-  assemble "${bin_dir}"
+  local target_dir="${CARGO_TARGET_DIR:-${ROOT}/target}"
+  assemble "${target_dir}/${profile}/Onda"
 
   local identity
   identity="$(signing_identity)"

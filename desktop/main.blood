@@ -5,7 +5,7 @@ extern service Host {
 }
 
 @derive(Copy, Eq)
-priv enum Window { Main, Setup, Notice, Meter }
+priv enum Window { Main, Setup, Notice, Meter, StepGuide }
 
 priv enum Msg {
     Go(str)
@@ -40,6 +40,8 @@ priv struct State {
     download: str = ""
     percent: Option<f64> = .None
     origin: Option<ui.app.Point> = .None
+    step_guide: Option<StepGuide> = .None
+    step_guide_origin: Option<ui.app.Point> = .None
     status: str = "Starting up"
     activity: str = ""
     shortcut_status: str = ""
@@ -138,6 +140,12 @@ priv fn State.receive(mut s: State, bytes: [u8]) fails { std.json.Bad } {
             s.percent = if fraction < 0.0 { .None } else { .Some(fraction) }
         }
         "Screen" => s.origin = .Some(ui.app.Point.new(e.field("x")?.as_f64()?.to_f32(), e.field("y")?.as_f64()?.to_f32()))
+        "StepGuide" => s.step_guide = .Some(e.field("data")?.decode<StepGuide>()?)
+        "StepGuideOrigin" => s.step_guide_origin = .Some(ui.app.Point.new(e.field("x")?.as_f64()?.to_f32(), e.field("y")?.as_f64()?.to_f32()))
+        "CloseStepGuide" => {
+            s.step_guide = .None
+            s.step_guide_origin = .None
+        }
         "Quit" => s.quit = true
         _ => {}
     }
@@ -157,6 +165,7 @@ priv fn State.act(mut s: State, move msg: Msg) {
             }
             .Notice => s.command("notice", "NotNow")
             .Meter => {}
+            .StepGuide => s.command("guide_back")
         }
         .Picker(id) => {
             s.picker = if id == s.picker { "" } else { id.clone() }
@@ -208,6 +217,14 @@ priv fn windows(s: State, mut sh: ui.app.Shell<Window, Msg>) {
     }
     if (!s.native_meter && s.overlay is .Some(_)) || !s.download.is_empty() {
         sh.window_with(.Meter, "Onda Dictation", meter_spec(s.origin))
+    }
+    if s.step_guide is .Some(_) {
+        sh.window_with(.StepGuide, "Typing Access", ui.app.WindowSpec {
+            theme: .Light
+            kind: .FloatingPanel {
+                size: ui.app.Size.new(272.0, 430.0), origin: s.step_guide_origin, focus: .NoKey
+            }
+        })
     }
 }
 
@@ -362,4 +379,22 @@ test "model progress uses the structured tray icon without losing status" {
     s.receive(r#"{"kind":"TrayChanged","data":{"icon":{"ProgressRing":{"progress":0.5}},"accessibility_label":"Onda, preparing speech model, 50 percent"}}"#)?
     assert s.status == "Preparing speech model, 50 percent"
     assert s.activity == "Preparing"
+}
+
+test "step guide renders wrapped steps and closes cleanly" {
+    provide { ui.WindowHost, std.sys.Host } {
+        let r = ui.app.Runner.open_headless<Window, Msg>(.Scale1x)
+        defer r.close()
+        r.set_idle_wait_ms(0)
+        r.set_quit_policy(.Explicit)
+        let s = State {}
+        s.receive(r#"{"kind":"StepGuide","data":{"title":"Typing Access","subtitle":"System & App Protection Override","steps":[{"text":"Click **+** below the app list","note":null},{"text":"Choose **Onda** under **Recently Requested**","note":null},{"text":"Click **Override System Protections**","note":"Skip Choose Apps — full access is needed to type into any app."},{"text":"Read and click **OK** for each warning, then click **Allow System & App Protection Override**","note":null},{"text":"Use **Touch ID**, or click **Use Password…**, enter your password, and click **Modify Settings**","note":null}],"privacy_note":"Onda never reads your data.","active_step":2}}"#)?
+        assert r.next(mut s, windows, draw, update)
+        assert r.window_handle(.StepGuide) != 0
+        s.receive(r#"{"kind":"CloseStepGuide"}"#)?
+        r.invalidate_all()
+        assert r.next(mut s, windows, draw, update)
+        assert r.window_handle(.StepGuide) == 0
+        assert r.open_error_count() == 0
+    }
 }

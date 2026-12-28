@@ -1,5 +1,5 @@
 --swift-version 6.2
---exclude shell/macos/.build,shell/macos/Generated,shell/macos/Sources/OndaCore/Generated,target
+--exclude target
 
 --disable sortImports
 --disable trailingCommas

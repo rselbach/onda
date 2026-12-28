@@ -379,9 +379,6 @@ main() {
     "${ONDA_DATA_DIR}/Models/parakeet-tdt-v2"
   ln -s "${model}" \
     "${ONDA_DATA_DIR}/Models/parakeet-tdt-v2/parakeet-tdt-0.6b-v2-Q8_0.gguf"
-  # an unpackaged binary finds its cue files in the user's data folder
-  install -Dm644 -t "${XDG_DATA_HOME}/onda/sounds" \
-    "${root}"/assets/sounds/*.wav
   mkdir -p "${XDG_DATA_HOME}/applications"
   cat > "${XDG_DATA_HOME}/applications/com.rselbach.onda.TestTarget.desktop" <<'ENTRY'
 [Desktop Entry]
