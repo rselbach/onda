@@ -4,76 +4,16 @@ use std::fmt;
 
 use onda_domain::cleanup::{
     CleanupError, CleanupModel, CleanupPrompt, CleanupProvider, LocalModelStatus, ModelListing,
-    SYSTEM_PROMPT, TEST_FAILED_TITLE,
+    SYSTEM_PROMPT,
 };
 use onda_domain::platform::Platform;
+use serde_json::json;
 
+use super::blood_main::{View, render_json};
 use super::{AlertView, ButtonView, ToggleView};
 
-/// The caption under the model picker (CLN-26).
-fn caption(provider: CleanupProvider, platform: Platform) -> String {
-    let store = platform.secret_store_term;
-    let computer = platform.computer_term;
-    match provider {
-        CleanupProvider::Local => format!(
-            "Post-processing runs locally on this {computer} with Coot Scribe 0.8B \
-             (English only); your transcript never leaves it. Falls back to the raw transcript \
-             if the model isn't downloaded or fails."
-        ),
-        CleanupProvider::OpenRouter => format!(
-            "Cloud post-processing sends your transcript to OpenRouter and the selected model \
-             provider for processing. Onda asks OpenRouter to use only providers that don't \
-             retain your transcript. The API key is stored in your {store}, not in \
-             preferences. Falls back to the raw transcript if the request fails."
-        ),
-        CleanupProvider::AppleIntelligence => format!(
-            "Post-processing runs on this {computer} with Apple Intelligence; your transcript \
-             never leaves it. Falls back to the raw transcript if the model is unavailable or \
-             the request fails."
-        ),
-        CleanupProvider::DeepSeek => format!(
-            "Cloud post-processing sends your transcript to DeepSeek for processing. \
-             The API key is stored in your {store}, not in preferences. Falls back to the raw \
-             transcript if the request fails."
-        ),
-        CleanupProvider::Fireworks => format!(
-            "Cloud post-processing sends your transcript to Fireworks AI for processing. \
-             Fireworks says it doesn't retain prompts or outputs from its serverless models. \
-             The API key is stored in your {store}, not in preferences. Falls back to the raw \
-             transcript if the request fails."
-        ),
-    }
-}
-
-/// The line under the provider's name in the sheet: where the transcript
-/// goes.
-fn privacy_note(provider: CleanupProvider, platform: Platform) -> String {
-    match provider {
-        CleanupProvider::Local => format!(
-            "Runs locally on this {} with Coot Scribe 0.8B (English only · ~535MB). \
-             Your transcript never leaves it.",
-            platform.computer_term
-        ),
-        CleanupProvider::OpenRouter => {
-            "Your transcript goes to OpenRouter and the model's provider. Onda asks for \
-             providers that don't retain it."
-                .to_owned()
-        }
-        CleanupProvider::DeepSeek => "Your transcript goes to DeepSeek for processing.".to_owned(),
-        CleanupProvider::Fireworks => {
-            "Your transcript goes to Fireworks AI, which says it doesn't retain prompts or \
-             outputs."
-                .to_owned()
-        }
-        CleanupProvider::AppleIntelligence => format!(
-            "Runs on this {} with Apple Intelligence. Your transcript never leaves it.",
-            platform.computer_term
-        ),
-    }
-}
-
 /// Why the provider's list is not showing, in the sheet.
-#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize)]
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 #[serde(tag = "kind")]
 pub enum ModelsNotice {
     /// The provider lists only with a key and none is stored. A request,
@@ -104,7 +44,7 @@ pub fn models_notice(provider: CleanupProvider, error: &CleanupError) -> ModelsN
 }
 
 /// The API key field (CLN-25). `Debug` never prints the key (CLN-8).
-#[derive(Clone, PartialEq, Eq, serde::Serialize)]
+#[derive(Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct ApiKeyFieldView {
     /// "API key", beside the field.
     pub label: String,
@@ -113,7 +53,7 @@ pub struct ApiKeyFieldView {
     /// The field text as the core knows it. Replace the field's contents
     /// only when `revision` changes (the stored key finished loading), so
     /// typing is never overwritten.
-    #[serde(skip_serializing)]
+    #[serde(skip)]
     pub text: String,
     /// Bumped when the core replaces `text`.
     pub revision: u64,
@@ -161,7 +101,7 @@ impl fmt::Debug for ApiKeyFieldView {
 }
 
 /// One provider entry in the sheet's sidebar.
-#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize)]
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct CleanupProviderOption {
     /// Value for `select_dialog_provider`; also names its bundled logo,
     /// `<id>.svg` or `<id>-light.svg` and `<id>-dark.svg`.
@@ -175,7 +115,7 @@ pub struct CleanupProviderOption {
 }
 
 /// One model row in the sheet.
-#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize)]
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct CleanupModelOption {
     /// Value for `select_cleanup_model`.
     pub slug: String,
@@ -188,7 +128,7 @@ pub struct CleanupModelOption {
 }
 
 /// A titled run of model rows.
-#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize)]
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct CleanupModelGroup {
     /// "Recommended", "Custom", or "All models".
     pub title: String,
@@ -197,7 +137,7 @@ pub struct CleanupModelGroup {
 }
 
 /// Status and controls for Onda's downloadable local cleanup model.
-#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize)]
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct LocalModelView {
     /// Display name, e.g. "Coot Scribe 0.8B".
     pub name: String,
@@ -215,7 +155,7 @@ pub struct LocalModelView {
 
 /// The model sheet: pick a provider, set its key, and click the model to
 /// use.
-#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize)]
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct ProvidersDialog {
     /// "Choose Model".
     pub title: String,
@@ -269,7 +209,7 @@ pub struct ProvidersDialog {
 }
 
 /// A finished test (CLN-27), selectable.
-#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize)]
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct CleanupTestResult {
     /// "Said: <sample>".
     pub said: String,
@@ -279,7 +219,7 @@ pub struct CleanupTestResult {
 
 /// The prompt sheet: the whole prompt as an editable draft. Nothing is
 /// saved until "Save"; "Cancel" discards the draft.
-#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize)]
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct PromptEditorView {
     /// "Post-processing prompt".
     pub title: String,
@@ -317,7 +257,7 @@ pub struct PromptEditorView {
 }
 
 /// The "Prompt" section: the one prompt every provider and model gets.
-#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize)]
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct PromptSummaryView {
     /// "Prompt".
     pub title: String,
@@ -338,7 +278,7 @@ pub struct PromptSummaryView {
 }
 
 /// What shows while post-processing is on (CLN-26).
-#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize)]
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct PostProcessingDetails {
     /// "Model"; clicking the row sends `open_providers_dialog`.
     pub model_label: String,
@@ -367,7 +307,7 @@ pub struct PostProcessingDetails {
 }
 
 /// The Post-Processing page view model.
-#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize)]
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct PostProcessingPage {
     /// "Post-process transcripts".
     pub enabled: ToggleView,
@@ -414,7 +354,7 @@ pub struct PostProcessingInputs<'a> {
 }
 
 /// What the prompt sheet is built from.
-#[derive(Debug, Clone, Copy)]
+#[derive(Debug, Clone, Copy, serde::Serialize)]
 pub struct PromptDraftInputs<'a> {
     /// The unsaved text, exactly as typed.
     pub text: &'a str,
@@ -443,138 +383,6 @@ pub struct ProvidersDialogInputs<'a> {
     pub key: Option<&'a ApiKeyFieldView>,
 }
 
-// a typed ID takes the provider's name for it once listed
-fn model_name<'a>(model: &'a CleanupModel, listed: &'a [CleanupModel]) -> &'a str {
-    let named = listed.iter().find(|listed| listed.slug == model.slug);
-    &named.unwrap_or(model).display_name
-}
-
-fn option(provider: CleanupProvider, model: &CleanupModel) -> CleanupModelOption {
-    let short_id = provider.short_model_id(&model.slug);
-    let shows_id = provider.model_listing() != ModelListing::None && short_id != model.display_name;
-    CleanupModelOption {
-        slug: model.slug.clone().into_owned(),
-        name: model.display_name.clone().into_owned(),
-        short_id: shows_id.then(|| short_id.to_owned()),
-    }
-}
-
-fn model_groups(
-    inputs: &ProvidersDialogInputs<'_>,
-    selected: Option<&CleanupModel>,
-) -> Vec<CleanupModelGroup> {
-    let provider = inputs.provider;
-    let listed = inputs.listed_models;
-    let option = |model| option(provider, model);
-    // a typed ID the provider does not list still shows, so it stays visible
-    // as the selection
-    let custom = selected
-        .filter(|model| {
-            !provider.is_curated(&model.slug) && !listed.iter().any(|m| m.slug == model.slug)
-        })
-        .map(option)
-        .into_iter()
-        .collect();
-    let rest = listed
-        .iter()
-        .filter(|model| !provider.is_curated(&model.slug))
-        .map(option)
-        .collect();
-    let groups = [
-        (
-            "Recommended",
-            provider.curated_models().iter().map(option).collect(),
-        ),
-        ("Custom", custom),
-        ("All models", rest),
-    ];
-    groups
-        .into_iter()
-        .filter(|(_, models): &(&str, Vec<CleanupModelOption>)| !models.is_empty())
-        .map(|(title, models)| CleanupModelGroup {
-            title: title.to_owned(),
-            models,
-        })
-        .collect()
-}
-
-fn local_model_view(inputs: &PostProcessingInputs<'_>) -> LocalModelView {
-    let status = match inputs.local_status {
-        LocalModelStatus::NotDownloaded => "not_downloaded",
-        LocalModelStatus::Downloading => "downloading",
-        LocalModelStatus::Ready => "ready",
-    };
-    let progress_percent = (inputs.local_status == LocalModelStatus::Downloading).then(|| {
-        let fraction = inputs.local_progress.unwrap_or(0.0).clamp(0.0, 1.0);
-        (fraction * 100.0).round() as u8
-    });
-    LocalModelView {
-        name: CleanupProvider::Local
-            .default_model()
-            .display_name
-            .clone()
-            .into_owned(),
-        detail: "English only · ~535MB".to_owned(),
-        status: status.to_owned(),
-        progress_percent,
-        error: inputs.local_error.map(str::to_owned),
-        confirming_delete: inputs.local_confirm_delete,
-    }
-}
-
-fn providers_dialog(
-    page: &PostProcessingInputs<'_>,
-    inputs: &ProvidersDialogInputs<'_>,
-) -> ProvidersDialog {
-    let provider = inputs.provider;
-    // the model in use shows as the selection only in its provider's pane
-    let selected = (Some(provider) == page.provider).then_some(page.model);
-    ProvidersDialog {
-        title: "Choose Model".to_owned(),
-        providers: inputs
-            .offered
-            .iter()
-            .map(|offered| CleanupProviderOption {
-                id: offered.id().to_owned(),
-                name: offered.display_name().to_owned(),
-                // Apple's mark ships with the OS as a symbol
-                system_symbol: offered
-                    .is_apple_intelligence()
-                    .then(|| "apple.intelligence".to_owned()),
-                in_use: Some(*offered) == page.provider,
-            })
-            .collect(),
-        selected_provider: provider.id().to_owned(),
-        provider_name: provider.display_name().to_owned(),
-        privacy_note: privacy_note(provider, page.platform),
-        key: inputs.key.cloned(),
-        local_model: provider.is_local_model().then(|| local_model_view(page)),
-        status_message: inputs.status_message.map(str::to_owned),
-        model_groups: model_groups(inputs, selected),
-        selected_model: selected.map(|model| model.slug.clone().into_owned()),
-        search_placeholder: "Search or enter a model ID".to_owned(),
-        use_id_caption: "Use as model ID".to_owned(),
-        refresh_models: (provider.model_listing() != ModelListing::None)
-            .then(|| ButtonView::new("Refresh Models", !inputs.models_loading)),
-        models_loading: inputs.models_loading,
-        loading_title: "Loading models…".to_owned(),
-        models_notice: inputs.models_notice.cloned(),
-        in_use_label: "In use".to_owned(),
-        in_use_model: page
-            .provider
-            .map_or("None", |_| model_name(page.model, page.listed_models))
-            .to_owned(),
-        in_use_provider: page
-            .provider
-            .map_or("Unknown provider", CleanupProvider::display_name)
-            .to_owned(),
-        done_title: "Done".to_owned(),
-    }
-}
-
-/// Most characters of the prompt the page shows as its preview.
-const PROMPT_PREVIEW_CHARS: usize = 400;
-
 /// What a prompt save did, for the line it leaves on the page.
 pub fn prompt_saved_text(saved: &CleanupPrompt) -> &'static str {
     match saved.custom() {
@@ -583,128 +391,46 @@ pub fn prompt_saved_text(saved: &CleanupPrompt) -> &'static str {
     }
 }
 
-// one line: runs of whitespace collapse, and a long prompt is cut
-fn prompt_preview(prompt: &str) -> String {
-    let one_line = prompt.split_whitespace().collect::<Vec<_>>().join(" ");
-    match one_line.char_indices().nth(PROMPT_PREVIEW_CHARS) {
-        Some((cut, _)) => format!("{}…", &one_line[..cut]),
-        None => one_line,
-    }
-}
-
-// "4,216 characters"
-fn character_count(text: &str) -> String {
-    let count = text.chars().count();
-    let digits = count.to_string();
-    let mut grouped = String::new();
-    for (index, digit) in digits.chars().enumerate() {
-        if index > 0 && (digits.len() - index).is_multiple_of(3) {
-            grouped.push(',');
-        }
-        grouped.push(digit);
-    }
-    match count {
-        1 => "1 character".to_owned(),
-        _ => format!("{grouped} characters"),
-    }
-}
-
-fn prompt_editor(saved: &CleanupPrompt, draft: &PromptDraftInputs<'_>) -> PromptEditorView {
-    let blank = draft.text.trim().is_empty();
-    let changed = draft.text != saved.text();
-    let is_default = draft.text == SYSTEM_PROMPT;
-    let (status, status_is_error) = match draft.save_error {
-        _ if blank => ("Enter a prompt or restore the default.".to_owned(), true),
-        Some(error) => (error.to_owned(), true),
-        None if changed => ("Unsaved changes".to_owned(), false),
-        None => ("No changes".to_owned(), false),
-    };
-    PromptEditorView {
-        title: "Post-processing prompt".to_owned(),
-        intro: "Control how Onda cleans up your dictation. Your prompt replaces the default \
-                instructions for every post-processing model."
-            .to_owned(),
-        label: "Prompt instructions".to_owned(),
-        badge: if is_default { "Onda default" } else { "Custom" }.to_owned(),
-        text: draft.text.to_owned(),
-        revision: draft.revision,
-        status,
-        status_is_error,
-        character_count: character_count(draft.text),
-        help_title: "What the model receives".to_owned(),
-        help: "Onda sends your instructions with the dictated text inside <transcript> tags. \
-               It may also include a \"Dictating into:\" line naming the app. Tell the model to \
-               return only the text you want to insert."
-            .to_owned(),
-        restore: ButtonView::new("Restore Default", !is_default),
-        cancel_title: "Cancel".to_owned(),
-        save: ButtonView::new("Save", !blank && changed),
-    }
-}
-
-fn prompt_summary(inputs: &PostProcessingInputs<'_>) -> PromptSummaryView {
-    let prompt = inputs.prompt;
-    PromptSummaryView {
-        title: "Prompt".to_owned(),
-        name: match prompt.custom() {
-            Some(_) => "Custom prompt",
-            None => "Onda default",
-        }
-        .to_owned(),
-        subtitle: "Instructions for cleaning up your dictation".to_owned(),
-        preview: prompt_preview(prompt.text()),
-        caption: "Used for all post-processing models.".to_owned(),
-        status: inputs.prompt_status.map(str::to_owned),
-        editor: inputs
-            .prompt_draft
-            .as_ref()
-            .map(|draft| prompt_editor(prompt, draft)),
-    }
+fn model(model: &CleanupModel) -> serde_json::Value {
+    json!({"slug": model.slug, "name": model.display_name})
 }
 
 /// Builds the page.
-pub fn post_processing_page(inputs: PostProcessingInputs<'_>) -> PostProcessingPage {
-    let provider = inputs.provider;
-    let local_active = provider.is_some_and(CleanupProvider::is_local_model);
-    let can_test = provider.is_some()
-        && !inputs.test_running
-        && (!local_active || inputs.local_status == LocalModelStatus::Ready);
-    PostProcessingPage {
-        enabled: ToggleView::new("Post-process transcripts", inputs.enabled, true),
-        details: inputs.enabled.then(|| PostProcessingDetails {
-            model_label: "Model".to_owned(),
-            provider_name: provider
-                .map_or("Unknown provider", CleanupProvider::display_name)
-                .to_owned(),
-            model_name: provider
-                .map_or("Choose a model", |_| {
-                    model_name(inputs.model, inputs.listed_models)
-                })
-                .to_owned(),
-            dialog: inputs
-                .dialog
-                .as_ref()
-                .map(|dialog| providers_dialog(&inputs, dialog)),
-            caption: provider.map_or_else(
-                || {
-                    "Onda doesn't recognize the saved provider. Choose a model to resume post-processing."
-                        .to_owned()
-                },
-                |provider| caption(provider, inputs.platform),
-            ),
-            local_model: local_active.then(|| local_model_view(&inputs)),
-            prompt: provider
-                .is_none_or(CleanupProvider::supports_custom_prompt)
-                .then(|| prompt_summary(&inputs)),
-            test_button: ButtonView::new("Test with Sample Text", can_test),
-            test_running: inputs.test_running,
-            test_result: inputs.test_result.cloned(),
-            test_error: inputs.test_error.map(|message| AlertView {
-                title: TEST_FAILED_TITLE.to_owned(),
-                message: message.to_owned(),
-            }),
+pub fn post_processing_page(i: PostProcessingInputs<'_>) -> PostProcessingPage {
+    let dialog = i.dialog.map(|d| {
+        json!({
+            "provider": d.provider.id(), "lists": d.provider.model_listing() != ModelListing::None,
+            "offered": d.offered.iter().map(|p| p.id()).collect::<Vec<_>>(),
+            "curated": d.provider.curated_models().iter().map(model).collect::<Vec<_>>(),
+            "listed": d.listed_models.iter().map(model).collect::<Vec<_>>(),
+            "status": d.status_message, "loading": d.models_loading, "notice": d.models_notice,
+        })
+    });
+    let mut page: PostProcessingPage = render_json(
+        View::PostProcessing,
+        json!({
+            "enabled": i.enabled, "provider": i.provider.map(CleanupProvider::id).unwrap_or_default(),
+            "model": model(i.model),
+            "listed_name": i.listed_models.iter().find(|m| m.slug == i.model.slug).map(|m| &m.display_name),
+            "dialog": dialog, "computer": i.platform.computer_term, "store": i.platform.secret_store_term,
+            "local_name": CleanupProvider::Local.default_model().display_name,
+            "local_status": match i.local_status {
+                LocalModelStatus::NotDownloaded => "not_downloaded",
+                LocalModelStatus::Downloading => "downloading",
+                LocalModelStatus::Ready => "ready",
+            },
+            "progress": i.local_progress.map(|p| p.clamp(0.0, 1.0)), "local_error": i.local_error,
+            "confirm": i.local_confirm_delete, "prompt": i.prompt.text(), "custom": i.prompt.custom().is_some(),
+            "draft": i.prompt_draft, "default_draft": i.prompt_draft.is_some_and(|d| d.text == SYSTEM_PROMPT),
+            "prompt_status": i.prompt_status, "running": i.test_running,
+            "result": i.test_result, "error": i.test_error,
         }),
+    );
+    // The key field, including its unredacted text, stays outside JSON.
+    if let Some(dialog) = page.details.as_mut().and_then(|d| d.dialog.as_mut()) {
+        dialog.key = i.dialog.and_then(|d| d.key).cloned();
     }
+    page
 }
 
 #[cfg(test)]
@@ -713,6 +439,43 @@ mod tests {
     use onda_domain::privacy_naming::PrivacyNaming;
 
     use super::*;
+
+    /// Most characters of the prompt the page shows as its preview.
+    const PROMPT_PREVIEW_CHARS: usize = 400;
+
+    fn providers_dialog(
+        page: &PostProcessingInputs<'_>,
+        dialog: &ProvidersDialogInputs<'_>,
+    ) -> ProvidersDialog {
+        post_processing_page(PostProcessingInputs {
+            dialog: Some(*dialog),
+            ..*page
+        })
+        .details
+        .unwrap()
+        .dialog
+        .unwrap()
+    }
+
+    fn option(provider: CleanupProvider, model: &CleanupModel) -> CleanupModelOption {
+        let listed = std::slice::from_ref(model);
+        let dialog = providers_dialog(
+            &PostProcessingInputs {
+                provider: Some(provider),
+                ..inputs(model, listed)
+            },
+            &ProvidersDialogInputs {
+                provider,
+                ..dialog_inputs(listed, &key())
+            },
+        );
+        dialog
+            .model_groups
+            .into_iter()
+            .flat_map(|g| g.models)
+            .find(|m| m.slug == model.slug)
+            .unwrap()
+    }
 
     fn macos() -> Platform {
         Platform::macos(PrivacyNaming::Accessibility)

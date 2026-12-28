@@ -1,0 +1,587 @@
+namespace dictation
+
+// The shell owns the domain inputs. These records contain only data needed
+// to render the current page, never a handle or a credential.
+@derive(std.Json)
+priv struct VM_Toggle { label: str, on: bool, enabled: bool = true }
+@derive(std.Json)
+priv struct VM_Button { title: str, enabled: bool }
+@derive(std.Json)
+priv struct VM_Alert { title: str, message: str }
+
+priv fn vm_alert(title: str, message: Option<str>) -> Option<VM_Alert> {
+    let .Some(text) = message else { return .None }
+    .Some(VM_Alert { title: title.clone(), message: text.clone() })
+}
+
+// Post-processing
+@derive(std.Json)
+priv struct VM_Notice { kind: str, text: str }
+@derive(std.Json)
+priv struct VM_Result { said: str, result: str }
+@derive(std.Json)
+priv struct VM_Draft { text: str, revision: u64, save_error: Option<str> }
+@derive(std.Json)
+priv struct VM_Pane {
+    provider: str, lists: bool, offered: Vec<str>, curated: Vec<ModelKey>, listed: Vec<ModelKey>
+    status: Option<str>, loading: bool, notice: Option<VM_Notice>
+}
+@derive(std.Json)
+priv struct VM_Post {
+    enabled: bool, provider: str, model: ModelKey, listed_name: Option<str>, dialog: Option<VM_Pane>
+    computer: str, store: str, local_name: str, local_status: str, progress: Option<f64>
+    local_error: Option<str>, confirm: bool, prompt: str, custom: bool, draft: Option<VM_Draft>
+    default_draft: bool, prompt_status: Option<str>, running: bool, result: Option<VM_Result>, error: Option<str>
+}
+
+priv fn vm_provider(id: str) -> str {
+    match id {
+        "local" => "Local Model"
+        "apple-intelligence" => "Apple Intelligence"
+        "openrouter" => "OpenRouter"
+        "fireworks" => "Fireworks AI"
+        "deepseek" => "DeepSeek"
+        _ => "Unknown provider"
+    }
+}
+
+// The caption under the model picker (CLN-26).
+priv fn vm_caption(p: VM_Post) -> str {
+    let cloud = match p.provider {
+        "local" => return "Post-processing runs locally on this ${p.computer} with Coot Scribe 0.8B (English only); your transcript never leaves it. Falls back to the raw transcript if the model isn't downloaded or fails."
+        "apple-intelligence" => return "Post-processing runs on this ${p.computer} with Apple Intelligence; your transcript never leaves it. Falls back to the raw transcript if the model is unavailable or the request fails."
+        "openrouter" => "OpenRouter and the selected model provider for processing. Onda asks OpenRouter to use only providers that don't retain your transcript."
+        "fireworks" => "Fireworks AI for processing. Fireworks says it doesn't retain prompts or outputs from its serverless models."
+        "deepseek" => "DeepSeek for processing."
+        _ => return "Onda doesn't recognize the saved provider. Choose a model to resume post-processing."
+    }
+    "Cloud post-processing sends your transcript to $cloud The API key is stored in your ${p.store}, not in preferences. Falls back to the raw transcript if the request fails."
+}
+
+// The line under the provider's name in the sheet: where the transcript goes.
+priv fn vm_privacy(id: str, computer: str) -> str {
+    match id {
+        "local" => "Runs locally on this $computer with Coot Scribe 0.8B (English only · ~535MB). Your transcript never leaves it."
+        "apple-intelligence" => "Runs on this $computer with Apple Intelligence. Your transcript never leaves it."
+        "openrouter" => "Your transcript goes to OpenRouter and the model's provider. Onda asks for providers that don't retain it."
+        "fireworks" => "Your transcript goes to Fireworks AI, which says it doesn't retain prompts or outputs."
+        "deepseek" => "Your transcript goes to DeepSeek for processing."
+        _ => ""
+    }
+}
+
+@derive(std.Json)
+priv struct VM_Local {
+    name: str, detail: str = "English only · ~535MB", status: str
+    progress_percent: Option<u8>, error: Option<str>, confirming_delete: bool
+}
+
+priv fn vm_local(id: str, p: VM_Post) -> Option<VM_Local> {
+    if id != "local" { return .None }
+    let percent: Option<u8> = .None
+    if p.local_status == "downloading" {
+        let value = p.progress ?? 0.0
+        percent = .Some(std.f64.floor(std.num.clamp(value, 0.0, 1.0) * 100.0 + 0.5).to_u8())
+    }
+    .Some(VM_Local { name: p.local_name.clone(), status: p.local_status.clone(),
+        progress_percent: percent, error: p.local_error.clone(), confirming_delete: p.confirm })
+}
+
+@derive(std.Json)
+priv struct VM_Model { slug: str, name: str, short_id: Option<str> }
+@derive(std.Json)
+priv struct VM_Group { title: str, models: Vec<VM_Model> }
+@derive(std.Json)
+priv struct VM_Provider { id: str, name: str, system_symbol: Option<str>, in_use: bool }
+@derive(std.Json)
+priv struct VM_Dialog {
+    title: str = "Choose Model", providers: Vec<VM_Provider>, selected_provider: str
+    provider_name: str, privacy_note: str, local_model: Option<VM_Local>, status_message: Option<str>
+    model_groups: Vec<VM_Group>, selected_model: Option<str>
+    search_placeholder: str = "Search or enter a model ID", use_id_caption: str = "Use as model ID"
+    refresh_models: Option<VM_Button>, models_loading: bool, loading_title: str = "Loading models…"
+    models_notice: Option<VM_Notice>, in_use_label: str = "In use", in_use_model: str
+    in_use_provider: str, done_title: str = "Done"
+}
+
+priv fn vm_model(d: VM_Pane, m: ModelKey) -> VM_Model {
+    let prefix = "accounts/fireworks/models/"
+    let short = if d.provider == "fireworks" && m.slug.starts_with(prefix) {
+        m.slug[prefix.len()..m.slug.len()].clone()
+    } else { m.slug.clone() }
+    let row = VM_Model { slug: m.slug.clone(), name: m.name.clone(), short_id: .None }
+    if short != m.name && d.lists { row.short_id = .Some(move short) }
+    row
+}
+
+priv fn vm_groups(d: VM_Pane, model: ModelKey, selected: bool) -> Vec<VM_Group> {
+    let groups = Vec.new<VM_Group>()
+    let curated = Set.new<str>()
+    let recommended = Vec.new<VM_Model>()
+    for m in d.curated {
+        let _ = curated.insert(m.slug.clone())
+        recommended.push(vm_model(d, m))
+    }
+    if !recommended.is_empty() {
+        groups.push(VM_Group { title: "Recommended", models: move recommended })
+    }
+    // A typed ID stays visible until the provider lists it.
+    let custom = selected && !curated.contains(model.slug)
+    let rest = Vec.new<VM_Model>()
+    for m in d.listed {
+        if m.slug == model.slug { custom = false }
+        if !curated.contains(m.slug) { rest.push(vm_model(d, m)) }
+    }
+    if custom {
+        groups.push(VM_Group { title: "Custom", models: [vm_model(d, model)] })
+    }
+    if !rest.is_empty() { groups.push(VM_Group { title: "All models", models: move rest }) }
+    groups
+}
+
+priv fn vm_dialog(p: VM_Post, name: str) -> Option<VM_Dialog> {
+    let .Some(d) = p.dialog else { return .None }
+    let providers = Vec.new<VM_Provider>()
+    for id in d.offered {
+        providers.push(VM_Provider { id: id.clone(), name: vm_provider(id), in_use: id == p.provider,
+            system_symbol: if id == "apple-intelligence" { .Some("apple.intelligence") } else { .None } })
+    }
+    let selected = d.provider == p.provider
+    .Some(VM_Dialog {
+        providers: move providers, selected_provider: d.provider.clone(), provider_name: vm_provider(d.provider)
+        privacy_note: vm_privacy(d.provider, p.computer), local_model: vm_local(d.provider, p)
+        status_message: d.status.clone(), model_groups: vm_groups(d, p.model, selected)
+        selected_model: if selected { .Some(p.model.slug.clone()) } else { .None }
+        refresh_models: if d.lists {
+            .Some(VM_Button { title: "Refresh Models", enabled: !d.loading })
+        } else { .None }
+        models_loading: d.loading, models_notice: d.notice.clone()
+        in_use_model: if p.provider.is_empty() { "None" } else { name.clone() }
+        in_use_provider: vm_provider(p.provider)
+    })
+}
+
+@derive(std.Json)
+priv struct VM_Editor {
+    title: str = "Post-processing prompt"
+    intro: str = "Control how Onda cleans up your dictation. Your prompt replaces the default instructions for every post-processing model."
+    label: str = "Prompt instructions", badge: str, text: str, revision: u64, status: str
+    status_is_error: bool, character_count: str, help_title: str = "What the model receives"
+    help: str = r#"Onda sends your instructions with the dictated text inside <transcript> tags. It may also include a "Dictating into:" line naming the app. Tell the model to return only the text you want to insert."#
+    restore: VM_Button, cancel_title: str = "Cancel", save: VM_Button
+}
+@derive(std.Json)
+priv struct VM_Prompt {
+    title: str = "Prompt", name: str, subtitle: str = "Instructions for cleaning up your dictation"
+    preview: str, caption: str = "Used for all post-processing models."
+    status: Option<str>, editor: Option<VM_Editor>
+}
+
+priv fn vm_count(text: str) -> str {
+    let count: u64 = 0
+    for _ in text.chars() { count += 1 }
+    if count == 1 { return "1 character" }
+    let digits = "$count"
+    let grouped = ""
+    for i in 0..digits.len() {
+        if i > 0 && (digits.len() - i) % 3 == 0 { grouped.push(",") }
+        grouped.push(digits[i..i+1])
+    }
+    "$grouped characters"
+}
+
+priv fn vm_editor(p: VM_Post) -> Option<VM_Editor> {
+    let .Some(d) = p.draft else { return .None }
+    let blank = d.text.trim().is_empty()
+    let changed = d.text != p.prompt
+    let status = if blank { "Enter a prompt or restore the default." }
+        else if d.save_error is .Some(error) { error.clone() }
+        else if changed { "Unsaved changes" } else { "No changes" }
+    .Some(VM_Editor {
+        badge: if p.default_draft { "Onda default" } else { "Custom" }
+        text: d.text.clone(), revision: d.revision, status: move status
+        status_is_error: blank || d.save_error.is_some(), character_count: vm_count(d.text)
+        restore: VM_Button { title: "Restore Default", enabled: !p.default_draft }
+        save: VM_Button { title: "Save", enabled: !blank && changed }
+    })
+}
+
+// The preview limit counts Unicode scalars, unlike the tray's grapheme limit.
+priv fn vm_preview(prompt: str) -> str {
+    let line = std.text.join(prompt.split_whitespace(), " ")
+    let count: u64 = 0
+    for (i, _) in line.char_indices() {
+        if count == 400 { return "${line[0..i]}…" }
+        count += 1
+    }
+    line
+}
+
+@derive(std.Json)
+priv struct VM_Details {
+    model_label: str = "Model", provider_name: str, model_name: str, dialog: Option<VM_Dialog>
+    caption: str, local_model: Option<VM_Local>, prompt: Option<VM_Prompt>, test_button: VM_Button
+    test_running: bool, test_result: Option<VM_Result>, test_error: Option<VM_Alert>
+}
+@derive(std.Json)
+priv struct VM_PostPage { enabled: VM_Toggle, details: Option<VM_Details> }
+
+priv fn vm_details(p: VM_Post) -> Option<VM_Details> {
+    if !p.enabled { return .None }
+    let name = p.listed_name.clone() ?? p.model.name.clone()
+    let local = p.provider == "local"
+    let known = !p.provider.is_empty()
+    let can_test = known && !p.running && (!local || p.local_status == "ready")
+    .Some(VM_Details {
+        provider_name: vm_provider(p.provider), dialog: vm_dialog(p, name)
+        model_name: if known { move name } else { "Choose a model" }
+        caption: vm_caption(p), local_model: vm_local(p.provider, p)
+        prompt: if local { .None } else { .Some(VM_Prompt {
+            name: if p.custom { "Custom prompt" } else { "Onda default" }
+            preview: vm_preview(p.prompt), status: p.prompt_status.clone(), editor: vm_editor(p)
+        }) }
+        test_button: VM_Button { title: "Test with Sample Text", enabled: can_test }
+        test_running: p.running, test_result: p.result.clone(), test_error: vm_alert("Test Failed", p.error)
+    })
+}
+
+@export("onda_vm_post_processing")
+pub fn vm_post_processing(json_in: [u8], mut out: [u8]) -> u64 {
+    let p = std.json.decode_bytes<VM_Post>(json_in) ?? return 0
+    write(std.json.encode(VM_PostPage {
+        enabled: VM_Toggle { label: "Post-process transcripts", on: p.enabled }, details: vm_details(p)
+    }), mut out)
+}
+
+test "prompt previews collapse whitespace and count scalar values" {
+    assert vm_preview("  Troy\n  Barnes  ") == "Troy Barnes"
+    let line = ""
+    for _ in 0..400 { line.push("🌐") }
+    assert vm_preview(line) == line
+    assert vm_preview("${line}!") == "${line}…"
+    assert vm_count("🌐") == "1 character"
+}
+
+// General. Natural ordering and the first OS default come from the host.
+@derive(std.Json)
+priv struct VM_Device { uid: str, name: str }
+@derive(std.Json)
+priv struct VM_PermissionRow {
+    title: str, granted: bool, granted_label: str, detail: str, detail_warning: bool, fix: Option<VM_Fix>
+}
+@derive(std.Json)
+priv struct VM_Caption { text: str, tone: str, button: Option<str> = .None }
+@derive(std.Json)
+priv struct VM_Update { title: str, enabled: bool, action: str }
+@derive(std.Json)
+priv struct VM_General {
+    microphone: VM_PermissionRow, accessibility: Option<VM_PermissionRow>
+    login_caption: Option<VM_Caption>, update: VM_Update, update_caption: Option<VM_Caption>
+    devices: Vec<VM_Device>, default_name: Option<str>, selected_name: Option<str>, selected_uid: str, os: str, mode: str
+    pause: bool, sounds: bool, login: bool, login_enabled: bool
+    automatic: bool, updates_enabled: bool, version: str
+}
+@derive(std.Json)
+priv struct VM_Input {
+    label: str = "Input", options: Vec<VM_Device>, selected_uid: str
+    warning: Option<str> = .None, caption: Option<str> = .None
+}
+@derive(std.Json)
+priv struct VM_Mode { mode: str, title: str }
+@derive(std.Json)
+priv struct VM_Output { label: str = "After transcription", options: Vec<VM_Mode>, selected: str, caption: Option<str> }
+@derive(std.Json)
+priv struct VM_GeneralPage {
+    microphone: VM_PermissionRow, accessibility: Option<VM_PermissionRow>
+    launch_at_login_caption: Option<VM_Caption>, update: VM_Update, update_caption: Option<VM_Caption>
+    input: VM_Input, output: VM_Output, pause_media: VM_Toggle
+    pause_media_caption: str = "When enabled, Onda pauses current media playback when dictation starts and resumes only if Onda paused it. Audio it cannot pause is muted until dictation ends."
+    sounds: VM_Toggle, launch_at_login: VM_Toggle, automatic_updates: VM_Toggle, version_footer: str
+}
+
+priv fn vm_input(g: VM_General) -> VM_Input {
+    // The picker entry for following the OS default input (WIN-9).
+    let picker = VM_Input { selected_uid: g.selected_uid.clone(), options: [VM_Device { uid: "", name: "System Default" }] }
+    for device in g.devices { picker.options.push(device.clone()) }
+    if g.selected_uid.is_empty() {
+        let follows = "Follows the input selected in ${g.os}."
+        if g.default_name is .Some(name) { follows.push(" Currently using $name.") }
+        picker.caption = .Some(move follows)
+    } else if g.selected_name is .Some(name) {
+        picker.caption = .Some("Onda will keep using $name when the system default changes.")
+    } else {
+        // A selected device that is not connected (AUD-3).
+        picker.options.push(VM_Device { uid: g.selected_uid.clone(), name: "Unavailable Microphone" })
+        // The orange note under a missing device (AUD-3).
+        picker.warning = .Some("The selected microphone is not connected. Onda will not fall back to another input.")
+    }
+    picker
+}
+
+@export("onda_vm_general")
+pub fn vm_general(json_in: [u8], mut out: [u8]) -> u64 {
+    let g = std.json.decode_bytes<VM_General>(json_in) ?? return 0
+    let input = vm_input(g)
+    write(std.json.encode(VM_GeneralPage {
+        microphone: move g.microphone, accessibility: move g.accessibility, input: move input
+        launch_at_login_caption: move g.login_caption, update: move g.update, update_caption: move g.update_caption
+        output: VM_Output {
+            selected: g.mode.clone(), options: [
+                VM_Mode { mode: "Clipboard", title: "Copy to clipboard" },
+                VM_Mode { mode: "Type", title: "Type into active app" },
+            ]
+            caption: if g.mode == "Clipboard" { .Some("Output will be copied to the clipboard only.") } else { .None }
+        }
+        pause_media: VM_Toggle { label: "Pause media while recording", on: g.pause }
+        sounds: VM_Toggle { label: "Play sounds when dictation starts and stops", on: g.sounds }
+        launch_at_login: VM_Toggle { label: "Open Onda at login", on: g.login, enabled: g.login_enabled }
+        automatic_updates: VM_Toggle { label: "Check for updates automatically", on: g.automatic, enabled: g.updates_enabled }
+        version_footer: "Current version: ${g.version}"
+    }), mut out)
+}
+
+test "General keeps a missing device selected without falling back" {
+    let g = VM_General {
+        microphone: VM_PermissionRow { title: "", granted: true, granted_label: "", detail: "", detail_warning: false, fix: .None }
+        accessibility: .None, login_caption: .None, update_caption: .None
+        update: VM_Update { title: "", enabled: false, action: "Check" }
+        devices: [], default_name: .None, selected_name: .None, selected_uid: "troy", os: "Linux", mode: "Type",
+        pause: false, sounds: false, login: false, login_enabled: false, automatic: false, updates_enabled: false, version: "" }
+    let picker = vm_input(g)
+    assert picker.options[1].uid == "troy" && picker.caption.is_none() && picker.warning.is_some()
+}
+
+// History. Jiff resolves each local calendar date before it crosses the
+// boundary. A row still carries the original instant for shell localization.
+@derive(Copy, Eq, std.Json)
+priv struct VM_Date { year: i32, month: u8, day: u8 }
+@derive(std.Json)
+priv struct VM_Entry {
+    id: str, time: Vec<i64>, date: VM_Date, duration: str, app: Option<str>, app_id: Option<str>
+    transcript: Option<str>, original: Option<str>, audio: bool, menu: Vec<str>
+}
+@derive(std.Json)
+priv struct VM_Confirmation { title: str, message: str, confirm_title: str, cancel_title: str }
+@derive(std.Json)
+priv struct VM_History {
+    entries: Vec<VM_Entry>, today: VM_Date, yesterday: Option<VM_Date>, stored: bool, current: bool
+    query: str, enabled: bool, audio: bool, retention: str, caption: str, dialog: Option<VM_Confirmation>
+    error: Option<str>, copied: Option<str>, manager: str
+}
+@derive(std.Json)
+priv struct VM_MenuItem { item: str, title: str }
+@derive(std.Json)
+priv struct VM_Row {
+    id: str, time: Vec<i64>, details: str, app_id: Option<str>, transcript: Option<str>
+    original: Option<str>, has_audio: bool, menu: Vec<VM_MenuItem>
+}
+@derive(std.Json)
+priv struct VM_Heading {
+    kind: str, text: str = "", year: i32 = 0, month: u8 = 0, day: u8 = 0, in_current_year: bool = false
+}
+@derive(std.Json)
+priv struct VM_Section { heading: VM_Heading, rows: Vec<VM_Row> }
+@derive(std.Json)
+priv struct VM_Body {
+    kind: str, title: str = "", message: str = "", action: Option<str> = .None
+    query: str = "", sections: Vec<VM_Section> = []
+}
+@derive(std.Json)
+priv struct VM_Retention { retention: str, title: str }
+@derive(std.Json)
+priv struct VM_HistoryPage {
+    save_transcripts: VM_Toggle, retention_label: str = "Keep for", retention_options: Vec<VM_Retention>
+    retention: str, retention_enabled: bool, keep_audio: VM_Toggle, caption: str
+    search_prompt: str = "Search transcripts", query: str, clear_button: VM_Button
+    clear_tooltip: str = "Delete all saved transcripts and recordings", content: VM_Body
+    dialog: Option<VM_Confirmation>, error: Option<VM_Alert>, copied_entry: Option<str>
+    copy_label: str = "Copy", copied_label: str = "Copied", no_text_label: str = "No text", original_label: str = "Original"
+}
+
+priv fn vm_row(move e: VM_Entry, manager: str) -> VM_Row {
+    let details = if e.app is .Some(app) { "$app · ${e.duration}" } else { move e.duration }
+    if e.audio { details.push(" · Recording") }
+    let menu = Vec.new<VM_MenuItem>()
+    for item in move e.menu {
+        let title = match item {
+            "CopyOriginal" => "Copy Original"
+            "PlayRecording" => "Play Recording"
+            "ShowRecording" => "Show Recording in $manager"
+            "Divider" => ""
+            _ => item.clone()
+        }
+        menu.push(VM_MenuItem { item: move item, title: move title })
+    }
+    VM_Row { id: move e.id, time: move e.time, details: move details, app_id: move e.app_id,
+        transcript: move e.transcript, original: move e.original, has_audio: e.audio, menu: move menu }
+}
+
+priv fn vm_heading(date: VM_Date, today: VM_Date, yesterday: Option<VM_Date>) -> VM_Heading {
+    if date == today { return VM_Heading { kind: "Relative", text: "Today" } }
+    if yesterday is .Some(day) && date == day { return VM_Heading { kind: "Relative", text: "Yesterday" } }
+    VM_Heading { kind: "Date", year: date.year, month: date.month, day: date.day, in_current_year: date.year == today.year }
+}
+
+priv fn vm_body(move entries: Vec<VM_Entry>, h: VM_History) -> VM_Body {
+    if !h.stored {
+        if h.enabled {
+            return VM_Body { kind: "Empty", title: "No Dictations Yet", message: "Your transcripts appear here after you dictate." }
+        }
+        return VM_Body { kind: "Empty", title: "History Is Off",
+            message: "Turn it on to keep your transcripts on this computer.", action: .Some("Turn On History") }
+    }
+    if entries.is_empty() { return VM_Body { kind: "NoSearchResults", query: h.query.clone() } }
+    let body = VM_Body { kind: "Sections" }
+    let previous: Option<VM_Date> = .None
+    for e in move entries {
+        if previous != .Some(e.date) {
+            let heading = vm_heading(e.date, h.today, h.yesterday)
+            body.sections.push(VM_Section { heading: move heading, rows: [] })
+            previous = .Some(e.date)
+        }
+        let last = body.sections.len() - 1
+        body.sections[last].rows.push(vm_row(move e, h.manager))
+    }
+    body
+}
+
+@export("onda_vm_history")
+pub fn vm_history(json_in: [u8], mut out: [u8]) -> u64 {
+    let h = std.json.decode_bytes<VM_History>(json_in) ?? return 0
+    let entries = std.mem.take(mut h.entries)
+    let content = vm_body(move entries, h)
+    write(std.json.encode(VM_HistoryPage {
+        save_transcripts: VM_Toggle { label: "Save transcripts", on: h.enabled }
+        retention_options: [
+            VM_Retention { retention: "Week", title: "1 Week" },
+            VM_Retention { retention: "Month", title: "1 Month" },
+            VM_Retention { retention: "Forever", title: "Forever" },
+        ]
+        retention: move h.retention, retention_enabled: h.enabled && h.current
+        keep_audio: VM_Toggle { label: "Keep audio recordings", on: h.audio, enabled: h.enabled }
+        caption: move h.caption, query: move h.query, clear_button: VM_Button { title: "Clear History…", enabled: h.stored }
+        content: move content, dialog: move h.dialog, error: vm_alert("History Error", h.error), copied_entry: move h.copied
+    }), mut out)
+}
+
+test "Yesterday takes precedence over the year boundary" {
+    let today = VM_Date { year: 2026, month: 1, day: 1 }
+    let yesterday = VM_Date { year: 2025, month: 12, day: 31 }
+    let heading = vm_heading(yesterday, today, .Some(yesterday))
+    assert heading.kind == "Relative" && heading.text == "Yesterday"
+    assert !vm_heading(VM_Date { day: 30, ..yesterday }, today, .None).in_current_year
+}
+
+// Onboarding. Only the active step supplies data.
+@derive(Copy, std.Json)
+priv struct VM_Progress { total: u32, filled: u32 }
+@derive(std.Json)
+priv struct VM_Download { progress: f64, label: str }
+@derive(std.Json)
+priv struct VM_Language { code: str, name: str, code_label: str, flag: str, selected: bool }
+@derive(std.Json)
+priv struct VM_Instruction { text: str, note: Option<str> }
+@derive(std.Json)
+priv struct VM_Steps { title: str, subtitle: str, steps: Vec<VM_Instruction>, privacy_note: str }
+@derive(std.Json)
+priv struct VM_Guide { hint: str, accepts_dropped_app: bool, step_guide: Option<VM_Steps> }
+@derive(std.Json)
+priv struct VM_Fix { title: str, fix: str, guide: Option<VM_Guide> }
+@derive(std.Json)
+priv struct VM_Permission { title: str, detail: Option<str>, granted: bool, ready_label: str, button: Option<VM_Fix> }
+@derive(std.Json)
+priv struct VM_Choice {
+    preset: str, keycaps: Vec<str>, detail: str, requires_access: bool, selected: bool, warning: Option<str>
+}
+@derive(std.Json)
+priv struct VM_Preset {
+    preset: str, keycaps: Vec<str>, detail: str, enabled: bool, selected: bool, warning: Option<str>
+}
+@derive(std.Json)
+priv struct VM_Step {
+    query: str = "", toggle: Option<str> = .None, cards: Vec<VM_Language> = []
+    microphone: Option<VM_Permission> = .None, typing_access: Option<VM_Permission> = .None
+    clipboard_link: Option<str> = .None, subtitle: str = "", access: bool = false
+    choices: Vec<VM_Choice> = [], keycaps: Vec<str> = []
+    unavailable: Option<str> = .None, placeholder: str = "", retention: Option<str> = .None
+}
+@derive(std.Json)
+priv struct VM_Wizard {
+    step: str, forward: bool, hint: Option<str>, primary_title: str, progress: Option<VM_Progress>
+    download: Option<VM_Download>, data: VM_Step
+}
+@derive(std.Json)
+priv struct VM_Content {
+    kind: str, title: str, subtitle: str = ""
+    search_placeholder: str = "Search languages", query: str = "", toggle_title: Option<str> = .None
+    cards: Vec<VM_Language> = [], microphone: Option<VM_Permission> = .None
+    typing_access: Option<VM_Permission> = .None, clipboard_link: Option<str> = .None
+    presets: Vec<VM_Preset> = [], custom_selected: bool = false, custom_keycaps: Option<Vec<str>> = .None
+    custom_label: Option<str> = .None, open_keyboard_settings_title: str = "Open Keyboard Settings"
+    prompt_prefix: str = "Press", keycaps: Vec<str> = [], prompt_suffix: str = "and start talking."
+    try_it_placeholder: str = "", retention_note: Option<str> = .None
+}
+@derive(std.Json)
+priv struct VM_Window {
+    step: str, forward: bool, progress: Option<VM_Progress>, download: Option<VM_Download>
+    back_visible: bool, back_title: str = "Back", hint: Option<str>, primary_title: str
+    primary_enabled: bool, content: VM_Content
+}
+
+priv fn vm_hotkey(move d: VM_Step) -> VM_Content {
+    let custom = true
+    let presets = Vec.new<VM_Preset>()
+    for c in move d.choices {
+        let enabled = !c.requires_access || d.access
+        if c.selected { custom = false }
+        presets.push(VM_Preset {
+            preset: move c.preset, keycaps: move c.keycaps, enabled, selected: c.selected
+            detail: if enabled { move c.detail } else { "Needs Typing Access. Go Back to turn it on." }
+            warning: if c.selected { move c.warning } else { .None }
+        })
+    }
+    VM_Content {
+        kind: "Hotkey", title: "Choose a hotkey", subtitle: move d.subtitle, presets: move presets
+        custom_selected: custom, custom_keycaps: if custom { .Some(move d.keycaps) } else { .None }
+        custom_label: if custom { .None } else { .Some("Another shortcut") }
+    }
+}
+
+priv fn vm_content(step: str, move d: VM_Step) -> VM_Content {
+    match step {
+        "Language" => VM_Content {
+            kind: "Language", title: "What language do you speak?", query: move d.query
+            toggle_title: move d.toggle, cards: move d.cards
+        }
+        "Permissions" => VM_Content {
+            kind: "Permissions", title: "Allow access", microphone: move d.microphone
+            typing_access: move d.typing_access, clipboard_link: move d.clipboard_link
+        }
+        "Hotkey" => vm_hotkey(move d)
+        "Ready" => if d.unavailable is .Some(reason) {
+            VM_Content { kind: "ModelUnavailable", title: reason.clone() }
+        } else {
+            VM_Content { kind: "Ready", title: "You're all set", keycaps: move d.keycaps,
+                try_it_placeholder: move d.placeholder, retention_note: move d.retention }
+        }
+        _ => VM_Content { kind: "Welcome", title: "Welcome to Onda", subtitle: "On-device dictation for any app." }
+    }
+}
+
+@export("onda_vm_onboarding")
+pub fn vm_onboarding(json_in: [u8], mut out: [u8]) -> u64 {
+    let w = std.json.decode_bytes<VM_Wizard>(json_in) ?? return 0
+    let content = vm_content(w.step, move w.data)
+    write(std.json.encode(VM_Window {
+        step: move w.step, forward: w.forward, back_visible: w.progress.is_some(), progress: move w.progress
+        primary_enabled: w.hint.is_none(), hint: move w.hint, primary_title: move w.primary_title
+        download: move w.download, content: move content
+    }), mut out)
+}
+
+test "onboarding hides unselected preset warnings and keeps the custom shortcut" {
+    let data = std.json.decode<VM_Step>(r#"{"keycaps":["T"],"choices":[{"preset":"Fn","keycaps":["Fn"],"detail":"Fn","requires_access":true,"selected":false,"warning":"Fn"}]}"#)?
+    let c = vm_hotkey(move data)
+    assert !c.presets[0].enabled && c.presets[0].warning.is_none()
+    assert c.custom_selected && c.custom_keycaps.is_some() && c.custom_label.is_none()
+}

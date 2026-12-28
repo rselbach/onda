@@ -5,20 +5,19 @@ use std::time::SystemTime;
 use jiff::Timestamp;
 use jiff::tz::TimeZone;
 use onda_domain::history::{
-    CLEAR_HISTORY_BUTTON, CLEAR_HISTORY_TOOLTIP, COPIED_LABEL, COPY_LABEL, Confirmation,
-    ContextMenuItem, DayTitle, EmptyState, HISTORY_ERROR_TITLE, HistoryEntry, KEEP_AUDIO_TOGGLE,
-    KEEP_FOR_PICKER, NO_TEXT, ORIGINAL_SECTION, PageContent, RECORDING_DETAIL, RETENTION_OPTIONS,
-    SAVE_TRANSCRIPTS_TOGGLE, SEARCH_PROMPT, context_menu, format_duration, original_transcript,
-    page_content, retention_label, row_transcript, settings_caption,
+    Confirmation, ContextMenuItem, HistoryEntry, context_menu, filter_entries, format_duration,
+    original_transcript, row_transcript, settings_caption,
 };
 use onda_domain::platform::Platform;
 use onda_domain::types::HistoryRetention;
+use serde_json::json;
 use uuid::Uuid;
 
+use super::blood_main::{View, render_json};
 use super::{AlertView, ButtonView, ToggleView};
 
 /// One "Keep for" option (HIS-13).
-#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize)]
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct RetentionOption {
     /// The option.
     pub retention: HistoryRetention,
@@ -27,7 +26,7 @@ pub struct RetentionOption {
 }
 
 /// A section header (HIS-21). The shell localizes dates.
-#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize)]
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 #[serde(tag = "kind")]
 pub enum DayHeading {
     /// "Today" or "Yesterday".
@@ -51,10 +50,22 @@ pub enum DayHeading {
     },
 }
 
+#[derive(serde::Deserialize)]
+#[serde(remote = "ContextMenuItem")]
+enum MenuAction {
+    Copy,
+    CopyOriginal,
+    PlayRecording,
+    ShowRecording,
+    Divider,
+    Delete,
+}
+
 /// A context menu item (HIS-24); dividers have an empty title.
-#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize)]
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct HistoryMenuItem {
     /// What it does.
+    #[serde(deserialize_with = "MenuAction::deserialize")]
     pub item: ContextMenuItem,
     /// Title; empty for a divider.
     pub title: String,
@@ -72,13 +83,22 @@ fn local_time<S: serde::Serializer>(time: &SystemTime, serializer: S) -> Result<
     serializer.serialize_str(&text)
 }
 
+// The shell gets only HH:MM. The internal reply preserves the exact instant,
+// including subsecond precision and dates before the Unix epoch.
+fn instant<'de, D: serde::Deserializer<'de>>(d: D) -> Result<SystemTime, D::Error> {
+    let (seconds, nanos) = serde::Deserialize::deserialize(d)?;
+    Timestamp::new(seconds, nanos)
+        .map(SystemTime::from)
+        .map_err(serde::de::Error::custom)
+}
+
 /// One entry row (HIS-22, HIS-23).
-#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize)]
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct HistoryRow {
     /// Pass to the entry commands.
     pub id: String,
     /// When it was saved; the shell shows the localized short time.
-    #[serde(serialize_with = "local_time")]
+    #[serde(serialize_with = "local_time", deserialize_with = "instant")]
     pub time: SystemTime,
     /// The rest of the details line after the time: "<app> · <m:ss> ·
     /// Recording", the app and "Recording" only when present.
@@ -96,7 +116,7 @@ pub struct HistoryRow {
 }
 
 /// One day of entries, newest first.
-#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize)]
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct HistorySection {
     /// Header.
     pub heading: DayHeading,
@@ -105,7 +125,7 @@ pub struct HistorySection {
 }
 
 /// The page body (HIS-21, HIS-26).
-#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize)]
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 #[serde(tag = "kind")]
 pub enum HistoryContent {
     /// An empty state with its copy.
@@ -132,7 +152,7 @@ pub enum HistoryContent {
 
 /// A destructive confirmation (HIS-17, HIS-20). Confirm with
 /// `confirm_history_dialog`, cancel with `cancel_history_dialog`.
-#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize)]
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct HistoryDialog {
     /// Title.
     pub title: String,
@@ -156,7 +176,7 @@ impl From<&Confirmation> for HistoryDialog {
 }
 
 /// The History page view model.
-#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize)]
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct HistoryPage {
     /// "Save transcripts".
     pub save_transcripts: ToggleView,
@@ -228,115 +248,24 @@ pub struct HistoryInputs<'a> {
 }
 
 /// Builds the History page.
-pub fn history_page(inputs: HistoryInputs<'_>) -> HistoryPage {
-    let content = match page_content(
-        inputs.entries,
-        inputs.query,
-        inputs.history_enabled,
-        inputs.now,
-        inputs.tz,
-    ) {
-        PageContent::Empty(EmptyState::NoSearchResults) => HistoryContent::NoSearchResults {
-            query: inputs.query.to_owned(),
-        },
-        PageContent::Empty(state) => {
-            let copy = state.text();
-            HistoryContent::Empty {
-                title: copy.map(|c| c.title.to_owned()).unwrap_or_default(),
-                message: copy.map(|c| c.message.to_owned()).unwrap_or_default(),
-                action: copy.and_then(|c| c.action.map(str::to_owned)),
-            }
-        }
-        PageContent::Sections(sections) => HistoryContent::Sections {
-            sections: sections
-                .into_iter()
-                .map(|section| HistorySection {
-                    heading: heading(section.title),
-                    rows: section
-                        .entries
-                        .into_iter()
-                        .map(|entry| row(entry, inputs.platform))
-                        .collect(),
-                })
-                .collect(),
-        },
-    };
-    HistoryPage {
-        save_transcripts: ToggleView::new(SAVE_TRANSCRIPTS_TOGGLE, inputs.history_enabled, true),
-        retention_label: KEEP_FOR_PICKER.to_owned(),
-        retention_options: RETENTION_OPTIONS
-            .into_iter()
-            .map(|retention| RetentionOption {
-                retention,
-                title: retention_label(retention).to_owned(),
-            })
-            .collect(),
-        retention: inputs.retention,
-        retention_enabled: inputs.history_enabled && inputs.entries_current,
-        keep_audio: ToggleView::new(KEEP_AUDIO_TOGGLE, inputs.keep_audio, inputs.history_enabled),
-        caption: settings_caption(inputs.history_enabled, inputs.keep_audio, inputs.platform),
-        search_prompt: SEARCH_PROMPT.to_owned(),
-        query: inputs.query.to_owned(),
-        clear_button: ButtonView::new(CLEAR_HISTORY_BUTTON, !inputs.entries.is_empty()),
-        clear_tooltip: CLEAR_HISTORY_TOOLTIP.to_owned(),
-        content,
-        dialog: inputs.dialog.map(HistoryDialog::from),
-        error: inputs.error.map(|message| AlertView {
-            title: HISTORY_ERROR_TITLE.to_owned(),
-            message: message.to_owned(),
+pub fn history_page(i: HistoryInputs<'_>) -> HistoryPage {
+    let date = |d: jiff::civil::Date| json!({"year": d.year(), "month": d.month(), "day": d.day()});
+    let today = i.tz.to_datetime(i.now).date();
+    let entries = filter_entries(i.entries, i.query).into_iter().map(|e| json!({
+        "id": e.id.to_string(), "time": [e.timestamp.as_second(), e.timestamp.subsec_nanosecond()],
+        "date": date(i.tz.to_datetime(e.timestamp).date()), "duration": format_duration(e.duration),
+        "app": e.app_name, "app_id": e.app_bundle_id, "transcript": row_transcript(e),
+        "original": original_transcript(e), "audio": e.has_audio(), "menu": context_menu(e),
+    })).collect::<Vec<_>>();
+    render_json(
+        View::History,
+        json!({
+            "entries": entries, "today": date(today), "yesterday": today.yesterday().ok().map(date),
+            "stored": !i.entries.is_empty(), "current": i.entries_current, "query": i.query,
+            "enabled": i.history_enabled, "audio": i.keep_audio, "retention": i.retention,
+            "caption": settings_caption(i.history_enabled, i.keep_audio, i.platform),
+            "dialog": i.dialog.map(HistoryDialog::from), "error": i.error,
+            "copied": i.copied.map(|id| id.to_string()), "manager": i.platform.file_manager_term,
         }),
-        copied_entry: inputs.copied.map(|id| id.to_string()),
-        copy_label: COPY_LABEL.to_owned(),
-        copied_label: COPIED_LABEL.to_owned(),
-        no_text_label: NO_TEXT.to_owned(),
-        original_label: ORIGINAL_SECTION.to_owned(),
-    }
-}
-
-fn heading(title: DayTitle) -> DayHeading {
-    match title {
-        DayTitle::Today => DayHeading::Relative {
-            text: "Today".to_owned(),
-        },
-        DayTitle::Yesterday => DayHeading::Relative {
-            text: "Yesterday".to_owned(),
-        },
-        DayTitle::Date {
-            date,
-            in_current_year,
-        } => DayHeading::Date {
-            year: i32::from(date.year()),
-            month: u8::try_from(date.month()).unwrap_or(1),
-            day: u8::try_from(date.day()).unwrap_or(1),
-            in_current_year,
-        },
-    }
-}
-
-fn row(entry: &HistoryEntry, platform: Platform) -> HistoryRow {
-    let duration = format_duration(entry.duration);
-    let mut details: Vec<&str> = Vec::new();
-    if let Some(app) = entry.app_name.as_deref() {
-        details.push(app);
-    }
-    details.push(&duration);
-    if entry.has_audio() {
-        details.push(RECORDING_DETAIL);
-    }
-    HistoryRow {
-        id: entry.id.to_string(),
-        time: SystemTime::from(entry.timestamp),
-        details: details.join(" · "),
-        app_id: entry.app_bundle_id.clone(),
-        transcript: row_transcript(entry).map(str::to_owned),
-        original: original_transcript(entry).map(str::to_owned),
-        has_audio: entry.has_audio(),
-        menu: context_menu(entry)
-            .into_iter()
-            .map(|item| HistoryMenuItem {
-                item,
-                title: item.label(platform).unwrap_or_default(),
-            })
-            .collect(),
-    }
+    )
 }

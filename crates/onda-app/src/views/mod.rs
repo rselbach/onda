@@ -7,6 +7,8 @@
 
 mod about;
 #[allow(unsafe_code)]
+mod blood_main;
+#[allow(unsafe_code)]
 mod blood_secondary;
 mod general;
 mod getting_started;
@@ -125,7 +127,7 @@ pub fn sidebar() -> Vec<SidebarGroup> {
 }
 
 /// A toggle with its label.
-#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize)]
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct ToggleView {
     /// Label.
     pub label: String,
@@ -133,16 +135,6 @@ pub struct ToggleView {
     pub on: bool,
     /// Can be used.
     pub enabled: bool,
-}
-
-impl ToggleView {
-    fn new(label: &str, on: bool, enabled: bool) -> Self {
-        Self {
-            label: label.to_owned(),
-            on,
-            enabled,
-        }
-    }
 }
 
 /// A button with its title.
@@ -164,7 +156,7 @@ impl ButtonView {
 }
 
 /// An alert with one dismiss button.
-#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize)]
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct AlertView {
     /// Title.
     pub title: String,
@@ -173,7 +165,7 @@ pub struct AlertView {
 }
 
 /// A permission fix button (WIN-8, ONB-6).
-#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize)]
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct PermissionFixButton {
     /// Title: "Allow" or "Open Settings".
     pub title: String,
@@ -253,7 +245,7 @@ impl PermissionFixButton {
 }
 
 /// One General page permission row (WIN-8).
-#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize)]
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct PermissionRowView {
     /// Row title.
     pub title: String,

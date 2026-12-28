@@ -3,26 +3,18 @@
 use std::cmp::Ordering;
 use std::time::SystemTime;
 
-use onda_domain::messages::{
-    CaptionTone, LOGIN_ITEM_TOGGLE_LABEL, LoginItemError, LoginItemStatus, login_item_caption,
-};
+use onda_domain::messages::{CaptionTone, LoginItemError, LoginItemStatus, login_item_caption};
 use onda_domain::platform::Platform;
 use onda_domain::setup::{accessibility_row, microphone_row};
 use onda_domain::types::{MicrophonePermission, OutputMode};
 use onda_domain::updates::{
-    UpdateCaption, UpdateControl, UpdateStatus, update_caption, update_control,
+    UpdateAction, UpdateCaption, UpdateControl, UpdateStatus, update_caption, update_control,
 };
+use serde_json::json;
 
+use super::blood_main::{View, render_json};
 use super::{PermissionRowView, ToggleView};
 use crate::seams::InputDeviceInfo;
-
-/// The picker entry for following the OS default input (WIN-9).
-const SYSTEM_DEFAULT: &str = "System Default";
-/// A selected device that is not connected (AUD-3).
-const UNAVAILABLE_MICROPHONE: &str = "Unavailable Microphone";
-/// The orange note under a missing device (AUD-3).
-const UNAVAILABLE_WARNING: &str =
-    "The selected microphone is not connected. Onda will not fall back to another input.";
 
 /// The updater's state, read from its port (UPD-1).
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
@@ -72,7 +64,7 @@ pub struct GeneralInputs<'a> {
 }
 
 /// One input picker entry.
-#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize)]
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct InputOption {
     /// Value for `select_input_device`; empty for "System Default".
     pub uid: String,
@@ -81,7 +73,7 @@ pub struct InputOption {
 }
 
 /// The "Input" picker (WIN-9, AUD-3).
-#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize)]
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct InputPickerView {
     /// "Input".
     pub label: String,
@@ -97,7 +89,7 @@ pub struct InputPickerView {
 }
 
 /// One output mode radio button (WIN-10).
-#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize)]
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct OutputModeOption {
     /// The mode.
     pub mode: OutputMode,
@@ -106,7 +98,7 @@ pub struct OutputModeOption {
 }
 
 /// The "After transcription" radio group (WIN-10).
-#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize)]
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct OutputModePicker {
     /// "After transcription".
     pub label: String,
@@ -119,18 +111,19 @@ pub struct OutputModePicker {
 }
 
 /// The caption under the launch-at-login toggle (LOGIN-2).
-#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize)]
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct LoginCaptionView {
     /// Text.
     pub text: String,
     /// Orange or secondary.
+    #[serde(deserialize_with = "Tone::deserialize")]
     pub tone: CaptionTone,
     /// "Open Login Items", which calls `open_login_items`.
     pub button: Option<String>,
 }
 
 /// The General page view model.
-#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize)]
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct GeneralPage {
     /// Microphone permission row.
     pub microphone: PermissionRowView,
@@ -153,8 +146,10 @@ pub struct GeneralPage {
     /// "Check for updates automatically".
     pub automatic_updates: ToggleView,
     /// "Check for Updates…", "Restart to Update", or "Download Onda …".
+    #[serde(deserialize_with = "Update::deserialize")]
     pub update: UpdateControl,
     /// What the updater is doing, under the update control.
+    #[serde(deserialize_with = "decode_caption")]
     pub update_caption: Option<UpdateCaption>,
     /// "Current version: <version>".
     pub version_footer: String,
@@ -162,124 +157,70 @@ pub struct GeneralPage {
     pub last_update_check: Option<SystemTime>,
 }
 
-/// Builds the General page.
-pub fn general_page(inputs: GeneralInputs<'_>) -> GeneralPage {
-    let naming = inputs.platform.privacy_naming();
-    GeneralPage {
-        microphone: PermissionRowView::from_row(microphone_row(inputs.microphone), naming),
-        accessibility: inputs.platform.typing_permission.map(|_| {
-            PermissionRowView::from_row(
-                accessibility_row(
-                    inputs.accessibility_granted,
-                    inputs.accessibility_needed,
-                    inputs.platform,
-                ),
-                naming,
-            )
-        }),
-        input: input_picker(inputs.devices, inputs.selected_uid, inputs.platform.os_name),
-        output: OutputModePicker {
-            label: "After transcription".to_owned(),
-            options: vec![
-                OutputModeOption {
-                    mode: OutputMode::Clipboard,
-                    title: "Copy to clipboard".to_owned(),
-                },
-                OutputModeOption {
-                    mode: OutputMode::Type,
-                    title: "Type into active app".to_owned(),
-                },
-            ],
-            selected: inputs.output_mode,
-            caption: (inputs.output_mode == OutputMode::Clipboard)
-                .then(|| "Output will be copied to the clipboard only.".to_owned()),
-        },
-        pause_media: ToggleView::new("Pause media while recording", inputs.pause_media, true),
-        pause_media_caption: "When enabled, Onda pauses current media playback when dictation \
-                              starts and resumes only if Onda paused it. Audio it cannot pause \
-                              is muted until dictation ends."
-            .to_owned(),
-        sounds: ToggleView::new(
-            "Play sounds when dictation starts and stops",
-            inputs.sounds,
-            true,
-        ),
-        launch_at_login: ToggleView::new(
-            LOGIN_ITEM_TOGGLE_LABEL,
-            inputs.login.is_on(),
-            inputs.login.toggle_enabled(),
-        ),
-        launch_at_login_caption: login_item_caption(inputs.login, inputs.login_error).map(
-            |caption| LoginCaptionView {
-                text: caption.text,
-                tone: caption.tone,
-                button: caption.button.map(|button| button.title().to_owned()),
-            },
-        ),
-        automatic_updates: ToggleView::new(
-            "Check for updates automatically",
-            inputs.updater.automatic,
-            inputs.updater.status != UpdateStatus::Disabled,
-        ),
-        update: update_control(
-            &inputs.updater.status,
-            inputs.dictating || inputs.restarting,
-        ),
-        update_caption: update_caption(
-            &inputs.updater.status,
-            inputs.dictating,
-            inputs.platform.os_name,
-        ),
-        version_footer: format!("Current version: {}", inputs.version),
-        last_update_check: inputs.updater.last_check,
-    }
+// The domain's update and caption types implement Serialize only.
+#[derive(serde::Deserialize)]
+#[serde(remote = "CaptionTone")]
+enum Tone {
+    Warning,
+    Secondary,
 }
 
-fn input_picker(devices: &[InputDeviceInfo], selected_uid: &str, os_name: &str) -> InputPickerView {
-    let mut sorted: Vec<&InputDeviceInfo> = devices.iter().collect();
-    sorted.sort_by(|a, b| natural_cmp(&a.name, &b.name));
-    let mut options = vec![InputOption {
-        uid: String::new(),
-        name: SYSTEM_DEFAULT.to_owned(),
-    }];
-    options.extend(sorted.iter().map(|device| InputOption {
-        uid: device.uid.clone(),
-        name: device.name.clone(),
-    }));
-    let selected = devices.iter().find(|device| device.uid == selected_uid);
-    let (warning, caption) = match (selected_uid, selected) {
-        ("", _) => {
-            let caption = match devices.iter().find(|device| device.is_default) {
-                Some(device) => format!(
-                    "Follows the input selected in {os_name}. Currently using {}.",
-                    device.name
-                ),
-                None => format!("Follows the input selected in {os_name}."),
-            };
-            (None, Some(caption))
-        }
-        (_, Some(device)) => (
-            None,
-            Some(format!(
-                "Onda will keep using {} when the system default changes.",
-                device.name
-            )),
-        ),
-        (uid, None) => {
-            options.push(InputOption {
-                uid: uid.to_owned(),
-                name: UNAVAILABLE_MICROPHONE.to_owned(),
-            });
-            (Some(UNAVAILABLE_WARNING.to_owned()), None)
-        }
-    };
-    InputPickerView {
-        label: "Input".to_owned(),
-        options,
-        selected_uid: selected_uid.to_owned(),
-        warning,
-        caption,
+#[derive(serde::Deserialize)]
+#[serde(remote = "UpdateControl")]
+struct Update {
+    title: String,
+    enabled: bool,
+    action: UpdateAction,
+}
+
+fn decode_caption<'de, D: serde::Deserializer<'de>>(
+    d: D,
+) -> Result<Option<UpdateCaption>, D::Error> {
+    #[derive(serde::Deserialize)]
+    struct Caption {
+        text: String,
+        #[serde(deserialize_with = "Tone::deserialize")]
+        tone: CaptionTone,
     }
+    let caption: Option<Caption> = serde::Deserialize::deserialize(d)?;
+    Ok(caption.map(|c| UpdateCaption {
+        text: c.text,
+        tone: c.tone,
+    }))
+}
+
+/// Builds the General page.
+pub fn general_page(i: GeneralInputs<'_>) -> GeneralPage {
+    let naming = i.platform.privacy_naming();
+    let accessibility = i.platform.typing_permission.map(|_| {
+        PermissionRowView::from_row(
+            accessibility_row(i.accessibility_granted, i.accessibility_needed, i.platform),
+            naming,
+        )
+    });
+    let mut devices: Vec<_> = i.devices.iter().collect();
+    devices.sort_by(|a, b| natural_cmp(&a.name, &b.name));
+    let mut page: GeneralPage = render_json(
+        View::General,
+        json!({
+            "microphone": PermissionRowView::from_row(microphone_row(i.microphone), naming),
+            "accessibility": accessibility,
+            "devices": devices.iter().map(|d| json!({"uid": d.uid, "name": d.name})).collect::<Vec<_>>(),
+            "default_name": i.devices.iter().find(|d| d.is_default).map(|d| &d.name),
+            "selected_name": i.devices.iter().find(|d| d.uid == i.selected_uid).map(|d| &d.name),
+            "selected_uid": i.selected_uid, "os": i.platform.os_name, "mode": i.output_mode,
+            "pause": i.pause_media, "sounds": i.sounds, "login": i.login.is_on(),
+            "login_enabled": i.login.toggle_enabled(), "automatic": i.updater.automatic,
+            "login_caption": login_item_caption(i.login, i.login_error).map(|c| json!({
+                "text": c.text, "tone": c.tone, "button": c.button.map(|b| b.title()),
+            })),
+            "updates_enabled": i.updater.status != UpdateStatus::Disabled, "version": i.version,
+            "update": update_control(&i.updater.status, i.dictating || i.restarting),
+            "update_caption": update_caption(&i.updater.status, i.dictating, i.platform.os_name),
+        }),
+    );
+    page.last_update_check = i.updater.last_check;
+    page
 }
 
 /// Natural order for names (WIN-9): case-insensitive, with digit runs
@@ -329,6 +270,34 @@ mod tests {
     use onda_domain::privacy_naming::PrivacyNaming;
 
     use super::*;
+
+    fn input_picker(
+        devices: &[InputDeviceInfo],
+        selected_uid: &str,
+        os_name: &'static str,
+    ) -> InputPickerView {
+        general_page(GeneralInputs {
+            platform: Platform {
+                os_name,
+                ..Platform::linux()
+            },
+            devices,
+            selected_uid,
+            microphone: MicrophonePermission::Granted,
+            accessibility_granted: true,
+            accessibility_needed: false,
+            output_mode: OutputMode::Type,
+            pause_media: false,
+            sounds: false,
+            login: LoginItemStatus::Disabled,
+            login_error: None,
+            updater: &UpdaterState::default(),
+            dictating: false,
+            restarting: false,
+            version: "1.0",
+        })
+        .input
+    }
 
     fn device(uid: &str, name: &str, is_default: bool) -> InputDeviceInfo {
         InputDeviceInfo {
