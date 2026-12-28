@@ -4,6 +4,8 @@
 
 use serde_json::Value;
 
+use crate::blood::languages_providers as lp;
+
 use super::catalog::CleanupModel;
 use super::openrouter::CleanupError;
 
@@ -17,40 +19,13 @@ pub static DEEPSEEK_MODELS: [CleanupModel; 2] = [
 ];
 
 pub(super) fn resolve_model(stored: Option<&str>) -> CleanupModel {
-    let Some(slug) = stored.map(str::trim).filter(|slug| !slug.is_empty()) else {
-        return DEEPSEEK_MODELS[0].clone();
-    };
-    DEEPSEEK_MODELS
-        .iter()
-        .find(|model| model.slug == slug)
-        .cloned()
-        .unwrap_or_else(|| CleanupModel::custom(slug))
+    lp::lp_resolve_model("deepseek", stored.unwrap_or_default(), &DEEPSEEK_MODELS)
 }
 
 pub(super) fn parse_models(json: &Value) -> Result<Vec<CleanupModel>, CleanupError> {
-    let entries = json
-        .get("data")
-        .and_then(Value::as_array)
-        .ok_or(CleanupError::Malformed)?;
-    Ok(entries
-        .iter()
-        .filter_map(|entry| {
-            let id = entry.get("id").and_then(Value::as_str)?.trim();
-            if id.is_empty() {
-                return None;
-            }
-            let model = match entry
-                .get("name")
-                .and_then(Value::as_str)
-                .map(str::trim)
-                .filter(|name| !name.is_empty())
-            {
-                Some(name) => CleanupModel::listed(id, name),
-                None => resolve_model(Some(id)),
-            };
-            Some(model)
-        })
-        .collect())
+    lp::lp_parse_models("deepseek", json, &DEEPSEEK_MODELS)
+        .map(|(models, _)| models)
+        .ok_or(CleanupError::Malformed)
 }
 
 #[cfg(test)]

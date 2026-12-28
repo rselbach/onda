@@ -1,0 +1,485 @@
+namespace dictation
+
+priv const LP_LANGUAGE_COUNT: u64 = 39
+priv const LP_FIREWORKS_PREFIX: str = "accounts/fireworks/models/"
+priv const LP_POPULAR: [u8; 11] = [10, 33, 13, 14, 27, 19, 20, 21, 5, 16, 0]
+
+priv struct LP_Language {
+    code: str
+    name: str
+    alternate: str
+    flag: str
+    locale: str
+    popular: bool
+}
+
+priv fn lp_entry(code: str, name: str, alternate: str, flag: str, locale: str,
+                 popular: bool) -> LP_Language {
+    LP_Language {
+        code: code.clone()
+        name: name.clone()
+        alternate: alternate.clone()
+        flag: flag.clone()
+        locale: locale.clone()
+        popular: popular
+    }
+}
+
+priv fn lp_language_at(index: u64) -> LP_Language {
+    match index {
+        0 => lp_entry("ar", "Arabic", "", "🇸🇦", "ar-SA", true)
+        1 => lp_entry("be", "Belarusian", "", "🌐", "be-BY", false)
+        2 => lp_entry("bs", "Bosnian", "", "🌐", "bs-BA", false)
+        3 => lp_entry("bg", "Bulgarian", "", "🌐", "bg-BG", false)
+        4 => lp_entry("yue", "Cantonese", "", "🌐", "yue-CN", false)
+        5 => lp_entry("zh", "Chinese", "Mandarin", "🇨🇳", "zh-CN", true)
+        6 => lp_entry("hr", "Croatian", "", "🌐", "hr-HR", false)
+        7 => lp_entry("cs", "Czech", "", "🌐", "cs-CZ", false)
+        8 => lp_entry("da", "Danish", "", "🌐", "da-DK", false)
+        9 => lp_entry("nl", "Dutch", "Flemish", "🌐", "nl-NL", false)
+        10 => lp_entry("en", "English", "", "🇺🇸", "en-US", true)
+        11 => lp_entry("et", "Estonian", "", "🌐", "et-EE", false)
+        12 => lp_entry("fi", "Finnish", "", "🌐", "fi-FI", false)
+        13 => lp_entry("fr", "French", "", "🇫🇷", "fr-FR", true)
+        14 => lp_entry("de", "German", "", "🇩🇪", "de-DE", true)
+        15 => lp_entry("el", "Greek", "", "🌐", "el-GR", false)
+        16 => lp_entry("hi", "Hindi", "", "🇮🇳", "hi-IN", true)
+        17 => lp_entry("hu", "Hungarian", "", "🌐", "hu-HU", false)
+        18 => lp_entry("id", "Indonesian", "", "🌐", "id-ID", false)
+        19 => lp_entry("it", "Italian", "", "🇮🇹", "it-IT", true)
+        20 => lp_entry("ja", "Japanese", "", "🇯🇵", "ja-JP", true)
+        21 => lp_entry("ko", "Korean", "", "🇰🇷", "ko-KR", true)
+        22 => lp_entry("lv", "Latvian", "", "🌐", "lv-LV", false)
+        23 => lp_entry("lt", "Lithuanian", "", "🌐", "lt-LT", false)
+        24 => lp_entry("ms", "Malay", "", "🌐", "ms-MY", false)
+        25 => lp_entry("mt", "Maltese", "", "🌐", "mt-MT", false)
+        26 => lp_entry("pl", "Polish", "", "🌐", "pl-PL", false)
+        27 => lp_entry("pt", "Portuguese", "", "🇧🇷", "pt-BR", true)
+        28 => lp_entry("ro", "Romanian", "", "🌐", "ro-RO", false)
+        29 => lp_entry("ru", "Russian", "", "🌐", "ru-RU", false)
+        30 => lp_entry("sr", "Serbian", "", "🌐", "sr-RS", false)
+        31 => lp_entry("sk", "Slovak", "", "🌐", "sk-SK", false)
+        32 => lp_entry("sl", "Slovenian", "", "🌐", "sl-SI", false)
+        33 => lp_entry("es", "Spanish", "Castilian", "🇪🇸", "es-ES", true)
+        34 => lp_entry("sv", "Swedish", "", "🌐", "sv-SE", false)
+        35 => lp_entry("th", "Thai", "", "🌐", "th-TH", false)
+        36 => lp_entry("tr", "Turkish", "", "🌐", "tr-TR", false)
+        37 => lp_entry("uk", "Ukrainian", "", "🌐", "uk-UA", false)
+        38 => lp_entry("vi", "Vietnamese", "", "🌐", "vi-VN", false)
+        _ => lp_entry("", "", "", "🌐", "", false)
+    }
+}
+
+priv fn lp_language_index(code: str) -> u8 {
+    let i: u64 = 0
+    while i < LP_LANGUAGE_COUNT {
+        let entry = lp_language_at(i)
+        if entry.code == code { return i.to_u8() + 1 }
+        i += 1
+    }
+    0
+}
+
+priv fn lp_language_count() -> u8 {
+    LP_LANGUAGE_COUNT.to_u8()
+}
+
+priv fn lp_language_text_at(index: u8, field: u8) -> str {
+    if index.to_u64() >= LP_LANGUAGE_COUNT { return "" }
+    let entry = lp_language_at(index.to_u64())
+    match field {
+        0 => entry.code.clone()
+        1 => entry.name.clone()
+        2 => entry.flag.clone()
+        3 => entry.locale.clone()
+        4 => entry.alternate.clone()
+        _ => ""
+    }
+}
+
+priv fn lp_language_from_code_text(code: str) -> u8 {
+    lp_language_index(code)
+}
+
+priv fn lp_language_popular(index: u8) -> bool {
+    if index.to_u64() >= LP_LANGUAGE_COUNT { return false }
+    lp_language_at(index.to_u64()).popular
+}
+
+priv fn lp_language_matches_text(index: u8, query: str) -> bool {
+    let q = std.text.lower(query.trim())
+    if q.is_empty() { return true }
+    if index.to_u64() >= LP_LANGUAGE_COUNT { return false }
+    let entry = lp_language_at(index.to_u64())
+    if std.text.lower(entry.name).contains(q) { return true }
+    if !entry.alternate.is_empty() &&
+        std.text.lower(entry.alternate).contains(q) { return true }
+    std.text.lower(entry.code).contains(q)
+}
+
+@export("onda_lp_popular")
+pub fn lp_popular(mut out: [u8]) -> u64 {
+    let count = std.num.min(out.len(), LP_POPULAR.len())
+    for i in 0..count { out[i] = LP_POPULAR[i] }
+    count
+}
+
+priv fn lp_system_locale_text(language: str, os_locale: str) -> str {
+    if language == "auto" { return os_locale.clone() }
+    let index = lp_language_index(language)
+    if index == 0 { return language.clone() }
+    let entry = lp_language_at((index - 1).to_u64())
+    entry.locale.clone()
+}
+
+priv fn lp_unsupported_locale_text(name: str) -> str {
+    "System Speech can't transcribe ${name} on this Mac"
+}
+
+priv fn lp_model_record(slug: str, name: str, curated: u8) -> str {
+    let record = r#"{"slug":"#
+    record.push(std.json.encode(slug))
+    record.push(r#","name":"#)
+    record.push(std.json.encode(name))
+    record.push(r#","curated":"#)
+    record.push_u64(curated.to_u64())
+    record.push("}")
+    record
+}
+
+priv fn lp_deepseek_resolve(stored: str) -> str {
+    let slug = stored.trim()
+    if slug.is_empty() || slug == "deepseek-flash" {
+        return lp_model_record("deepseek-flash", "DeepSeek Flash", 1)
+    }
+    if slug == "deepseek-v4-pro" {
+        return lp_model_record("deepseek-v4-pro", "DeepSeek V4 Pro", 2)
+    }
+    lp_model_record(slug, slug, 0)
+}
+
+priv fn lp_fireworks_resolve(stored: str) -> str {
+    let slug = stored.trim()
+    if slug.is_empty() || slug == "accounts/fireworks/models/deepseek-v4p1-flash" {
+        return lp_model_record("accounts/fireworks/models/deepseek-v4p1-flash",
+                               "DeepSeek V4.1 Flash", 1)
+    }
+    if slug.starts_with(LP_FIREWORKS_PREFIX) {
+        let short = slug[LP_FIREWORKS_PREFIX.len()..slug.len()]
+        return lp_model_record(slug, short, 0)
+    }
+    lp_model_record(slug, slug, 0)
+}
+
+priv fn lp_resolve_model_text(provider: str, stored: str) -> str {
+    match provider {
+        "deepseek" => lp_deepseek_resolve(stored)
+        "fireworks" => lp_fireworks_resolve(stored)
+        _ => ""
+    }
+}
+
+priv fn lp_percent_encode(raw: str) -> str {
+    let out = std.bytes.Bytes.new()
+    let hex = "0123456789ABCDEF"
+    for i in 0..raw.len() {
+        let b = raw.byte(i)
+        if (b >= 65 && b <= 90) || (b >= 97 && b <= 122) || (b >= 48 && b <= 57) ||
+            b == 45 || b == 46 || b == 95 || b == 126 {
+            out.push_byte(b)
+        } else {
+            out.push_byte(37)
+            let hi = b >> 4
+            let lo = b & 15
+            out.push_byte(hex.byte(hi.to_u64()))
+            out.push_byte(hex.byte(lo.to_u64()))
+        }
+    }
+    out.to_str() ?? ""
+}
+
+priv fn lp_fireworks_url(has_token: bool, token: str) -> str {
+    let url = "https://api.fireworks.ai/v1/accounts/fireworks/models?pageSize=200&filter=supports_serverless%3Dtrue"
+    if has_token {
+        url.push("&pageToken=")
+        url.push(lp_percent_encode(token))
+    }
+    url
+}
+
+priv fn lp_models_url_text(has_token: bool, token: str) -> str {
+    lp_fireworks_url(has_token, token)
+}
+
+priv fn lp_models_json(models: Vec<str>, has_next: bool, next: str) -> str {
+    let out = r#"{"models":["#
+    let first = true
+    for model in models {
+        if !first { out.push(",") }
+        first = false
+        out.push(model)
+    }
+    out.push(r#"],"next":"#)
+    if has_next { out.push(std.json.encode(next)) } else { out.push("null") }
+    out.push("}")
+    out
+}
+
+priv fn lp_deepseek_parse(json: [u8]) -> str {
+    let doc = std.json.Doc.parse_bytes(json) ?? return ""
+    let root = doc.root()
+    if !root.is_object() { return "" }
+    let data = match root.get("data") {
+        .Some(node) => node
+        .None => return ""
+    }
+    if !data.is_array() { return "" }
+    let models = Vec.new<str>()
+    let elems = data.elems()
+    while elems.next(data) is .Some(entry) {
+        if !entry.is_object() { continue }
+        let id_node = match entry.get("id") {
+            .Some(node) => node
+            .None => continue
+        }
+        let raw_id = id_node.as_str() ?? continue
+        let id = raw_id.trim()
+        if id.is_empty() { continue }
+        let name = match entry.get("name") {
+            .Some(node) => (node.as_str() ?? "").trim()
+            .None => ""
+        }
+        let record = if name.is_empty() {
+            lp_deepseek_resolve(id)
+        } else {
+            lp_model_record(id, name, 0)
+        }
+        models.push(record)
+    }
+    lp_models_json(models, false, "")
+}
+
+priv fn lp_fireworks_parse(json: [u8]) -> str {
+    let doc = std.json.Doc.parse_bytes(json) ?? return ""
+    let root = doc.root()
+    if !root.is_object() { return "" }
+    let models = Vec.new<str>()
+    let models_node = root.get("models")
+    if models_node is .Some(node) {
+        if !node.is_array() { return "" }
+        let elems = node.elems()
+        while elems.next(node) is .Some(entry) {
+            if !entry.is_object() { continue }
+            let serverless = match entry.get("supportsServerless") {
+                .Some(value) => value.as_bool() ?? false
+                .None => false
+            }
+            if !serverless { continue }
+            let config = match entry.get("conversationConfig") {
+                .Some(value) => value.is_object()
+                .None => false
+            }
+            if !config { continue }
+            let name_node = match entry.get("name") {
+                .Some(value) => value
+                .None => continue
+            }
+            let raw_id = name_node.as_str() ?? continue
+            let id = raw_id.trim()
+            if id.is_empty() { continue }
+            let display = match entry.get("displayName") {
+                .Some(value) => (value.as_str() ?? "").trim()
+                .None => ""
+            }
+            let name = if display.is_empty() {
+                if id.starts_with(LP_FIREWORKS_PREFIX) {
+                    id[LP_FIREWORKS_PREFIX.len()..id.len()].clone()
+                } else { id.clone() }
+            } else { display.clone() }
+            models.push(lp_model_record(id, name, 0))
+        }
+    }
+    let next = match root.get("nextPageToken") {
+        .Some(value) => value.as_str() ?? ""
+        .None => ""
+    }
+    let has_next = !next.is_empty()
+    lp_models_json(models, has_next, next)
+}
+
+priv fn lp_models_text(provider: str, json: [u8]) -> str {
+    match provider {
+        "deepseek" => lp_deepseek_parse(json)
+        "fireworks" => lp_fireworks_parse(json)
+        _ => ""
+    }
+}
+
+priv fn lp_provider_from_id_text(id: str) -> u8 {
+    match id {
+        "local" => 1
+        "openrouter" => 2
+        "fireworks" => 3
+        "deepseek" => 4
+        "apple-intelligence" => 5
+        _ => 0
+    }
+}
+
+priv fn lp_short_start_text(provider: str, slug: str) -> u64 {
+    if provider == "fireworks" && slug.starts_with(LP_FIREWORKS_PREFIX) {
+        LP_FIREWORKS_PREFIX.len()
+    } else { 0 }
+}
+
+priv fn lp_on_device_message_text(status: u8, term: str) -> str {
+    match status {
+        1 => "This ${term} doesn't support Apple Intelligence."
+        2 => "Turn on Apple Intelligence in System Settings to use it for post-processing."
+        3 => "Apple Intelligence is still getting ready. Try again in a few minutes."
+        _ => ""
+    }
+}
+
+@export("onda_lp_render")
+pub fn lp_render(op: u8, a: [u8], b: [u8], mut out: [u8]) -> u64 {
+    let text = match op {
+        0 => {
+            if a.len() < 2 { return 0 }
+            lp_language_text_at(a[0], a[1])
+        }
+        1 => {
+            let code = std.text.from_utf8_slice(a) ?? return 0
+            let os = std.text.from_utf8_slice(b) ?? return 0
+            lp_system_locale_text(code, os)
+        }
+        2 => {
+            let name = std.text.from_utf8_slice(a) ?? return 0
+            lp_unsupported_locale_text(name)
+        }
+        3 => {
+            if a.len() < 1 { return 0 }
+            let token = std.text.from_utf8_slice(b) ?? return 0
+            lp_models_url_text(a[0] != 0, token)
+        }
+        4 => {
+            let provider = std.text.from_utf8_slice(a) ?? return 0
+            let stored = std.text.from_utf8_slice(b) ?? return 0
+            lp_resolve_model_text(provider, stored)
+        }
+        5 => {
+            let provider = std.text.from_utf8_slice(a) ?? return 0
+            lp_models_text(provider, b)
+        }
+        6 => {
+            if a.len() < 1 { return 0 }
+            let term = std.text.from_utf8_slice(b) ?? return 0
+            lp_on_device_message_text(a[0], term)
+        }
+        _ => return 0
+    }
+    if text.is_empty() { return 0 }
+    write(text, mut out)
+}
+
+@export("onda_lp_query")
+pub fn lp_query(op: u8, a: [u8], b: [u8], index: u8) -> u64 {
+    match op {
+        0 => lp_language_count().to_u64()
+        1 => {
+            let code = std.text.from_utf8_slice(a) ?? return 0
+            lp_language_from_code_text(code).to_u64()
+        }
+        2 => if lp_language_popular(index) { 1 } else { 0 }
+        3 => {
+            let query = std.text.from_utf8_slice(a) ?? return 0
+            if lp_language_matches_text(index, query) { 1 } else { 0 }
+        }
+        4 => {
+            let id = std.text.from_utf8_slice(a) ?? return 0
+            lp_provider_from_id_text(id).to_u64()
+        }
+        5 => {
+            let provider = std.text.from_utf8_slice(a) ?? return 0
+            let slug = std.text.from_utf8_slice(b) ?? return 0
+            lp_short_start_text(provider, slug)
+        }
+        _ => 0
+    }
+}
+
+test "language table is sorted with aliases, flags and locales" {
+    let names = Vec.new<str>()
+    for i in 0..LP_LANGUAGE_COUNT {
+        names.push(lp_language_at(i).name.clone())
+    }
+    for i in 1..names.len() {
+        assert names[i - 1] < names[i]
+    }
+    assert lp_language_index("en") == 11
+    assert lp_language_index("EN") == 0
+    assert lp_language_at(33).alternate == "Castilian"
+    assert lp_language_at(33).flag == "🇪🇸"
+    assert lp_language_at(32).flag == "🌐"
+    assert lp_language_at(10).locale == "en-US"
+    assert lp_language_matches_text(33, "  castilian ") && lp_language_matches_text(4, "YUE")
+    assert !lp_language_matches_text(10, "greendale")
+    let popular: [u8; 11] = [0u8; 11]
+    assert lp_popular(mut popular) == 11
+    assert popular[0] == 10 && popular[1] == 33 && popular[10] == 0
+}
+
+test "system locale and unsupported copy" {
+    assert lp_language_text_at(10, 3) == "en-US"
+    assert lp_system_locale_text("auto", "fr-CA") == "fr-CA"
+    assert lp_unsupported_locale_text("Persian (Iran)") ==
+        "System Speech can't transcribe Persian (Iran) on this Mac"
+    let out: [u8; 64] = [0u8; 64]
+    let n = lp_render(1, "en", "fr-CA", mut out)
+    assert (std.text.from_utf8_slice(out[0..n - 1]) ?? "") == "en-US"
+    assert lp_query(1, "en", "", 0) == 11
+    assert lp_query(3, "castilian", "", 33) == 1
+}
+
+test "deepseek and fireworks resolve curated and custom slugs" {
+    let record = lp_resolve_model_text("deepseek", " deepseek-v4-pro ")
+    assert record.contains(r#""slug":"deepseek-v4-pro""#) && record.contains(r#""curated":2"#)
+    let fallback = lp_resolve_model_text("deepseek", "")
+    assert fallback.contains(r#""curated":1"#)
+    let custom = lp_resolve_model_text("deepseek", " greendale-model ")
+    assert custom.contains(r#""slug":"greendale-model""#) && custom.contains(r#""curated":0"#)
+    let fireworks = lp_resolve_model_text("fireworks", "accounts/fireworks/models/kimi-k3")
+    assert fireworks.contains(r#""name":"kimi-k3""#) && fireworks.contains(r#""curated":0"#)
+}
+
+test "fireworks URL encodes tokens and listing keeps serverless chat models" {
+    assert lp_models_url_text(true, "abc+/=") ==
+        "https://api.fireworks.ai/v1/accounts/fireworks/models?pageSize=200&filter=supports_serverless%3Dtrue&pageToken=abc%2B%2F%3D"
+    let json = std.bytes.of_str(r#"{"models":[{"name":"accounts/fireworks/models/kimi-k3","supportsServerless":true,"conversationConfig":{}},{"name":"accounts/fireworks/models/nomic-embed","supportsServerless":true}],"nextPageToken":"page-2"}"#)
+    let page = lp_models_text("fireworks", json)
+    assert page.contains(r#""slug":"accounts/fireworks/models/kimi-k3""#)
+    assert page.contains(r#""name":"kimi-k3""#) && page.contains(r#""next":"page-2""#)
+    let bad = std.bytes.of_str("[]")
+    assert lp_models_text("fireworks", bad).is_empty()
+    let deepseek = std.bytes.of_str(r#"{"data":[{"id":"deepseek-flash"},{"id":"troy-model","name":"  "},{"id":" "}]}"#)
+    let models = lp_models_text("deepseek", deepseek)
+    assert models.contains(r#""name":"DeepSeek Flash""#)
+    assert models.contains(r#""slug":"troy-model","name":"troy-model""#)
+}
+
+test "provider ids, short slugs and on-device copy" {
+    assert lp_provider_from_id_text("fireworks") == 3
+    assert lp_provider_from_id_text("apple-intelligence") == 5
+    assert lp_provider_from_id_text("greendale") == 0
+    assert lp_short_start_text("fireworks", "accounts/fireworks/models/kimi-k3") ==
+        LP_FIREWORKS_PREFIX.len()
+    assert lp_short_start_text("openrouter", "accounts/fireworks/models/kimi-k3") == 0
+    assert lp_on_device_message_text(1, "Linux") ==
+        "This Linux doesn't support Apple Intelligence."
+    assert lp_on_device_message_text(0, "Mac").is_empty()
+    let out: [u8; 128] = [0u8; 128]
+    let status: [u8; 1] = [1u8]
+    let n = lp_render(6, status, "Linux", mut out)
+    assert (std.text.from_utf8_slice(out[0..n - 1]) ?? "") ==
+        "This Linux doesn't support Apple Intelligence."
+}

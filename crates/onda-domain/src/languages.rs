@@ -1,77 +1,8 @@
 //! Offered languages, the `selectedLanguage` setting, and system-speech
 //! locale mapping (LANG-1..4, SYS-2, SYS-3, SYS-6).
 
-use crate::models::SYSTEM_SPEECH_NAME;
+use crate::blood::languages_providers as lp;
 use std::fmt;
-
-struct Entry {
-    code: &'static str,
-    name: &'static str,
-    also: &'static [&'static str],
-}
-
-// sorted by display name: the index order is the display order (LANG-1)
-const LANGUAGES: [Entry; 39] = [
-    entry("ar", "Arabic", &[]),
-    entry("be", "Belarusian", &[]),
-    entry("bs", "Bosnian", &[]),
-    entry("bg", "Bulgarian", &[]),
-    entry("yue", "Cantonese", &[]),
-    entry("zh", "Chinese", &["Mandarin"]),
-    entry("hr", "Croatian", &[]),
-    entry("cs", "Czech", &[]),
-    entry("da", "Danish", &[]),
-    entry("nl", "Dutch", &["Flemish"]),
-    entry("en", "English", &[]),
-    entry("et", "Estonian", &[]),
-    entry("fi", "Finnish", &[]),
-    entry("fr", "French", &[]),
-    entry("de", "German", &[]),
-    entry("el", "Greek", &[]),
-    entry("hi", "Hindi", &[]),
-    entry("hu", "Hungarian", &[]),
-    entry("id", "Indonesian", &[]),
-    entry("it", "Italian", &[]),
-    entry("ja", "Japanese", &[]),
-    entry("ko", "Korean", &[]),
-    entry("lv", "Latvian", &[]),
-    entry("lt", "Lithuanian", &[]),
-    entry("ms", "Malay", &[]),
-    entry("mt", "Maltese", &[]),
-    entry("pl", "Polish", &[]),
-    entry("pt", "Portuguese", &[]),
-    entry("ro", "Romanian", &[]),
-    entry("ru", "Russian", &[]),
-    entry("sr", "Serbian", &[]),
-    entry("sk", "Slovak", &[]),
-    entry("sl", "Slovenian", &[]),
-    entry("es", "Spanish", &["Castilian"]),
-    entry("sv", "Swedish", &[]),
-    entry("th", "Thai", &[]),
-    entry("tr", "Turkish", &[]),
-    entry("uk", "Ukrainian", &[]),
-    entry("vi", "Vietnamese", &[]),
-];
-
-const fn entry(code: &'static str, name: &'static str, also: &'static [&'static str]) -> Entry {
-    Entry { code, name, also }
-}
-
-/// Codes of the onboarding "Popular" languages, in order, with their flags
-/// (LANG-4).
-const POPULAR: [(&str, &str); 11] = [
-    ("en", "🇺🇸"),
-    ("es", "🇪🇸"),
-    ("fr", "🇫🇷"),
-    ("de", "🇩🇪"),
-    ("pt", "🇧🇷"),
-    ("it", "🇮🇹"),
-    ("ja", "🇯🇵"),
-    ("ko", "🇰🇷"),
-    ("zh", "🇨🇳"),
-    ("hi", "🇮🇳"),
-    ("ar", "🇸🇦"),
-];
 
 /// Onboarding card flag for languages outside the popular list.
 pub const DEFAULT_FLAG: &str = "🌐";
@@ -84,65 +15,50 @@ pub struct Language(u8);
 impl Language {
     /// Every offered language, in display order (alphabetical by name).
     pub fn all() -> impl Iterator<Item = Language> {
-        (0..LANGUAGES.len()).filter_map(|i| u8::try_from(i).ok().map(Language))
+        (0..lp::lp_language_count()).map(Language)
     }
 
     /// The onboarding "Popular" languages, in LANG-4 order.
     pub fn popular() -> impl Iterator<Item = Language> {
-        POPULAR
-            .iter()
-            .filter_map(|(code, _)| Language::from_code(code))
+        let mut out = [0u8; 11];
+        let count = lp::lp_popular(&mut out);
+        out.into_iter().take(count).map(Language)
     }
 
     /// Looks up an offered language by its code. Case-sensitive.
     pub fn from_code(code: &str) -> Option<Language> {
-        Language::all().find(|l| l.code() == code)
-    }
-
-    fn entry(self) -> &'static Entry {
-        // indices only come from `all()`, so this is always in range
-        &LANGUAGES[usize::from(self.0) % LANGUAGES.len()]
+        lp::lp_language_from_code(code).map(Language)
     }
 
     /// ISO code, e.g. `en` or `yue`.
     pub fn code(self) -> &'static str {
-        self.entry().code
+        lp::lp_language_text(self.0, 0)
     }
 
     /// The one preferred display name, e.g. "Spanish".
     pub fn name(self) -> &'static str {
-        self.entry().name
+        lp::lp_language_text(self.0, 1)
     }
 
     /// Alternate names that map to this code, e.g. "Castilian". Not displayed.
     pub fn alternate_names(self) -> &'static [&'static str] {
-        self.entry().also
+        lp::lp_language_alternates(self.0)
     }
 
     /// Whether this language is in the popular list (LANG-4).
     pub fn is_popular(self) -> bool {
-        POPULAR.iter().any(|(code, _)| *code == self.code())
+        lp::lp_language_popular(self.0)
     }
 
     /// Onboarding flag: a country flag for popular languages, else 🌐.
     pub fn flag(self) -> &'static str {
-        POPULAR
-            .iter()
-            .find(|(code, _)| *code == self.code())
-            .map_or(DEFAULT_FLAG, |(_, flag)| flag)
+        lp::lp_language_text(self.0, 2)
     }
 
     /// Whether a search query matches the display name, an alternate name, or
     /// the code (ONB-4), case-insensitively. An empty query matches all.
     pub fn matches_search(self, query: &str) -> bool {
-        let query = query.trim().to_lowercase();
-        if query.is_empty() {
-            return true;
-        }
-        std::iter::once(self.name())
-            .chain(self.alternate_names().iter().copied())
-            .chain(std::iter::once(self.code()))
-            .any(|text| text.to_lowercase().contains(&query))
+        lp::lp_language_matches(self.0, query)
     }
 }
 
@@ -172,18 +88,12 @@ impl LanguageSetting {
 
     /// The stored code.
     pub fn code(self) -> &'static str {
-        match self {
-            LanguageSetting::Auto => AUTO_CODE,
-            LanguageSetting::Specific(language) => language.code(),
-        }
+        self.engine_language().map_or(AUTO_CODE, Language::code)
     }
 
     /// Display name; "Automatic" for `auto`.
     pub fn display_name(self) -> &'static str {
-        match self {
-            LanguageSetting::Auto => AUTO_NAME,
-            LanguageSetting::Specific(language) => language.name(),
-        }
+        self.engine_language().map_or(AUTO_NAME, Language::name)
     }
 
     /// The language to pass the engine (ASR-11): `None` for `auto`.
@@ -204,10 +114,7 @@ impl fmt::Display for LanguageSetting {
 /// Display name for any language code: the offered name, "Automatic" for
 /// `auto`, else the code itself (e.g. an OS locale Onda does not offer).
 pub fn display_name_for_code(code: &str) -> &str {
-    match LanguageSetting::parse(code) {
-        Some(language) => language.display_name(),
-        None => code,
-    }
+    LanguageSetting::parse(code).map_or(code, |language| language.display_name())
 }
 
 /// Default language (LANG-2): the OS locale's language code if offered, else
@@ -235,75 +142,24 @@ pub enum StoredLanguage {
 
 /// Validates a stored language code (LANG-3).
 pub fn resolve_stored_language(stored: &str) -> StoredLanguage {
-    match LanguageSetting::parse(stored) {
-        Some(language) => StoredLanguage::Valid(language),
-        None => StoredLanguage::Invalid {
+    LanguageSetting::parse(stored).map_or_else(
+        || StoredLanguage::Invalid {
             code: stored.to_owned(),
         },
-    }
+        StoredLanguage::Valid,
+    )
 }
-
-/// Language code to system-speech locale identifier (SYS-3).
-const SYSTEM_SPEECH_LOCALES: [(&str, &str); 39] = [
-    ("en", "en-US"),
-    ("es", "es-ES"),
-    ("fr", "fr-FR"),
-    ("de", "de-DE"),
-    ("it", "it-IT"),
-    ("ja", "ja-JP"),
-    ("ko", "ko-KR"),
-    ("pt", "pt-BR"),
-    ("zh", "zh-CN"),
-    ("nl", "nl-NL"),
-    ("ru", "ru-RU"),
-    ("tr", "tr-TR"),
-    ("ar", "ar-SA"),
-    ("hi", "hi-IN"),
-    ("th", "th-TH"),
-    ("vi", "vi-VN"),
-    ("pl", "pl-PL"),
-    ("sv", "sv-SE"),
-    ("da", "da-DK"),
-    ("fi", "fi-FI"),
-    ("cs", "cs-CZ"),
-    ("el", "el-GR"),
-    ("hu", "hu-HU"),
-    ("ro", "ro-RO"),
-    ("uk", "uk-UA"),
-    ("id", "id-ID"),
-    ("ms", "ms-MY"),
-    ("yue", "yue-CN"),
-    ("be", "be-BY"),
-    ("bg", "bg-BG"),
-    ("bs", "bs-BA"),
-    ("et", "et-EE"),
-    ("hr", "hr-HR"),
-    ("lt", "lt-LT"),
-    ("lv", "lv-LV"),
-    ("mt", "mt-MT"),
-    ("sk", "sk-SK"),
-    ("sl", "sl-SI"),
-    ("sr", "sr-RS"),
-];
 
 /// Locale identifier for a language code (SYS-3). Unmapped codes are used
 /// as-is.
 pub fn system_speech_locale_for_code(code: &str) -> &str {
-    SYSTEM_SPEECH_LOCALES
-        .iter()
-        .find(|(c, _)| *c == code)
-        .map_or(code, |(_, locale)| locale)
+    Language::from_code(code).map_or(code, |language| lp::lp_language_text(language.0, 3))
 }
 
 /// Locale the system engine prepares at load (SYS-2, SYS-3): the OS locale
 /// for `auto`, else the mapped locale.
 pub fn system_speech_locale(language: LanguageSetting, os_locale: &str) -> String {
-    match language {
-        LanguageSetting::Auto => os_locale.to_string(),
-        LanguageSetting::Specific(language) => {
-            system_speech_locale_for_code(language.code()).to_string()
-        }
-    }
+    lp::lp_system_locale(language.code(), os_locale)
 }
 
 /// Locale for one system-engine decode (SYS-2, SYS-5): a specific language
@@ -316,7 +172,7 @@ pub fn system_speech_decode_locale(
     os_locale: &str,
 ) -> String {
     match (language, prepared_locale) {
-        (LanguageSetting::Auto, Some(prepared)) => prepared.to_string(),
+        (LanguageSetting::Auto, Some(prepared)) => prepared.to_owned(),
         _ => system_speech_locale(language, os_locale),
     }
 }
@@ -324,7 +180,7 @@ pub fn system_speech_decode_locale(
 /// Unsupported-locale error text (SYS-6). `locale_display_name` is the OS's
 /// localized name for the locale, e.g. "Polish (Poland)".
 pub fn system_speech_unsupported_locale(locale_display_name: &str) -> String {
-    format!("{SYSTEM_SPEECH_NAME} can't transcribe {locale_display_name} on this Mac")
+    lp::lp_unsupported_locale(locale_display_name)
 }
 
 #[cfg(test)]
@@ -662,8 +518,9 @@ mod tests {
     #[test]
     fn locale_map_covers_every_language_sys_3() {
         for l in Language::all() {
+            let locale = system_speech_locale_for_code(l.code());
             assert!(
-                SYSTEM_SPEECH_LOCALES.iter().any(|(c, _)| *c == l.code()),
+                locale != l.code() && locale.contains('-'),
                 "{} has no locale mapping",
                 l.code()
             );

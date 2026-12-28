@@ -1,5 +1,7 @@
 //! The services cleanup can run through.
 
+use crate::blood::languages_providers as lp;
+
 use super::catalog::{self, APPLE_MODELS, CLEANUP_MODELS, CleanupModel, LOCAL_MODELS};
 use super::deepseek::{self, DEEPSEEK_MODELS};
 use super::fireworks::{self, FIREWORKS_MODELS};
@@ -58,20 +60,7 @@ impl OnDeviceStatus {
     /// system can show it, because a settings file brought from a Mac
     /// keeps this provider selected.
     pub fn message(self, computer_term: &str) -> Option<String> {
-        match self {
-            Self::Available => None,
-            Self::DeviceNotEligible => Some(format!(
-                "This {computer_term} doesn't support Apple Intelligence."
-            )),
-            // only a system with Apple Intelligence reports it switched off
-            Self::NotEnabled => Some(
-                "Turn on Apple Intelligence in System Settings to use it for post-processing."
-                    .to_owned(),
-            ),
-            Self::NotReady => Some(
-                "Apple Intelligence is still getting ready. Try again in a few minutes.".to_owned(),
-            ),
-        }
+        lp::lp_on_device_message(self as u8, computer_term)
     }
 }
 
@@ -110,7 +99,7 @@ impl CleanupProvider {
 
     /// The provider with this id.
     pub fn from_id(id: &str) -> Option<Self> {
-        Self::ALL.into_iter().find(|provider| provider.id() == id)
+        Self::ALL.get(lp::lp_provider_from_id(id)?).copied()
     }
 
     /// The name shown in the "Provider" picker and in copy.
@@ -137,10 +126,7 @@ impl CleanupProvider {
 
     /// Whether requests need an API key from the credential store.
     pub const fn uses_key(self) -> bool {
-        match self {
-            Self::OpenRouter | Self::Fireworks | Self::DeepSeek => true,
-            Self::Local | Self::AppleIntelligence => false,
-        }
+        !matches!(self, Self::Local | Self::AppleIntelligence)
     }
 
     /// The page where the user creates an API key; `None` for a provider
@@ -157,10 +143,8 @@ impl CleanupProvider {
     /// A model's ID as shown beside its name: the slug without the part
     /// every model of the provider shares.
     pub fn short_model_id(self, slug: &str) -> &str {
-        match self {
-            Self::Fireworks => fireworks::short_id(slug),
-            Self::Local | Self::OpenRouter | Self::DeepSeek | Self::AppleIntelligence => slug,
-        }
+        slug.get(lp::lp_short_start(self.id(), slug)..)
+            .unwrap_or(slug)
     }
 
     /// Whether the model runs on this computer rather than over the network.
@@ -218,12 +202,10 @@ impl CleanupProvider {
     /// The model a stored slug actually uses (CLN-21).
     pub fn resolve_model(self, stored: Option<&str>) -> CleanupModel {
         match self {
-            Self::Local => LOCAL_MODELS[0].clone(),
+            Self::Local | Self::AppleIntelligence => self.default_model().clone(),
             Self::OpenRouter => catalog::resolve_model(stored),
             Self::Fireworks => fireworks::resolve_model(stored),
             Self::DeepSeek => deepseek::resolve_model(stored),
-            // one model; any stored value means it
-            Self::AppleIntelligence => APPLE_MODELS[0].clone(),
         }
     }
 

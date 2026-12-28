@@ -9,6 +9,8 @@ use crate::hotkey::{
     StreamReenablePolicy,
 };
 
+pub(crate) mod languages_providers;
+
 #[repr(C)]
 #[derive(Default)]
 pub(crate) struct Measurements {
