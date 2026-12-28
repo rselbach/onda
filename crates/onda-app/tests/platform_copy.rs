@@ -69,6 +69,7 @@ fn view(event: &Event) -> Option<&'static str> {
         | Event::OpenOnboarding
         | Event::CloseOnboarding
         | Event::OpenMainWindow(_)
+        | Event::CloseMainWindow
         | Event::CloseUpdateNotice
         | Event::AppPresenceChanged { .. }
         | Event::ActivateApp => None,

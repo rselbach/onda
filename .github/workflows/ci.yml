@@ -149,7 +149,7 @@ jobs:
           shared-key: linux-fedora
 
       - name: Linux lint
-        run: cargo clippy --locked -p onda-linux -p onda-settings -p onda-cleanup-local -p onda-cleanup-helper --all-targets -- -D warnings
+        run: cargo clippy --locked --workspace --exclude onda-macos --all-targets -- -D warnings
 
       - name: Linux tests
         run: |
