@@ -146,15 +146,6 @@ pub struct ButtonView {
     pub enabled: bool,
 }
 
-impl ButtonView {
-    fn new(title: &str, enabled: bool) -> Self {
-        Self {
-            title: title.to_owned(),
-            enabled,
-        }
-    }
-}
-
 /// An alert with one dismiss button.
 #[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct AlertView {
