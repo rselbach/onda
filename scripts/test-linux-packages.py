@@ -32,6 +32,10 @@ def verify(prefix, version, kind="tar.gz"):
     linked = run("ldd", str(desktop), env=env).decode()
     assert "not found" not in linked, linked
     assert str(prefix / "lib/onda/libwgpu_native.so") in linked, linked
+    helper = prefix / "lib/onda/onda-cleanup-helper"
+    assert helper.is_file() and os.access(helper, os.X_OK), helper
+    linked = run("ldd", str(helper), env=env).decode()
+    assert "not found" not in linked, linked
     for path in (
         "share/doc/onda/licenses/Blood.txt",
         "share/doc/onda/licenses/wgpu-native.txt",

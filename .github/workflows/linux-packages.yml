@@ -310,7 +310,7 @@ jobs:
       - name: Prepare Arch test environment
         run: |
           pacman -Syu --noconfirm --noprogressbar --needed git python \
-            vulkan-swrast xorg-server-xvfb xorg-xauth dbus
+            vulkan-swrast xorg-server-xvfb xorg-xauth dbus ttf-dejavu
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
         with:
           persist-credentials: false
