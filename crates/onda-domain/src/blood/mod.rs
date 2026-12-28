@@ -56,7 +56,7 @@ fn transform(text: &str, call: impl FnMut(&mut [u8]) -> u64) -> String {
     render(text.len() + 16, call).unwrap_or_else(|| text.to_owned())
 }
 
-fn render(capacity: usize, mut call: impl FnMut(&mut [u8]) -> u64) -> Option<String> {
+pub(crate) fn render_bytes(capacity: usize, mut call: impl FnMut(&mut [u8]) -> u64) -> Option<Vec<u8>> {
     let mut out = vec![0; capacity];
     for _ in 0..2 {
         let Some(size) = call(&mut out)
@@ -67,7 +67,7 @@ fn render(capacity: usize, mut call: impl FnMut(&mut [u8]) -> u64) -> Option<Str
         };
         if size <= out.len() {
             out.truncate(size);
-            return String::from_utf8(out).ok();
+            return Some(out);
         }
         if out.try_reserve(size - out.len()).is_err() {
             break;
@@ -75,6 +75,10 @@ fn render(capacity: usize, mut call: impl FnMut(&mut [u8]) -> u64) -> Option<Str
         out.resize(size, 0);
     }
     None
+}
+
+pub(crate) fn render(capacity: usize, call: impl FnMut(&mut [u8]) -> u64) -> Option<String> {
+    render_bytes(capacity, call).and_then(|out| String::from_utf8(out).ok())
 }
 
 pub(crate) fn join(text: &str, before: &str, terminal: bool) -> String {
