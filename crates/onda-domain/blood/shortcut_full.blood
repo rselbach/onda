@@ -1,0 +1,284 @@
+namespace dictation
+
+// Modifier key codes follow ModifierKey::ALL: control 0-1, alt 2-3,
+// shift 4-5, meta 6-7, fn 8. Modifier bits follow Modifier::ALL:
+// control 1, alt 2, shift 4, meta 8.
+priv const SC_MK_CONTROL_LEFT: u8 = 0
+priv const SC_MK_CONTROL_RIGHT: u8 = 1
+priv const SC_MK_ALT_LEFT: u8 = 2
+priv const SC_MK_ALT_RIGHT: u8 = 3
+priv const SC_MK_SHIFT_LEFT: u8 = 4
+priv const SC_MK_SHIFT_RIGHT: u8 = 5
+priv const SC_MK_META_LEFT: u8 = 6
+priv const SC_MK_META_RIGHT: u8 = 7
+priv const SC_MK_FN: u8 = 8
+
+priv const SC_ERR_OK: u8 = 0
+priv const SC_ERR_ESCAPE: u8 = 1
+priv const SC_ERR_MISSING: u8 = 2
+priv const SC_ERR_UNIDENTIFIED: u8 = 3
+priv const SC_ERR_MODIFIER_COMBO: u8 = 4
+
+priv const SC_SLOT_INVALID: u8 = 9
+
+// Return the required capacity plus one so a valid result is distinct from
+// a failed export, matching the other Blood writers.
+priv fn sc_write(text: str, mut out: [u8]) -> u64 {
+    if text.len() <= out.len() {
+        for i in 0..text.len() { out[i] = text.byte(i) }
+    }
+    text.len() + 1
+}
+
+priv fn sc_modifier_bit(key: u8) -> u8 {
+    match key {
+        SC_MK_CONTROL_LEFT | SC_MK_CONTROL_RIGHT => 1
+        SC_MK_ALT_LEFT | SC_MK_ALT_RIGHT => 2
+        SC_MK_SHIFT_LEFT | SC_MK_SHIFT_RIGHT => 4
+        SC_MK_META_LEFT | SC_MK_META_RIGHT => 8
+        _ => 0
+    }
+}
+
+priv fn sc_modifier_key_slot_text(key: str) -> u8 {
+    match key {
+        "ControlLeft" => SC_MK_CONTROL_LEFT
+        "ControlRight" => SC_MK_CONTROL_RIGHT
+        "AltLeft" => SC_MK_ALT_LEFT
+        "AltRight" => SC_MK_ALT_RIGHT
+        "ShiftLeft" => SC_MK_SHIFT_LEFT
+        "ShiftRight" => SC_MK_SHIFT_RIGHT
+        "MetaLeft" => SC_MK_META_LEFT
+        "MetaRight" => SC_MK_META_RIGHT
+        "Fn" => SC_MK_FN
+        _ => SC_SLOT_INVALID
+    }
+}
+
+priv fn sc_is_modifier_key(key: str) -> bool {
+    sc_modifier_key_slot_text(key) != SC_SLOT_INVALID
+}
+
+// Display name for a non-modifier key (HOT-6). Modifier keys use KeyNames
+// directly because their names depend on the system table.
+priv fn sc_key_display_text(key: str, enter_text: str, backspace_text: str) -> str {
+    let named = match key {
+        "Enter" => enter_text
+        "Tab" => "Tab"
+        "Space" => "Space"
+        "Backspace" => backspace_text
+        "Escape" => "Escape"
+        "CapsLock" => "Caps Lock"
+        "Home" => "Home"
+        "End" => "End"
+        "PageUp" => "Page Up"
+        "PageDown" => "Page Down"
+        "ArrowLeft" => "←"
+        "ArrowRight" => "→"
+        "ArrowDown" => "↓"
+        "ArrowUp" => "↑"
+        "Equal" => "="
+        "Minus" => "-"
+        "BracketLeft" => "["
+        "BracketRight" => "]"
+        "Quote" => "'"
+        "Semicolon" => ";"
+        "Backslash" => "\\"
+        "Comma" => ","
+        "Slash" => "/"
+        "Period" => "."
+        "Backquote" => "`"
+        _ => ""
+    }
+    if !named.is_empty() { return named.clone() }
+    if key.len() == 4 && std.text.starts_with(key, "Key") && std.text.is_ascii_upper(key.byte(3)) {
+        return key[3..4].clone()
+    }
+    if key.len() == 6 && std.text.starts_with(key, "Digit") && std.text.is_ascii_digit(key.byte(5)) {
+        return key[5..6].clone()
+    }
+    if key.len() >= 2 && key.byte(0) == 'F' {
+        let rest = key[1..key.len()]
+        let digits = true
+        let i: u64 = 0
+        while i < rest.len() {
+            if !std.text.is_ascii_digit(rest.byte(i)) { digits = false }
+            i += 1
+        }
+        if digits && rest.byte(0) != '0' {
+            let n = std.text.parse_u64(rest) ?? 0
+            if n >= 1 && n <= 12 { return key.clone() }
+        }
+    }
+    "Key ${key}"
+}
+
+// First HOT-4 rule broken by a key and modifier bit set, or zero when valid.
+priv fn sc_validate_text(text: str, modifiers: u8) -> u8 {
+    if text == "Escape" { return SC_ERR_ESCAPE }
+    if text == "Unidentified" { return SC_ERR_UNIDENTIFIED }
+    if sc_is_modifier_key(text) {
+        if modifiers == 0 { return SC_ERR_OK }
+        return SC_ERR_MODIFIER_COMBO
+    }
+    // Meta, Control, or Alt satisfies a combo; Shift alone does not.
+    if modifiers & 11 != 0 { return SC_ERR_OK }
+    SC_ERR_MISSING
+}
+
+priv fn sc_key_valid_text(text: str) -> bool {
+    if text.is_empty() { return false }
+    let i: u64 = 0
+    while i < text.len() {
+        if !std.text.is_ascii_alnum(text.byte(i)) { return false }
+        i += 1
+    }
+    true
+}
+
+priv fn sc_validation_display(code: u8) -> str {
+    match code {
+        0 => "Escape is reserved for cancelling"
+        1 => "a combo needs the control, alt, or meta modifier"
+        2 => "Unidentified key cannot be used as a shortcut"
+        3 => "a modifier key cannot be combined with other modifiers"
+        _ => ""
+    }
+}
+
+// Scalar key queries: 0 validate, 1 modifier slot, 2 lone-modifier slot,
+// 3 valid W3C key code.
+@export("onda_sc_query")
+pub fn sc_query(op: u8, key: [u8], modifiers: u8) -> u8 {
+    let text = std.text.from_utf8_slice(key) ?? return if op == 0 { SC_ERR_UNIDENTIFIED } else { 0 }
+    if op == 0 { return sc_validate_text(text, modifiers) }
+    if op == 3 { return if sc_key_valid_text(text) { 1 } else { 0 } }
+    let slot = sc_modifier_key_slot_text(text)
+    if op == 1 { return slot }
+    if op == 2 && modifiers == 0 { return slot }
+    SC_SLOT_INVALID
+}
+
+// Text exports: 0 key display (code, enter, backspace), 1-6 preset detail
+// (alt, meta) in the system's key names (ONB-7).
+@export("onda_sc_text")
+pub fn sc_text(op: u8, a: [u8], b: [u8], c: [u8], mut out: [u8]) -> u64 {
+    if op == 0 {
+        let code = std.text.from_utf8_slice(a) ?? return 0
+        let enter = std.text.from_utf8_slice(b) ?? return 0
+        let backspace = std.text.from_utf8_slice(c) ?? return 0
+        return sc_write(sc_key_display_text(code, enter, backspace), mut out)
+    }
+    if op >= 12 {
+        let text = if op <= 15 {
+            sc_validation_display(op - 12)
+        } else if op == 16 {
+            "malformed hotkey setting"
+        } else if op >= 17 && op <= 20 {
+            let detail = sc_validation_display(op - 17)
+            "invalid hotkey setting: ${detail}"
+        } else {
+            ""
+        }
+        return sc_write(text, mut out)
+    }
+    let alt = std.text.from_utf8_slice(a) ?? return 0
+    let meta = std.text.from_utf8_slice(b) ?? return 0
+    let text = match op {
+        1 => "Works without Typing Access. Alfred, Raycast, and ChatGPT default to it too."
+        2 => "The ${alt} key right of the space bar. Left ${alt} works as usual."
+        3 => "The fn or 🌐 key. Some third-party keyboards don't send it."
+        4 => "The default. GNOME and KDE leave it unassigned."
+        5 => "${alt} and ${meta} sit side by side, left of the space bar."
+        6 => "A spare for when another app already uses the other two."
+        _ => ""
+    }
+    sc_write(text, mut out)
+}
+
+@export("onda_sc_modifier_key_bit")
+pub fn sc_modifier_key_bit(key: u8) -> u8 { sc_modifier_bit(key) }
+
+// HeldModifiers packed as modifier bits 0-3 plus fn in bit 4.
+@export("onda_sc_held_only")
+pub fn sc_held_only(key: u8) -> u8 {
+    if key == SC_MK_FN { return 16 }
+    sc_modifier_bit(key)
+}
+
+@export("onda_sc_held_contains")
+pub fn sc_held_contains(key: u8, modifiers: u8, fn_key: bool) -> bool {
+    if key == SC_MK_FN { return fn_key }
+    modifiers & sc_modifier_bit(key) != 0
+}
+
+test "shortcut keys reject junk and display W3C names" {
+    assert sc_modifier_key_slot_text("AltRight") == SC_MK_ALT_RIGHT
+    assert sc_modifier_key_slot_text("Fn") == SC_MK_FN
+    assert sc_modifier_key_slot_text("Space") == SC_SLOT_INVALID
+    let out: [u8; 64] = [0u8; 64]
+    let n = sc_text(0, "Enter", "Return", "Delete", mut out)
+    assert (std.text.from_utf8_slice(out[0..n - 1]) ?? "") == "Return"
+    let m = sc_text(0, "KeyZ", "Return", "Delete", mut out)
+    assert (std.text.from_utf8_slice(out[0..m - 1]) ?? "") == "Z"
+    let k = sc_text(0, "F12", "Return", "Delete", mut out)
+    assert (std.text.from_utf8_slice(out[0..k - 1]) ?? "") == "F12"
+    let f13 = sc_text(0, "F13", "Return", "Delete", mut out)
+    assert (std.text.from_utf8_slice(out[0..f13 - 1]) ?? "") == "Key F13"
+    let f01 = sc_text(0, "F01", "Return", "Delete", mut out)
+    assert (std.text.from_utf8_slice(out[0..f01 - 1]) ?? "") == "Key F01"
+    let arrow = sc_text(0, "ArrowLeft", "Return", "Delete", mut out)
+    assert (std.text.from_utf8_slice(out[0..arrow - 1]) ?? "") == "←"
+    let unknown = sc_text(0, "Numpad1", "Return", "Delete", mut out)
+    assert (std.text.from_utf8_slice(out[0..unknown - 1]) ?? "") == "Key Numpad1"
+    assert sc_query(3, "Space", 0) == 1 && sc_query(3, "Key A", 0) == 0
+    let display = sc_text(12, "", "", "", mut out)
+    assert (std.text.from_utf8_slice(out[0..display - 1]) ?? "") ==
+        "Escape is reserved for cancelling"
+    let setting = sc_text(17, "", "", "", mut out)
+    assert (std.text.from_utf8_slice(out[0..setting - 1]) ?? "") ==
+        "invalid hotkey setting: Escape is reserved for cancelling"
+}
+
+test "shortcut validation enforces escape, unidentified, lone modifiers and required modifiers" {
+    assert sc_query(0, "KeyA", 0) == SC_ERR_MISSING
+    assert sc_query(0, "KeyA", 4) == SC_ERR_MISSING
+    assert sc_query(0, "Escape", 2) == SC_ERR_ESCAPE
+    assert sc_query(0, "Escape", 0) == SC_ERR_ESCAPE
+    assert sc_query(0, "KeyA", 8) == SC_ERR_OK
+    assert sc_query(0, "F5", 1) == SC_ERR_OK
+    assert sc_query(0, "KeyD", 6) == SC_ERR_OK
+    assert sc_query(0, "AltRight", 0) == SC_ERR_OK
+    assert sc_query(0, "Fn", 0) == SC_ERR_OK
+    assert sc_query(0, "AltRight", 4) == SC_ERR_MODIFIER_COMBO
+    assert sc_query(0, "AltRight", 8) == SC_ERR_MODIFIER_COMBO
+    assert sc_query(0, "Unidentified", 8) == SC_ERR_UNIDENTIFIED
+    assert sc_query(0, "Unidentified", 0) == SC_ERR_UNIDENTIFIED
+    assert sc_query(2, "AltRight", 0) == SC_MK_ALT_RIGHT
+    assert sc_query(2, "AltRight", 2) == SC_SLOT_INVALID
+    assert sc_query(2, "Space", 0) == SC_SLOT_INVALID
+}
+
+test "modifier keys map to families and fn stays separate" {
+    assert sc_modifier_key_bit(SC_MK_CONTROL_LEFT) == 1 && sc_modifier_key_bit(SC_MK_CONTROL_RIGHT) == 1
+    assert sc_modifier_key_bit(SC_MK_ALT_LEFT) == 2 && sc_modifier_key_bit(SC_MK_ALT_RIGHT) == 2
+    assert sc_modifier_key_bit(SC_MK_SHIFT_LEFT) == 4 && sc_modifier_key_bit(SC_MK_SHIFT_RIGHT) == 4
+    assert sc_modifier_key_bit(SC_MK_META_LEFT) == 8 && sc_modifier_key_bit(SC_MK_META_RIGHT) == 8
+    assert sc_modifier_key_bit(SC_MK_FN) == 0
+    assert sc_held_only(SC_MK_ALT_RIGHT) == 2 && sc_held_only(SC_MK_FN) == 16
+    assert sc_held_contains(SC_MK_FN, 0, true) && !sc_held_contains(SC_MK_FN, 8, false)
+    assert sc_held_contains(SC_MK_ALT_LEFT, 2, false) && !sc_held_contains(SC_MK_ALT_LEFT, 8, false)
+}
+
+test "preset details spell the platforms modifier names" {
+    let out: [u8; 256] = [0u8; 256]
+    let n = sc_text(1, "Alt", "Super", "", mut out)
+    assert (std.text.from_utf8_slice(out[0..n - 1]) ?? "") ==
+        "Works without Typing Access. Alfred, Raycast, and ChatGPT default to it too."
+    let m = sc_text(2, "Alt", "Super", "", mut out)
+    assert (std.text.from_utf8_slice(out[0..m - 1]) ?? "") ==
+        "The Alt key right of the space bar. Left Alt works as usual."
+    let k = sc_text(5, "Alt", "Super", "", mut out)
+    assert (std.text.from_utf8_slice(out[0..k - 1]) ?? "") ==
+        "Alt and Super sit side by side, left of the space bar."
+}

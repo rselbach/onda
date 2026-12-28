@@ -7,6 +7,7 @@ use std::fmt;
 use serde::{Deserialize, Serialize, Serializer};
 
 use super::key_names::KeyNames;
+use crate::blood::shortcut_full as sc;
 use crate::platform::Platform;
 
 /// A key identified by its W3C `KeyboardEvent.code` name (HOT-1), such as
@@ -30,10 +31,7 @@ impl KeyCode {
     /// Parses a W3C `KeyboardEvent.code` name, or returns `None` when `code`
     /// is empty or contains anything but ASCII letters and digits.
     pub fn parse(code: &str) -> Option<Self> {
-        if code.is_empty() || !code.bytes().all(|b| b.is_ascii_alphanumeric()) {
-            return None;
-        }
-        Some(Self(Cow::Owned(code.to_owned())))
+        (sc::query(3, code, 0) != 0).then(|| Self(Cow::Owned(code.to_owned())))
     }
 
     /// The W3C code name.
@@ -45,33 +43,10 @@ impl KeyCode {
     /// named keys spelled out the way `names` spells them, arrows and
     /// punctuation as glyphs, and `Key <code>` for anything unknown.
     pub fn display_name(&self, names: &KeyNames) -> String {
-        if let Some(name) = named_key(self.as_str(), names) {
-            return name.to_owned();
-        }
         if let Some(modifier) = ModifierKey::from_code(self.as_str()) {
             return names.modifier_key(modifier).to_owned();
         }
-        let code = self.as_str();
-        if let Some(rest) = code.strip_prefix("Key")
-            && rest.len() == 1
-            && rest.bytes().all(|b| b.is_ascii_uppercase())
-        {
-            return rest.to_owned();
-        }
-        if let Some(rest) = code.strip_prefix("Digit")
-            && rest.len() == 1
-            && rest.bytes().all(|b| b.is_ascii_digit())
-        {
-            return rest.to_owned();
-        }
-        if let Some(rest) = code.strip_prefix('F')
-            && let Ok(n) = rest.parse::<u8>()
-            && (1..=12).contains(&n)
-            && !rest.starts_with('0')
-        {
-            return code.to_owned();
-        }
-        format!("Key {code}")
+        sc::text(0, self.as_str(), names.enter, names.backspace)
     }
 }
 
@@ -85,40 +60,6 @@ impl From<ModifierKey> for KeyCode {
     fn from(key: ModifierKey) -> Self {
         Self(Cow::Borrowed(key.code()))
     }
-}
-
-// display names for named keys and punctuation, keyed by W3C code (HOT-6).
-// `Enter` and `Backspace` are the two a Mac keyboard labels differently.
-fn named_key(code: &str, names: &KeyNames) -> Option<&'static str> {
-    let name = match code {
-        "Enter" => names.enter,
-        "Tab" => "Tab",
-        "Space" => "Space",
-        "Backspace" => names.backspace,
-        "Escape" => "Escape",
-        "CapsLock" => "Caps Lock",
-        "Home" => "Home",
-        "End" => "End",
-        "PageUp" => "Page Up",
-        "PageDown" => "Page Down",
-        "ArrowLeft" => "←",
-        "ArrowRight" => "→",
-        "ArrowDown" => "↓",
-        "ArrowUp" => "↑",
-        "Equal" => "=",
-        "Minus" => "-",
-        "BracketLeft" => "[",
-        "BracketRight" => "]",
-        "Quote" => "'",
-        "Semicolon" => ";",
-        "Backslash" => "\\",
-        "Comma" => ",",
-        "Slash" => "/",
-        "Period" => ".",
-        "Backquote" => "`",
-        _ => return None,
-    };
-    Some(name)
 }
 
 /// One member of a shortcut's modifier set (HOT-1).
@@ -140,12 +81,7 @@ impl Modifier {
 
     /// The settings name: `control`, `alt`, `shift`, or `meta`.
     pub fn name(self) -> &'static str {
-        match self {
-            Self::Control => "control",
-            Self::Alt => "alt",
-            Self::Shift => "shift",
-            Self::Meta => "meta",
-        }
+        ["control", "alt", "shift", "meta"][self as usize]
     }
 
     /// Parses a settings name.
@@ -154,12 +90,11 @@ impl Modifier {
     }
 
     const fn bit(self) -> u8 {
-        match self {
-            Self::Control => 1,
-            Self::Alt => 1 << 1,
-            Self::Shift => 1 << 2,
-            Self::Meta => 1 << 3,
-        }
+        1 << self as u8
+    }
+
+    fn from_bit(bit: u8) -> Option<Self> {
+        Self::ALL.into_iter().find(|m| m.bit() == bit)
     }
 }
 
@@ -240,34 +175,28 @@ impl ModifierKey {
 
     /// The W3C `KeyboardEvent.code` name.
     pub fn code(self) -> &'static str {
-        match self {
-            Self::ControlLeft => "ControlLeft",
-            Self::ControlRight => "ControlRight",
-            Self::AltLeft => "AltLeft",
-            Self::AltRight => "AltRight",
-            Self::ShiftLeft => "ShiftLeft",
-            Self::ShiftRight => "ShiftRight",
-            Self::MetaLeft => "MetaLeft",
-            Self::MetaRight => "MetaRight",
-            Self::Fn => "Fn",
-        }
+        [
+            "ControlLeft",
+            "ControlRight",
+            "AltLeft",
+            "AltRight",
+            "ShiftLeft",
+            "ShiftRight",
+            "MetaLeft",
+            "MetaRight",
+            "Fn",
+        ][self as usize]
     }
 
     /// The lone-modifier key with W3C code `code`, if any.
     pub fn from_code(code: &str) -> Option<Self> {
-        Self::ALL.into_iter().find(|k| k.code() == code)
+        Self::ALL.get(sc::query(1, code, 0) as usize).copied()
     }
 
     /// The modifier family both sides share, or `None` for Fn, which has no
     /// combo modifier.
     pub fn modifier(self) -> Option<Modifier> {
-        match self {
-            Self::ControlLeft | Self::ControlRight => Some(Modifier::Control),
-            Self::AltLeft | Self::AltRight => Some(Modifier::Alt),
-            Self::ShiftLeft | Self::ShiftRight => Some(Modifier::Shift),
-            Self::MetaLeft | Self::MetaRight => Some(Modifier::Meta),
-            Self::Fn => None,
-        }
+        Modifier::from_bit(sc::onda_sc_modifier_key_bit(self as u8))
     }
 }
 
@@ -303,14 +232,7 @@ impl fmt::Display for ValidationError {
     /// For logs and errors about a stored value, in the settings file's
     /// own modifier names. Copy for the user is [`Self::message`].
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.write_str(match self {
-            Self::EscapeReserved => "Escape is reserved for cancelling",
-            Self::MissingRequiredModifier => "a combo needs the control, alt, or meta modifier",
-            Self::UnidentifiedKey => "Unidentified key cannot be used as a shortcut",
-            Self::ModifierKeyWithModifiers => {
-                "a modifier key cannot be combined with other modifiers"
-            }
-        })
+        f.write_str(&sc::text(12 + *self as u8, "", "", ""))
     }
 }
 
@@ -331,33 +253,35 @@ impl Shortcut {
     /// `⌥ Space`, the default on macOS (HOT-2).
     pub const OPTION_SPACE: Self = Self {
         key: KeyCode::SPACE,
-        modifiers: ModifierSet::EMPTY.with(Modifier::Alt),
+        modifiers: ModifierSet(Modifier::Alt.bit()),
     };
     /// Ctrl+Alt+Space, the default on Linux, where GNOME opens the window
     /// menu on Alt+Space (HOT-2).
     pub const CONTROL_ALT_SPACE: Self = Self {
         key: KeyCode::SPACE,
-        modifiers: ModifierSet::EMPTY
-            .with(Modifier::Control)
-            .with(Modifier::Alt),
+        modifiers: ModifierSet(Modifier::Control.bit() | Modifier::Alt.bit()),
     };
     /// Alt+Super+Space, a Linux preset (ONB-7).
     pub const ALT_SUPER_SPACE: Self = Self {
         key: KeyCode::SPACE,
-        modifiers: ModifierSet::EMPTY.with(Modifier::Alt).with(Modifier::Meta),
+        modifiers: ModifierSet(Modifier::Alt.bit() | Modifier::Meta.bit()),
     };
     /// Ctrl+Super+Space, a Linux preset (ONB-7).
     pub const CONTROL_SUPER_SPACE: Self = Self {
         key: KeyCode::SPACE,
-        modifiers: ModifierSet::EMPTY
-            .with(Modifier::Control)
-            .with(Modifier::Meta),
+        modifiers: ModifierSet(Modifier::Control.bit() | Modifier::Meta.bit()),
     };
 
     /// Builds a shortcut, or reports the first HOT-4 rule it breaks.
     pub fn new(key: KeyCode, modifiers: ModifierSet) -> Result<Self, ValidationError> {
-        validate(&key, modifiers)?;
-        Ok(Self { key, modifiers })
+        let err = match sc::query(0, key.as_str(), modifiers.0) {
+            1 => ValidationError::EscapeReserved,
+            2 => ValidationError::MissingRequiredModifier,
+            3 => ValidationError::UnidentifiedKey,
+            4 => ValidationError::ModifierKeyWithModifiers,
+            _ => return Ok(Self { key, modifiers }),
+        };
+        Err(err)
     }
 
     /// A lone-modifier shortcut, which is always valid (HOT-3, HOT-4).
@@ -380,10 +304,9 @@ impl Shortcut {
 
     /// The modifier key when this is a lone-modifier shortcut.
     pub fn lone_modifier(&self) -> Option<ModifierKey> {
-        if !self.modifiers.is_empty() {
-            return None;
-        }
-        ModifierKey::from_code(self.key.as_str())
+        ModifierKey::ALL
+            .get(sc::query(2, self.key.as_str(), self.modifiers.0) as usize)
+            .copied()
     }
 
     /// Whether this is a lone-modifier shortcut.
@@ -452,27 +375,6 @@ impl Shortcut {
     }
 }
 
-fn validate(key: &KeyCode, modifiers: ModifierSet) -> Result<(), ValidationError> {
-    if *key == KeyCode::ESCAPE {
-        return Err(ValidationError::EscapeReserved);
-    }
-    if *key == KeyCode::UNIDENTIFIED {
-        return Err(ValidationError::UnidentifiedKey);
-    }
-    if ModifierKey::from_code(key.as_str()).is_some() {
-        return if modifiers.is_empty() {
-            Ok(())
-        } else {
-            Err(ValidationError::ModifierKeyWithModifiers)
-        };
-    }
-    let required = [Modifier::Meta, Modifier::Control, Modifier::Alt];
-    if required.into_iter().any(|m| modifiers.contains(m)) {
-        return Ok(());
-    }
-    Err(ValidationError::MissingRequiredModifier)
-}
-
 /// Why a stored shortcut could not be read (SET-2).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ShortcutSettingError {
@@ -496,10 +398,11 @@ impl ShortcutSettingError {
 
 impl fmt::Display for ShortcutSettingError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        match self {
-            Self::Malformed => f.write_str("malformed hotkey setting"),
-            Self::Invalid(err) => write!(f, "invalid hotkey setting: {err}"),
-        }
+        let op = match self {
+            Self::Malformed => 16,
+            Self::Invalid(err) => 17 + *err as u8,
+        };
+        f.write_str(&sc::text(op, "", "", ""))
     }
 }
 
@@ -528,30 +431,22 @@ pub struct HeldModifiers {
 
 impl HeldModifiers {
     /// Nothing held.
-    pub const NONE: Self = Self {
-        modifiers: ModifierSet::EMPTY,
-        fn_key: false,
-    };
+    pub const NONE: Self = Self::new(ModifierSet::EMPTY, false);
 
     /// The held set from an event's modifier flags.
-    pub fn new(modifiers: ModifierSet, fn_key: bool) -> Self {
+    pub const fn new(modifiers: ModifierSet, fn_key: bool) -> Self {
         Self { modifiers, fn_key }
     }
 
     /// Exactly `key`'s family held and nothing else.
     pub fn only(key: ModifierKey) -> Self {
-        match key.modifier() {
-            Some(m) => Self::new(ModifierSet::EMPTY.with(m), false),
-            None => Self::new(ModifierSet::EMPTY, true),
-        }
+        let bits = sc::onda_sc_held_only(key as u8);
+        Self::new(ModifierSet(bits & 15), bits & 16 != 0)
     }
 
     /// Whether `key`'s family flag is held. Both sides share one flag.
     pub fn contains(self, key: ModifierKey) -> bool {
-        match key.modifier() {
-            Some(m) => self.modifiers.contains(m),
-            None => self.fn_key,
-        }
+        sc::onda_sc_held_contains(key as u8, self.modifiers.0, self.fn_key)
     }
 
     /// Whether nothing is held.

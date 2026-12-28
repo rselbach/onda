@@ -17,6 +17,16 @@ pub struct ModifierNames {
     pub right_key: &'static str,
 }
 
+impl ModifierNames {
+    const fn new(label: &'static str, key: &'static str, right_key: &'static str) -> Self {
+        Self {
+            label,
+            key,
+            right_key,
+        }
+    }
+}
+
 /// A system's names for keys, and the copy that spells those names out.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct KeyNames {
@@ -49,26 +59,10 @@ pub struct KeyNames {
 impl KeyNames {
     /// macOS: modifier glyphs, then a space, then the key (`⌃⌥ Space`).
     pub const MACOS: Self = Self {
-        control: ModifierNames {
-            label: "⌃",
-            key: "Control",
-            right_key: "Right Control",
-        },
-        alt: ModifierNames {
-            label: "⌥",
-            key: "Option",
-            right_key: "Right Option",
-        },
-        shift: ModifierNames {
-            label: "⇧",
-            key: "Shift",
-            right_key: "Right Shift",
-        },
-        meta: ModifierNames {
-            label: "⌘",
-            key: "Command",
-            right_key: "Right Command",
-        },
+        control: ModifierNames::new("⌃", "Control", "Right Control"),
+        alt: ModifierNames::new("⌥", "Option", "Right Option"),
+        shift: ModifierNames::new("⇧", "Shift", "Right Shift"),
+        meta: ModifierNames::new("⌘", "Command", "Right Command"),
         modifier_separator: "",
         key_separator: " ",
         enter: "Return",
@@ -84,26 +78,10 @@ impl KeyNames {
     /// A Linux desktop: names joined with `+` (`Ctrl+Alt+Space`). Its copy
     /// offers no lone modifier, which a Linux desktop cannot register.
     pub const LINUX: Self = Self {
-        control: ModifierNames {
-            label: "Ctrl",
-            key: "Ctrl",
-            right_key: "Right Ctrl",
-        },
-        alt: ModifierNames {
-            label: "Alt",
-            key: "Alt",
-            right_key: "Right Alt",
-        },
-        shift: ModifierNames {
-            label: "Shift",
-            key: "Shift",
-            right_key: "Right Shift",
-        },
-        meta: ModifierNames {
-            label: "Super",
-            key: "Super",
-            right_key: "Right Super",
-        },
+        control: ModifierNames::new("Ctrl", "Ctrl", "Right Ctrl"),
+        alt: ModifierNames::new("Alt", "Alt", "Right Alt"),
+        shift: ModifierNames::new("Shift", "Shift", "Right Shift"),
+        meta: ModifierNames::new("Super", "Super", "Right Super"),
         modifier_separator: "+",
         key_separator: "+",
         enter: "Enter",
@@ -117,28 +95,24 @@ impl KeyNames {
 
     /// The names of `modifier`.
     pub fn modifier(&self, modifier: Modifier) -> &ModifierNames {
-        match modifier {
-            Modifier::Control => &self.control,
-            Modifier::Alt => &self.alt,
-            Modifier::Shift => &self.shift,
-            Modifier::Meta => &self.meta,
-        }
+        [&self.control, &self.alt, &self.shift, &self.meta][modifier as usize]
     }
 
     /// The name of a modifier key on its own (HOT-6), e.g. `Right Option`.
     /// Fn has one name everywhere.
     pub fn modifier_key(&self, key: ModifierKey) -> &'static str {
-        match key {
-            ModifierKey::ControlLeft => self.control.key,
-            ModifierKey::ControlRight => self.control.right_key,
-            ModifierKey::AltLeft => self.alt.key,
-            ModifierKey::AltRight => self.alt.right_key,
-            ModifierKey::ShiftLeft => self.shift.key,
-            ModifierKey::ShiftRight => self.shift.right_key,
-            ModifierKey::MetaLeft => self.meta.key,
-            ModifierKey::MetaRight => self.meta.right_key,
-            ModifierKey::Fn => "Fn",
-        }
+        let names = [
+            self.control.key,
+            self.control.right_key,
+            self.alt.key,
+            self.alt.right_key,
+            self.shift.key,
+            self.shift.right_key,
+            self.meta.key,
+            self.meta.right_key,
+            "Fn",
+        ];
+        names[crate::blood::shortcut_full::query(1, key.code(), 0) as usize]
     }
 }
 

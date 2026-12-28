@@ -53,26 +53,7 @@ impl HotkeyPreset {
     /// The detail text under the preset's keycaps, in the system's key
     /// names.
     pub fn detail(self, names: &KeyNames) -> String {
-        match self {
-            Self::OptionSpace => {
-                "Works without Typing Access. Alfred, Raycast, and ChatGPT default to it too."
-                    .to_owned()
-            }
-            Self::RightOption => format!(
-                "The {alt} key right of the space bar. Left {alt} works as usual.",
-                alt = names.alt.key
-            ),
-            Self::Fn => "The fn or 🌐 key. Some third-party keyboards don't send it.".to_owned(),
-            Self::ControlAltSpace => "The default. GNOME and KDE leave it unassigned.".to_owned(),
-            Self::AltSuperSpace => format!(
-                "{alt} and {meta} sit side by side, left of the space bar.",
-                alt = names.alt.key,
-                meta = names.meta.key
-            ),
-            Self::ControlSuperSpace => {
-                "A spare for when another app already uses the other two.".to_owned()
-            }
-        }
+        crate::blood::shortcut_full::text(self as u8 + 1, names.alt.key, names.meta.key, "")
     }
 }
 

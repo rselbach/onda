@@ -2,6 +2,7 @@
 //! Keep these declarations in sync with `blood build --emit-header`.
 pub(crate) mod messages;
 pub(crate) mod model_catalog;
+pub(crate) mod shortcut_full;
 
 use crate::hotkey::{
     FailureMailbox, LoneModifierGesture, PressRouter, RegistrationRetry, ShortcutRecorder,
