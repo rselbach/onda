@@ -611,3 +611,109 @@ unsafe extern "C" {
     ) -> u8;
     pub(crate) safe fn onda_retry_multiplier(retries: u32) -> u32;
 }
+
+unsafe extern "C" {
+    fn onda_prompt_kind(text: *const u8, n: usize, default: *const u8, d: usize) -> u8;
+    fn onda_catalog_slug(raw: *const u8, n: usize, out: *mut u8, len: usize) -> u64;
+    fn onda_catalog_resolve(stored: *const u8, n: usize, out: *mut u8, len: usize) -> u64;
+    fn onda_listing_kind(provider: *const u8, n: usize) -> u8;
+    fn onda_listing_auth(key: *const u8, n: usize, out: *mut u8, len: usize) -> u64;
+    pub(crate) safe fn onda_listing_ok(status: u16) -> bool;
+    fn onda_models_finish(json: *const u8, n: usize, out: *mut u64, len: usize) -> u64;
+    fn onda_settings_caption(
+        enabled: bool,
+        keeps_audio: bool,
+        computer: *const u8,
+        n: usize,
+        excludes: bool,
+        out: *mut u8,
+        len: usize,
+    ) -> u64;
+    fn onda_clear_title(count: u64, out: *mut u8, len: usize) -> u64;
+    pub(crate) safe fn onda_recent_limit(enabled: bool, limit: u64) -> u64;
+    fn onda_recent_text(transcript: *const u8, n: usize, out: *mut u8, len: usize) -> u64;
+    fn onda_recent_app_span(app: *const u8, n: usize, span: *mut u64, len: usize) -> bool;
+}
+
+pub(crate) fn prompt_kind(text: &str, default: &str) -> u8 {
+    // SAFETY: Both UTF-8 strings are live and read only for this call.
+    unsafe { onda_prompt_kind(text.as_ptr(), text.len(), default.as_ptr(), default.len()) }
+}
+
+pub(crate) fn catalog_slug(raw: &str) -> Option<String> {
+    // SAFETY: The input is borrowed and the output has separate storage.
+    render(raw.len() + 1, |out| unsafe {
+        onda_catalog_slug(raw.as_ptr(), raw.len(), out.as_mut_ptr(), out.len())
+    })
+}
+
+pub(crate) fn catalog_resolve(stored: &str) -> Option<String> {
+    // SAFETY: The input is borrowed and the output has separate storage.
+    render(stored.len() + 1, |out| unsafe {
+        onda_catalog_resolve(stored.as_ptr(), stored.len(), out.as_mut_ptr(), out.len())
+    })
+}
+
+pub(crate) fn listing_kind(provider: &str) -> u8 {
+    // SAFETY: The provider id is borrowed for this call only.
+    unsafe { onda_listing_kind(provider.as_ptr(), provider.len()) }
+}
+
+pub(crate) fn listing_auth(key: &str) -> String {
+    // SAFETY: The key is borrowed and the output has separate storage.
+    render(key.len() + 8, |out| unsafe {
+        onda_listing_auth(key.as_ptr(), key.len(), out.as_mut_ptr(), out.len())
+    })
+    .unwrap_or_default()
+}
+
+pub(crate) fn models_finish(json: &[u8], order: &mut [u64]) -> u64 {
+    // SAFETY: Both buffers are borrowed for this synchronous call.
+    unsafe { onda_models_finish(json.as_ptr(), json.len(), order.as_mut_ptr(), order.len()) }
+}
+
+pub(crate) fn settings_caption(
+    enabled: bool,
+    keeps_audio: bool,
+    computer: &str,
+    excludes: bool,
+) -> String {
+    // SAFETY: The computer term is borrowed and the output has separate storage.
+    render(computer.len() + 128, |out| unsafe {
+        onda_settings_caption(
+            enabled,
+            keeps_audio,
+            computer.as_ptr(),
+            computer.len(),
+            excludes,
+            out.as_mut_ptr(),
+            out.len(),
+        )
+    })
+    .unwrap_or_default()
+}
+
+pub(crate) fn clear_title(count: usize) -> String {
+    // SAFETY: The output slice is exclusively borrowed for this call.
+    render(64, |out| unsafe {
+        onda_clear_title(count as u64, out.as_mut_ptr(), out.len())
+    })
+    .unwrap_or_default()
+}
+
+pub(crate) fn recent_text(transcript: &str) -> Option<String> {
+    // SAFETY: The transcript is borrowed and the output has separate storage.
+    render(transcript.len() + 1, |out| unsafe {
+        onda_recent_text(
+            transcript.as_ptr(),
+            transcript.len(),
+            out.as_mut_ptr(),
+            out.len(),
+        )
+    })
+}
+
+pub(crate) fn recent_app_span(app: &str, span: &mut [u64; 2]) -> bool {
+    // SAFETY: The app is borrowed and span is exclusively borrowed.
+    unsafe { onda_recent_app_span(app.as_ptr(), app.len(), span.as_mut_ptr(), span.len()) }
+}

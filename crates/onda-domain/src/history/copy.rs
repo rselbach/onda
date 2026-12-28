@@ -32,19 +32,12 @@ pub const KEEP_AUDIO_TOGGLE: &str = "Keep audio recordings";
 /// Caption under the History settings bar (HIS-18). It promises backup
 /// exclusion only where the platform provides it.
 pub fn settings_caption(history_enabled: bool, keeps_audio: bool, platform: Platform) -> String {
-    if !history_enabled {
-        return "New dictations aren't saved. Saved transcripts stay until they expire or you delete them.".to_owned();
-    }
-    let computer = platform.computer_term;
-    let backups = match platform.excludes_from_backups {
-        true => " and left out of backups",
-        false => "",
-    };
-    let audio = match keeps_audio {
-        true => " Audio keeps the newest 50 recordings, up to 500 MB.",
-        false => "",
-    };
-    format!("Saved only on this {computer}{backups}.{audio}")
+    crate::blood::settings_caption(
+        history_enabled,
+        keeps_audio,
+        platform.computer_term,
+        platform.excludes_from_backups,
+    )
 }
 
 /// Search field prompt (HIS-19).
@@ -99,7 +92,7 @@ pub struct Confirmation {
 /// (HIS-20). The title is plural even for one entry, as in Jabber.
 pub fn clear_history_confirmation(entry_count: usize) -> Confirmation {
     Confirmation {
-        title: format!("Delete all {entry_count} saved transcripts?"),
+        title: crate::blood::clear_title(entry_count),
         message: "Saved recordings are deleted too. This can't be undone.",
         confirm_label: "Delete All",
     }

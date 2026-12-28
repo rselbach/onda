@@ -79,13 +79,6 @@ pub static LOCAL_MODELS: [CleanupModel; 1] = [CleanupModel::curated(
     "Coot Scribe 0.8B",
 )];
 
-/// Slugs an earlier release offered, mapped to their replacement, so a
-/// catalog update keeps the user's vendor (CLN-21).
-const REPLACED_SLUGS: [(&str, &str); 1] = [(
-    "~google/gemini-flash-latest",
-    "google/gemini-3.1-flash-lite",
-)];
-
 /// The default model, also the `openRouterModel` setting default.
 pub fn default_model() -> &'static CleanupModel {
     &CLEANUP_MODELS[0]
@@ -103,21 +96,16 @@ pub fn model_for_slug(slug: &str) -> Option<&'static CleanupModel> {
 /// typed, and is kept verbatim; a missing or blank value resolves to the
 /// default.
 pub fn resolve_model(stored: Option<&str>) -> CleanupModel {
-    let Some(stored) = stored.map(str::trim).filter(|slug| !slug.is_empty()) else {
+    let Some(slug) = crate::blood::catalog_resolve(stored.unwrap_or_default()) else {
         return default_model().clone();
     };
-    let slug = REPLACED_SLUGS
-        .iter()
-        .find(|(old, _)| *old == stored)
-        .map_or(stored, |(_, new)| *new);
-    model_for_slug(slug).map_or_else(|| CleanupModel::custom(slug), Clone::clone)
+    model_for_slug(&slug).map_or_else(|| CleanupModel::custom(slug), Clone::clone)
 }
 
 /// A typed custom model slug, trimmed; `None` when blank or when it holds
 /// whitespace, which no provider slug does.
 pub fn custom_model_slug(raw: &str) -> Option<String> {
-    let slug = raw.trim();
-    (!slug.is_empty() && !slug.contains(char::is_whitespace)).then(|| slug.to_owned())
+    crate::blood::catalog_slug(raw)
 }
 
 #[cfg(test)]

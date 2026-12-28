@@ -78,10 +78,11 @@ impl CleanupPrompt {
     /// The prompt `text` asks for, kept exactly as typed: the default when
     /// it is [`SYSTEM_PROMPT`] to the byte, a custom prompt otherwise.
     pub fn from_text(text: &str) -> Result<Self, BlankPrompt> {
-        if text.trim().is_empty() {
-            return Err(BlankPrompt);
+        match crate::blood::prompt_kind(text, SYSTEM_PROMPT) {
+            0 => Err(BlankPrompt),
+            1 => Ok(Self(None)),
+            _ => Ok(Self(Some(text.to_owned()))),
         }
-        Ok(Self((text != SYSTEM_PROMPT).then(|| text.to_owned())))
     }
 
     /// The instructions to send.

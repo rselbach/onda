@@ -1,0 +1,231 @@
+namespace dictation
+
+// A saved prompt is the default only when it matches byte for byte; blank
+// prompts are refused before they can replace the default.
+@export("onda_prompt_kind")
+pub fn prompt_kind(text: [u8], default: [u8]) -> u8 {
+    let value = std.text.from_utf8_slice(text) ?? return 0
+    let base = std.text.from_utf8_slice(default) ?? return 0
+    if value.trim().is_empty() { return 0 }
+    if value == base { 1 } else { 2 }
+}
+
+@export("onda_catalog_slug")
+pub fn custom_slug(raw: [u8], mut out: [u8]) -> u64 {
+    let text = std.text.from_utf8_slice(raw) ?? return 0
+    let slug = text.trim()
+    if slug.is_empty() { return 0 }
+    for c in slug.chars() {
+        if std.text.is_whitespace(c) { return 0 }
+    }
+    write(slug, mut out)
+}
+
+// Missing or blank stored slugs resolve to the default. A replaced catalog
+// slug maps to its successor; every other slug stays as typed.
+@export("onda_catalog_resolve")
+pub fn resolve_slug(stored: [u8], mut out: [u8]) -> u64 {
+    let text = std.text.from_utf8_slice(stored) ?? return 0
+    let slug = text.trim()
+    if slug.is_empty() { return 0 }
+    let mapped = if slug == "~google/gemini-flash-latest" {
+        "google/gemini-3.1-flash-lite"
+    } else { slug }
+    write(mapped, mut out)
+}
+
+// 0 = no model listing, 1 = public listing, 2 = listing needs a key.
+@export("onda_listing_kind")
+pub fn listing_kind(provider: [u8]) -> u8 {
+    let name = std.text.from_utf8_slice(provider) ?? return 0
+    match name {
+        "openrouter" => 1,
+        "fireworks" | "deepseek" => 2,
+        _ => 0,
+    }
+}
+
+@export("onda_listing_auth")
+pub fn listing_auth(key: [u8], mut out: [u8]) -> u64 {
+    let secret = std.text.from_utf8_slice(key) ?? return 0
+    write("Bearer ${secret}", mut out)
+}
+
+@export("onda_listing_ok")
+pub fn listing_ok(status: u16) -> bool {
+    status >= 200 && status < 300
+}
+
+@derive(std.Json)
+priv struct ModelKey { slug: str, name: str }
+
+priv struct OrderedModel {
+    index: u64
+    name: str
+}
+
+priv fn name_order(a: OrderedModel, b: OrderedModel) -> std.Ordering {
+    let left = std.text.lower(a.name)
+    let right = std.text.lower(b.name)
+    if left < right { std.Ordering.Less }
+    else if left > right { std.Ordering.Greater }
+    else if a.index < b.index { std.Ordering.Less }
+    else if a.index > b.index { std.Ordering.Greater }
+    else { std.Ordering.Equal }
+}
+
+// Returns the kept indices in display order. Repeated slugs keep the first
+// entry, and equal folded names keep their original order.
+@export("onda_models_finish")
+pub fn finish_models(json: [u8], mut out: [u64]) -> u64 {
+    let keys = std.json.decode_bytes<Vec<ModelKey>>(json) ?? return std.u64.MAX
+    let seen = std.Set.new<str>()
+    let kept = Vec.with_capacity<OrderedModel>(keys.len())
+    for i in 0..keys.len() {
+        let slug = keys[i].slug.clone()
+        if !seen.insert(move slug) { continue }
+        kept.push(OrderedModel { index: i, name: keys[i].name.clone() })
+    }
+    if out.len() < kept.len() { return std.u64.MAX }
+    kept.sort_by { a, b => name_order(a, b) }
+    for i in 0..kept.len() { out[i] = kept[i].index }
+    kept.len()
+}
+
+@export("onda_settings_caption")
+pub fn settings_caption(enabled: bool, keeps_audio: bool, computer: [u8], excludes: bool, mut out: [u8]) -> u64 {
+    if !enabled {
+        return write("New dictations aren't saved. Saved transcripts stay until they expire or you delete them.", mut out)
+    }
+    let term = std.text.from_utf8_slice(computer) ?? return 0
+    let caption = "Saved only on this ${term}"
+    if excludes { caption.push(" and left out of backups") }
+    caption.push(".")
+    if keeps_audio { caption.push(" Audio keeps the newest 50 recordings, up to 500 MB.") }
+    write(caption, mut out)
+}
+
+@export("onda_clear_title")
+pub fn clear_title(count: u64, mut out: [u8]) -> u64 {
+    let title = "Delete all "
+    title.push_u64(count)
+    title.push(" saved transcripts?")
+    write(title, mut out)
+}
+
+// History off hides the recent submenu; otherwise the host caps the list.
+@export("onda_recent_limit")
+pub fn recent_limit(enabled: bool, limit: u64) -> u64 {
+    if enabled { limit } else { 0 }
+}
+
+@export("onda_recent_text")
+pub fn recent_text(transcript: [u8], mut out: [u8]) -> u64 {
+    let text = std.text.from_utf8_slice(transcript) ?? return 0
+    let trimmed = text.trim()
+    if trimmed.is_empty() { return 0 }
+    write(trimmed, mut out)
+}
+
+priv fn trim_span(text: str) -> (u64, u64) {
+    let start: u64 = 0
+    let end = text.len()
+    while start < end {
+        let ch = std.text.decode_char(text, start)
+        if !std.text.is_whitespace(ch.c) { break }
+        start += ch.len
+    }
+    while end > start {
+        let at = std.text.char_start_before(text, end)
+        let ch = std.text.decode_char(text, at)
+        if !std.text.is_whitespace(ch.c) { break }
+        end = at
+    }
+    (start, end)
+}
+
+@export("onda_recent_app_span")
+pub fn recent_app_span(app: [u8], mut span: [u64]) -> bool {
+    if span.len() < 2 { return false }
+    let text = std.text.from_utf8_slice(app) ?? return false
+    let (start, end) = trim_span(text)
+    if start == end { return false }
+    span[0] = start
+    span[1] = end
+    true
+}
+
+test "a prompt is blank, the default, or custom" {
+    let base = "You are a voice-to-text dictation cleaner."
+    assert prompt_kind(" \n\t ", base) == 0
+    assert prompt_kind(base, base) == 1
+    assert prompt_kind("  ${base}\n", base) == 2
+    assert prompt_kind("Fix punctuation only.", base) == 2
+}
+
+test "custom slugs trim but reject blank and inner whitespace" {
+    let out: [u8; 64] = [0u8; 64]
+    let n = custom_slug("  meta-llama/llama-3.3-70b-instruct\n", mut out)
+    assert n == 34
+    assert (std.text.from_utf8_slice(out[0..n - 1]) ?? "") == "meta-llama/llama-3.3-70b-instruct"
+    assert custom_slug("   ", mut out) == 0
+    assert custom_slug("greendale community college", mut out) == 0
+}
+
+test "replaced catalog slugs map and blanks resolve to the default" {
+    let out: [u8; 64] = [0u8; 64]
+    let n = resolve_slug("~google/gemini-flash-latest", mut out)
+    assert n == 29
+    assert (std.text.from_utf8_slice(out[0..n - 1]) ?? "") == "google/gemini-3.1-flash-lite"
+    assert resolve_slug("  ", mut out) == 0
+    let m = resolve_slug(" openai/gpt-4o ", mut out)
+    assert (std.text.from_utf8_slice(out[0..m - 1]) ?? "") == "openai/gpt-4o"
+}
+
+test "listing rules identify public, keyed, and fixed providers" {
+    assert listing_kind("openrouter") == 1
+    assert listing_kind("fireworks") == 2
+    assert listing_kind("deepseek") == 2
+    assert listing_kind("local") == 0 && listing_kind("apple-intelligence") == 0
+    assert listing_ok(200) && listing_ok(299)
+    assert !listing_ok(199) && !listing_ok(300)
+    let out: [u8; 32] = [0u8; 32]
+    let n = listing_auth("fw-troy-barnes", mut out)
+    assert (std.text.from_utf8_slice(out[0..n - 1]) ?? "") == "Bearer fw-troy-barnes"
+}
+
+test "finish keeps the first slug and sorts names case-insensitively" {
+    let order: [u64; 4] = [0u64; 4]
+    let n = finish_models(
+        r#"[{"slug":"b/zeta","name":"Zeta"},{"slug":"a/alpha","name":"alpha"},{"slug":"b/zeta","name":"Zeta again"},{"slug":"c/beta","name":"ALPHA"}]"#,
+        mut order,
+    )
+    assert n == 3
+    assert order[0] == 1 && order[1] == 3 && order[2] == 0
+}
+
+test "settings copy promises backup exclusion only where offered" {
+    let out: [u8; 192] = [0u8; 192]
+    let n = settings_caption(false, true, "Mac", true, mut out)
+    assert (std.text.from_utf8_slice(out[0..n - 1]) ?? "") ==
+        "New dictations aren't saved. Saved transcripts stay until they expire or you delete them."
+    let m = settings_caption(true, true, "Mac", true, mut out)
+    assert (std.text.from_utf8_slice(out[0..m - 1]) ?? "") ==
+        "Saved only on this Mac and left out of backups. Audio keeps the newest 50 recordings, up to 500 MB."
+    let k = settings_caption(true, false, "computer", false, mut out)
+    assert (std.text.from_utf8_slice(out[0..k - 1]) ?? "") == "Saved only on this computer."
+}
+
+test "clear title counts entries and recent filters blanks" {
+    let out: [u8; 64] = [0u8; 64]
+    let n = clear_title(12, mut out)
+    assert (std.text.from_utf8_slice(out[0..n - 1]) ?? "") == "Delete all 12 saved transcripts?"
+    assert recent_limit(false, 5) == 0 && recent_limit(true, 5) == 5
+    let m = recent_text("  Troy Barnes\n", mut out)
+    assert (std.text.from_utf8_slice(out[0..m - 1]) ?? "") == "Troy Barnes"
+    assert recent_text(" \n", mut out) == 0
+    let span: [u64; 2] = [0u64; 2]
+    assert recent_app_span("  Greendale Messenger ", mut span)
+    assert span[0] == 2 && span[1] == 21
+    assert !recent_app_span("  ", mut span)
+}

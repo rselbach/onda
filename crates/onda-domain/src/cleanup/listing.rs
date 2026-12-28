@@ -4,7 +4,6 @@
 //! `(status, body)` to [`parse_models_page`], follows `next_page_token`, and
 //! passes the collected models to [`finish_models`].
 
-use std::collections::HashSet;
 use std::fmt;
 
 use serde_json::Value;
@@ -57,24 +56,22 @@ pub fn models_request(
     key: Option<&ApiKey>,
     page_token: Option<&str>,
 ) -> Result<Option<ModelsRequest>, CleanupError> {
-    let request = match provider {
-        CleanupProvider::Local | CleanupProvider::AppleIntelligence => return Ok(None),
-        CleanupProvider::OpenRouter => ModelsRequest {
+    let request = match crate::blood::listing_kind(provider.id()) {
+        0 => return Ok(None),
+        1 => ModelsRequest {
             url: openrouter::MODELS_ENDPOINT.to_owned(),
             headers: Vec::new(),
         },
-        CleanupProvider::DeepSeek => {
+        _ => {
             let key = key.ok_or(CleanupError::MissingKey)?;
+            let url = match provider {
+                CleanupProvider::DeepSeek => deepseek::MODELS_ENDPOINT.to_owned(),
+                CleanupProvider::Fireworks => fireworks::models_url(page_token),
+                _ => return Ok(None),
+            };
             ModelsRequest {
-                url: deepseek::MODELS_ENDPOINT.to_owned(),
-                headers: vec![("Authorization", format!("Bearer {}", key.expose()))],
-            }
-        }
-        CleanupProvider::Fireworks => {
-            let key = key.ok_or(CleanupError::MissingKey)?;
-            ModelsRequest {
-                url: fireworks::models_url(page_token),
-                headers: vec![("Authorization", format!("Bearer {}", key.expose()))],
+                url,
+                headers: vec![("Authorization", crate::blood::listing_auth(key.expose()))],
             }
         }
     };
@@ -98,7 +95,7 @@ pub fn parse_models_page_redacting(
     body: &[u8],
     secret: Option<&str>,
 ) -> Result<ModelsPage, CleanupError> {
-    if !(200..300).contains(&status) {
+    if !crate::blood::onda_listing_ok(status) {
         return Err(CleanupError::Http {
             status,
             message: openrouter::error_message_redacting(body, secret),
@@ -119,13 +116,34 @@ pub fn parse_models_page_redacting(
 
 /// Drops repeated slugs, keeping the first, and sorts by name.
 pub fn finish_models(models: Vec<CleanupModel>) -> Vec<CleanupModel> {
-    let mut seen = HashSet::new();
-    let mut models: Vec<CleanupModel> = models
-        .into_iter()
-        .filter(|model| seen.insert(model.slug.clone()))
+    if models.is_empty() {
+        return Vec::new();
+    }
+    #[derive(serde::Serialize)]
+    struct ModelKey<'a> {
+        slug: &'a str,
+        name: &'a str,
+    }
+    let keys: Vec<ModelKey<'_>> = models
+        .iter()
+        .map(|model| ModelKey {
+            slug: model.slug.as_ref(),
+            name: model.display_name.as_ref(),
+        })
         .collect();
-    models.sort_by_cached_key(|model| model.display_name.to_lowercase());
-    models
+    let Ok(json) = serde_json::to_vec(&keys) else {
+        return Vec::new();
+    };
+    let mut order = vec![0u64; models.len()];
+    let count = crate::blood::models_finish(&json, &mut order);
+    if count > order.len() as u64 {
+        return Vec::new();
+    }
+    let mut slots: Vec<Option<CleanupModel>> = models.into_iter().map(Some).collect();
+    order[..count as usize]
+        .iter()
+        .filter_map(|&index| slots.get_mut(index as usize).and_then(Option::take))
+        .collect()
 }
 
 #[cfg(test)]

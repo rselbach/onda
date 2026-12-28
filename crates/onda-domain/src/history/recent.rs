@@ -25,10 +25,12 @@ impl RecentTranscript {
     /// `<abbreviated date and short time> · <app>` in the user's locale
     /// (HIS-28).
     pub fn subtitle_app(&self) -> Option<&str> {
-        self.app_name
-            .as_deref()
-            .map(str::trim)
-            .filter(|app| !app.is_empty())
+        let app = self.app_name.as_deref()?;
+        let mut span = [0u64; 2];
+        if !crate::blood::recent_app_span(app, &mut span) {
+            return None;
+        }
+        app.get(span[0] as usize..span[1] as usize)
     }
 }
 
@@ -38,25 +40,24 @@ pub fn recent_transcripts(
     entries: &[HistoryEntry],
     history_enabled: bool,
 ) -> Vec<RecentTranscript> {
-    if !history_enabled {
-        return Vec::new();
+    let limit =
+        crate::blood::onda_recent_limit(history_enabled, RECENT_TRANSCRIPT_LIMIT as u64) as usize;
+    let mut recent = Vec::new();
+    for entry in entries {
+        if recent.len() >= limit {
+            break;
+        }
+        let Some(text) = crate::blood::recent_text(&entry.transcript) else {
+            continue;
+        };
+        recent.push(RecentTranscript {
+            id: entry.id,
+            text,
+            timestamp: entry.timestamp,
+            app_name: entry.app_name.clone(),
+        });
     }
-    entries
-        .iter()
-        .filter_map(|entry| {
-            let text = entry.transcript.trim();
-            if text.is_empty() {
-                return None;
-            }
-            Some(RecentTranscript {
-                id: entry.id,
-                text: text.to_owned(),
-                timestamp: entry.timestamp,
-                app_name: entry.app_name.clone(),
-            })
-        })
-        .take(RECENT_TRANSCRIPT_LIMIT)
-        .collect()
+    recent
 }
 
 #[cfg(test)]
