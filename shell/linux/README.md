@@ -149,16 +149,17 @@ shortcuts or keyboard permission prompts. The launcher must find `onda` in PATH.
 The XDG desktop session bus must be available.
 
 Choose **Speech**, then **Download & Use**. Linux offers pinned,
-SHA-256-verified GGUF versions of Parakeet TDT v2, Ultra, Japanese, and Unified
-through transcribe.cpp. Inference uses the CPU. GPU inference is not enabled in
-this shell.
+SHA-256-verified GGUF versions of Parakeet TDT v2, Ultra, Japanese, Unified,
+and Cohere Transcribe 2 Nano through transcribe.cpp. Inference on Linux uses
+the CPU. GPU inference is not enabled in this shell.
 
 Parakeet Unified shows your words in the recording overlay while you speak.
-The preview needs at least 4 CPU cores: it costs a little over 2 CPU-seconds
-for each second of speech, so two cores fall behind the speaker. The text
-trails your voice by 1 to 3 seconds. The typed transcript is the same with or
-without the preview. Parakeet TDT v2 and Ultra have no live preview on Linux,
-because transcribe.cpp cannot stream them.
+The preview needs at least 4 CPU cores on the CPU backend: it costs a little
+over 2 CPU-seconds for each second of speech, so two cores fall behind the
+speaker. The text trails your voice by 1 to 3 seconds. The typed transcript is
+the same with or without the preview. Parakeet TDT v2, Ultra, Japanese, and
+Cohere Transcribe 2 Nano have no live preview because transcribe.cpp cannot
+stream them.
 
 ## Post-processing
 
@@ -395,11 +396,11 @@ scripts/test-linux-dictation.sh \
 The speech engine has tests of its own against the real models. They check
 that the catalog offers live preview for exactly the models that stream, and
 that the final transcript of `jfk.wav` is the same with and without a preview.
-Put the four GGUF files and `jfk.wav` in one folder:
+Put the five GGUF files and `jfk.wav` in one folder:
 
 ```sh
 ONDA_TEST_MODEL_DIR=/path/to/that/folder \
-  cargo test --locked -p onda-linux speech:: -- --test-threads=1
+  cargo test --locked -p onda-asr-gguf -- --test-threads=1
 ```
 
 Without the variable these tests pass without running.

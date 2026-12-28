@@ -6,13 +6,13 @@ use std::path::Path;
 use std::process::Command;
 use std::time::UNIX_EPOCH;
 
-use onda_asr_coreml::manifest::manifest;
+use onda_asr_gguf::manifest;
 use onda_domain::models::ModelId;
 use onda_models::{ModelManager, VERIFIED_MARKER};
 
 const MODEL: ModelId = ModelId::ParakeetTdtV2;
 
-fn assert_rejected_before_coreml(scratch: &Path, models: &Path, detail: &str) {
+fn assert_rejected_before_load(scratch: &Path, models: &Path, detail: &str) {
     let wav = scratch.join("greendale.wav");
     let spec = hound::WavSpec {
         channels: 1,
@@ -41,13 +41,13 @@ fn assert_rejected_before_coreml(scratch: &Path, models: &Path, detail: &str) {
         stderr.contains(&format!("error: Model '{MODEL}' is incomplete: {detail}")),
         "{stderr}"
     );
-    assert!(!stderr.contains("Compiling "), "{stderr}");
+    assert!(!stderr.contains("Loading "), "{stderr}");
 }
 
 #[test]
-fn missing_model_is_rejected_before_coreml() {
+fn missing_model_is_rejected_before_load() {
     let scratch = tempfile::tempdir().unwrap();
-    assert_rejected_before_coreml(
+    assert_rejected_before_load(
         scratch.path(),
         &scratch.path().join("models"),
         "folder does not exist",
@@ -55,7 +55,7 @@ fn missing_model_is_rejected_before_coreml() {
 }
 
 #[test]
-fn corrupt_model_with_matching_marker_is_rejected_before_coreml() {
+fn corrupt_model_with_matching_marker_is_rejected_before_load() {
     let scratch = tempfile::tempdir().unwrap();
     let models = scratch.path().join("models");
     let model_dir = models.join(MODEL.as_str());
@@ -86,6 +86,6 @@ fn corrupt_model_with_matching_marker_is_rejected_before_coreml() {
         })
         .unwrap();
 
-    assert_rejected_before_coreml(scratch.path(), &models, "corrupt files:");
+    assert_rejected_before_load(scratch.path(), &models, "corrupt files:");
     assert!(!marker_path.exists());
 }

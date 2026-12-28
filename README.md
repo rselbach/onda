@@ -21,6 +21,7 @@ The steps below are for macOS.
 - macOS 26 or later on Apple Silicon (arm64 only)
 - Rust stable 1.99 or later (`rustup`), with `rustfmt` and `clippy`
 - Xcode 27
+- CMake (for building `transcribe.cpp`)
 - [SwiftFormat](https://github.com/nicklockwood/SwiftFormat) for the Swift
   format check
 

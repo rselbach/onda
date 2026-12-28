@@ -11,8 +11,7 @@ use std::time::{Duration, Instant};
 
 use anyhow::{Context, Result, bail};
 use onda_asr::SpeechEngine;
-use onda_asr_coreml::CoreMlEngine;
-use onda_asr_coreml::manifest::manifest;
+use onda_asr_gguf::{GgufEngine, manifest};
 use onda_domain::languages::{Language, LanguageSetting};
 use onda_domain::models::ModelId;
 use onda_domain::preview::{PREVIEW_INTERVAL, PREVIEW_MIN_SAMPLES};
@@ -53,7 +52,7 @@ pub fn run(args: &Args, models_dir: &Path) -> Result<()> {
     let audio_seconds = samples.len() as f64 / f64::from(SAMPLE_RATE);
     let language = args.language.engine_language();
     let (manager, _events) = ModelManager::new(models_dir, manifest)?;
-    let Some(mut engine) = CoreMlEngine::new(args.model, manager.model_dir(args.model)) else {
+    let Some(mut engine) = GgufEngine::new(args.model, &manager.model_dir(args.model)) else {
         bail!("{} has no engine yet", args.model);
     };
     if (args.bench || args.stream) && !engine.supports_preview() {
@@ -146,7 +145,21 @@ fn ms(duration: Duration) -> f64 {
     duration.as_secs_f64() * 1e3
 }
 
-fn bench(engine: &mut CoreMlEngine, samples: &[f32], language: Option<Language>) -> Result<()> {
+fn feed_preview_prefix(
+    engine: &mut impl SpeechEngine,
+    prefix: &[f32],
+    language: Option<Language>,
+) -> Result<()> {
+    let step = onda_asr_gguf::PREVIEW_FEED_SAMPLES;
+    let mut end = 0;
+    while end < prefix.len() {
+        end = (end + step).min(prefix.len());
+        engine.preview(&prefix[..end], language)?;
+    }
+    Ok(())
+}
+
+fn bench(engine: &mut GgufEngine, samples: &[f32], language: Option<Language>) -> Result<()> {
     println!("preview latency ({BENCH_RUNS} runs after {BENCH_WARMUP} warm-up):");
     for seconds in BENCH_PREFIXES {
         let Some(prefix) = samples.get(..seconds * SAMPLE_RATE as usize) else {
@@ -154,14 +167,15 @@ fn bench(engine: &mut CoreMlEngine, samples: &[f32], language: Option<Language>)
             continue;
         };
         for _ in 0..BENCH_WARMUP {
-            engine.preview(prefix, language)?;
+            engine.reset_preview();
+            feed_preview_prefix(engine, prefix, language)?;
         }
         let mut times = Vec::with_capacity(BENCH_RUNS);
         for _ in 0..BENCH_RUNS {
             // a streaming engine would otherwise see no new audio
             engine.reset_preview();
             let started = Instant::now();
-            engine.preview(prefix, language)?;
+            feed_preview_prefix(engine, prefix, language)?;
             times.push(started.elapsed());
         }
         engine.reset_preview();
@@ -180,7 +194,7 @@ fn bench(engine: &mut CoreMlEngine, samples: &[f32], language: Option<Language>)
 // 300 ms after it returns, so slow decodes see larger jumps. The preview
 // still running when the audio ends delays the final decode.
 fn stream(
-    engine: &mut CoreMlEngine,
+    engine: &mut GgufEngine,
     samples: &[f32],
     language: Option<Language>,
     offline: &str,
@@ -241,6 +255,52 @@ fn stream(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn feed_preview_prefix_steps_through_full_prefix_in_bounded_chunks() {
+        struct RecordingEngine(Vec<usize>);
+
+        impl SpeechEngine for RecordingEngine {
+            fn load(
+                &mut self,
+                _: &mut dyn FnMut(onda_asr::LoadProgress),
+            ) -> Result<(), onda_asr::AsrError> {
+                Ok(())
+            }
+            fn unload(&mut self) {}
+            fn supports_preview(&self) -> bool {
+                true
+            }
+            fn transcribe(
+                &mut self,
+                _: &[f32],
+                _: Option<Language>,
+            ) -> Result<String, onda_asr::AsrError> {
+                Ok(String::new())
+            }
+            fn preview(
+                &mut self,
+                samples: &[f32],
+                _: Option<Language>,
+            ) -> Result<String, onda_asr::AsrError> {
+                self.0.push(samples.len());
+                Ok(String::new())
+            }
+            fn reset_preview(&mut self) {}
+        }
+
+        let step = onda_asr_gguf::PREVIEW_FEED_SAMPLES;
+        let prefix = vec![0.0_f32; 5 * SAMPLE_RATE as usize];
+        let mut engine = RecordingEngine(Vec::new());
+        feed_preview_prefix(&mut engine, &prefix, None).unwrap();
+        assert_eq!(engine.0.last().copied(), Some(prefix.len()));
+        assert!(engine.0.len() > 1);
+        let mut prev = 0;
+        for len in engine.0 {
+            assert!(len > prev && len - prev <= step, "{len} after {prev}");
+            prev = len;
+        }
+    }
 
     #[test]
     fn read_wav_rejects_unsupported_pcm_bit_depth() {

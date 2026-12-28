@@ -105,8 +105,9 @@ and use a new ID. Never drive a rejected run or clean up another run.
 
 Before dictation, use `wait-ready`. Ready means the tray label is
 `Onda, ready to dictate`; `wait-ready` polls it
-(default 90 s). A fresh binary compiles the CoreML encoder on first load for
-about 12 s; the log line `model loaded` marks the end. With `--fresh` the
+(default 90 s). First load verifies the GGUF model's SHA-256 (cached by
+`.onda-verified`) and loads it into `transcribe.cpp`; the log line
+`model loaded` marks the end. With `--fresh` the
 label stays `Onda, finish setup to dictate`, so skip `wait-ready`.
 
 ## Doctor

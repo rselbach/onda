@@ -834,7 +834,7 @@ mod tests {
             OnboardingFlags::default(),
             Some("en".to_owned()),
             Platform::linux(),
-            &Catalog::gguf(),
+            &Catalog::new(None),
         );
         let mut forward = vec![(onboarding.step(), None)];
         let finish = loop {
@@ -1265,7 +1265,7 @@ mod tests {
             OnboardingFlags::default(),
             Some("auto".to_owned()),
             Platform::linux(),
-            &Catalog::gguf(),
+            &Catalog::new(None),
         );
         assert_eq!(auto_opened.language(), None);
         let unsupported_opened = Onboarding::open(
@@ -1273,7 +1273,7 @@ mod tests {
             OnboardingFlags::default(),
             Some("hi".to_owned()),
             Platform::linux(),
-            &Catalog::gguf(),
+            &Catalog::new(None),
         );
         assert_eq!(unsupported_opened.language(), None);
     }
@@ -1629,7 +1629,7 @@ mod tests {
             OnboardingFlags::default(),
             Some("en".to_owned()),
             Platform::linux_with_paste_permission(),
-            &Catalog::gguf(),
+            &Catalog::new(None),
         );
         while onboarding.step() != OnboardingStep::Permissions {
             onboarding.advance(&paste_env(false));
@@ -1768,7 +1768,7 @@ mod tests {
             let codes: Vec<&str> = got.cards.iter().map(|c| c.code.as_str()).collect();
             assert_eq!(codes, tc.want_codes, "{}", tc.name);
         }
-        let gguf_popular = language_step(&Catalog::gguf(), "", false, None);
+        let gguf_popular = language_step(&Catalog::new(None), "", false, None);
         let gguf_codes: Vec<&str> = gguf_popular.cards.iter().map(|c| c.code.as_str()).collect();
         for supported in ["ko", "zh", "ar"] {
             assert!(

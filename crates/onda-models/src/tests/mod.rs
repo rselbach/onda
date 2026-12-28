@@ -598,6 +598,138 @@ async fn remove_obsolete_dl_15() {
     assert!(f.models_dir.join("nemotron").symlink_metadata().is_ok());
 }
 
+fn gguf_test_manifest(model: ModelId) -> Option<&'static ModelManifest> {
+    static V2: ModelManifest = ModelManifest {
+        base_url: "http://127.0.0.1:9/greendale",
+        files: &[ManifestFile {
+            path: "parakeet-tdt-0.6b-v2-Q8_0.gguf",
+            size: 16,
+            sha256: None,
+        }],
+    };
+    static ULTRA: ModelManifest = ModelManifest {
+        base_url: "http://127.0.0.1:9/greendale",
+        files: &[ManifestFile {
+            path: "parakeet-ultra-Q8_0.gguf",
+            size: 16,
+            sha256: None,
+        }],
+    };
+    static JAPANESE: ModelManifest = ModelManifest {
+        base_url: "http://127.0.0.1:9/greendale",
+        files: &[ManifestFile {
+            path: "parakeet-tdt_ctc-0.6b-ja-Q8_0.gguf",
+            size: 16,
+            sha256: None,
+        }],
+    };
+    static COHERE: ModelManifest = ModelManifest {
+        base_url: "http://127.0.0.1:9/greendale",
+        files: &[ManifestFile {
+            path: "cohere-transcribe-2.0-nano-Q8_0.gguf",
+            size: 16,
+            sha256: None,
+        }],
+    };
+    match model {
+        ModelId::ParakeetTdtV2 => Some(&V2),
+        ModelId::ParakeetUltra => Some(&ULTRA),
+        ModelId::ParakeetJapanese => Some(&JAPANESE),
+        ModelId::CohereTranscribe2Nano => Some(&COHERE),
+        _ => None,
+    }
+}
+
+#[test]
+fn remove_obsolete_cleans_legacy_coreml_and_preserves_gguf_and_partials() {
+    let temp = tempfile::tempdir().expect("temp dir");
+    let models_dir = temp.path().join("Models");
+    let (manager, _events) = ModelManager::new(&models_dir, gguf_test_manifest).expect("manager");
+
+    // (a) CoreML-only folder with stale verification marker is removed completely.
+    let v2 = manager.model_dir(ModelId::ParakeetTdtV2);
+    std::fs::create_dir_all(v2.join("Encoder.mlmodelc/weights")).expect("mkdir");
+    std::fs::write(v2.join("Encoder.mlmodelc/weights/weight.bin"), b"old").expect("write");
+    std::fs::write(v2.join("parakeet_vocab.json"), b"{}").expect("write");
+    std::fs::write(v2.join("parakeet_vocab.json.part"), b"{").expect("write");
+    std::fs::write(v2.join("config.json"), b"{}").expect("write");
+    std::fs::write(v2.join(crate::VERIFIED_MARKER), b"onda-verified 1\n").expect("write");
+
+    // (b) Cohere q8 CoreML artifacts and empty q8 dir go, while GGUF .part stays.
+    let cohere = manager.model_dir(ModelId::CohereTranscribe2Nano);
+    std::fs::create_dir_all(cohere.join("q8/cohere_encoder.mlmodelc/weights")).expect("mkdir");
+    std::fs::write(
+        cohere.join("q8/cohere_encoder.mlmodelc/weights/weight.bin"),
+        b"old",
+    )
+    .expect("write");
+    std::fs::write(cohere.join("q8/vocab.json"), b"{}").expect("write");
+    let cohere_part = cohere.join("cohere-transcribe-2.0-nano-Q8_0.gguf.part");
+    std::fs::write(&cohere_part, b"partial").expect("write");
+
+    // (c) Complete GGUF and its verification marker stay when leftover CoreML goes.
+    let ultra = manager.model_dir(ModelId::ParakeetUltra);
+    std::fs::create_dir_all(ultra.join("Encoder.mlmodelc/weights")).expect("mkdir");
+    std::fs::write(ultra.join("Encoder.mlmodelc/weights/weight.bin"), b"old").expect("write");
+    let ultra_gguf = ultra.join("parakeet-ultra-Q8_0.gguf");
+    std::fs::write(&ultra_gguf, b"0123456789abcdef").expect("write");
+    let ultra_marker = ultra.join(crate::VERIFIED_MARKER);
+    std::fs::write(&ultra_marker, b"onda-verified 1\n").expect("write");
+
+    // (d) Symlinked CoreML bundle pointing outside is refused and target stays intact.
+    let outside = temp.path().join("greendale-outside");
+    std::fs::create_dir_all(&outside).expect("mkdir");
+    std::fs::write(outside.join("keep.txt"), b"study room").expect("write");
+    let ja = manager.model_dir(ModelId::ParakeetJapanese);
+    std::fs::create_dir_all(&ja).expect("mkdir");
+    symlink(&outside, ja.join("Encoder.mlmodelc")).expect("symlink");
+
+    manager.remove_obsolete(&[]);
+
+    assert!(!v2.exists(), "CoreML-only v2 folder removed");
+    assert!(!cohere.join("q8").exists(), "legacy q8 dir removed");
+    assert!(cohere_part.exists(), "partial GGUF download preserved");
+    assert!(
+        !ultra.join("Encoder.mlmodelc").exists(),
+        "leftover CoreML removed"
+    );
+    assert!(ultra_gguf.exists(), "installed GGUF preserved");
+    assert!(ultra_marker.exists(), "valid GGUF marker preserved");
+    assert!(ja.join("Encoder.mlmodelc").symlink_metadata().is_ok());
+    assert!(
+        outside.join("keep.txt").exists(),
+        "symlink target preserved"
+    );
+}
+
+#[test]
+fn remove_obsolete_skips_locked_model_folder() {
+    let temp = tempfile::tempdir().expect("temp dir");
+    let models_dir = temp.path().join("Models");
+    let (manager, _events) = ModelManager::new(&models_dir, gguf_test_manifest).expect("manager");
+
+    let v2 = manager.model_dir(ModelId::ParakeetTdtV2);
+    let legacy = v2.join("Encoder.mlmodelc/weights/weight.bin");
+    std::fs::create_dir_all(legacy.parent().expect("parent")).expect("mkdir");
+    std::fs::write(&legacy, b"old").expect("write");
+
+    let lock_file = std::fs::OpenOptions::new()
+        .create(true)
+        .truncate(false)
+        .read(true)
+        .write(true)
+        .open(models_dir.join(".parakeet-tdt-v2.lock"))
+        .expect("open lock");
+    lock_file.lock().expect("lock");
+
+    manager.remove_obsolete(&[]);
+    assert!(legacy.exists(), "locked folder must not be cleaned");
+
+    drop(lock_file);
+    manager.remove_obsolete(&[]);
+    assert!(!v2.exists(), "unlocked CoreML-only folder removed");
+}
+
 #[test]
 fn event_status_and_end() {
     use onda_domain::download_progress::{DownloadEnd, DownloadStatus, status_text};

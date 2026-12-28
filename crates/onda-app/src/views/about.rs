@@ -73,12 +73,6 @@ const LIBRARIES: &[LibraryEntry] = &[
         LibraryTarget::All,
     ),
     lib(
-        "FluidAudio",
-        "Apache-2.0",
-        "https://github.com/FluidInference/FluidAudio",
-        LibraryTarget::MacOs,
-    ),
-    lib(
         "Hex desktop integration",
         "MIT",
         "https://github.com/anomalyco/hex",
@@ -184,7 +178,7 @@ const LIBRARIES: &[LibraryEntry] = &[
         "transcribe.cpp",
         "MIT",
         "https://github.com/handy-computer/transcribe.cpp",
-        LibraryTarget::Linux,
+        LibraryTarget::All,
     ),
     lib(
         "unicode-normalization",
@@ -302,11 +296,16 @@ mod tests {
         // MOD-1: every conversion is credited
         for model in &page.models {
             assert!(
-                model
-                    .attribution
-                    .ends_with("; CoreML conversion by FluidInference"),
-                "{}",
-                model.name
+                model.attribution.contains("GGUF conversion by "),
+                "{}: {}",
+                model.name,
+                model.attribution
+            );
+            assert!(
+                !model.attribution.contains("CoreML"),
+                "{}: {}",
+                model.name,
+                model.attribution
             );
         }
 
@@ -320,7 +319,6 @@ mod tests {
             ("aws-lc-sys", "ISC, Apache-2.0, MIT, and BSD-3-Clause"),
             ("cpal", "Apache-2.0"),
             ("ed25519-dalek", "BSD-3-Clause"),
-            ("FluidAudio", "Apache-2.0"),
             ("jiff", "MIT or Unlicense"),
             ("keyring", "MIT or Apache-2.0"),
             ("mediaremote-adapter", "BSD-3-Clause"),
@@ -337,6 +335,7 @@ mod tests {
             ("tokio", "MIT"),
             ("tracing", "MIT"),
             ("tracing-oslog", "Zlib"),
+            ("transcribe.cpp", "MIT"),
             (
                 "unicode-normalization",
                 "(MIT or Apache-2.0) and Unicode-3.0",
@@ -355,7 +354,7 @@ mod tests {
 
     #[test]
     fn linux_about_page_uses_linux_libraries_and_gguf_credits() {
-        let page = about_page(&Catalog::gguf(), "1.2.3", Platform::linux());
+        let page = about_page(&Catalog::new(None), "1.2.3", Platform::linux());
         let names: Vec<&str> = page.libraries.iter().map(|l| l.name.as_str()).collect();
         for linux_lib in ["Hex desktop integration", "transcribe.cpp"] {
             assert!(names.contains(&linux_lib), "missing {linux_lib}: {names:?}");

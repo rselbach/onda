@@ -4,7 +4,7 @@ use std::io::Write;
 use std::path::Path;
 
 use anyhow::{Result, bail};
-use onda_asr_coreml::manifest::manifest;
+use onda_asr_gguf::manifest;
 use onda_domain::download_progress::status_text;
 use onda_domain::models::{Catalog, ModelId};
 use onda_models::{DownloadEvent, ModelManager};

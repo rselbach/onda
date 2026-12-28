@@ -150,7 +150,7 @@ pub struct ModelInfo<'a> {
     pub name: &'a str,
     /// One-line description.
     pub description: &'a str,
-    /// Size hint, e.g. "~464MB" or "Built-in".
+    /// Size hint, e.g. "~730MB" or "Built-in".
     pub size_hint: &'a str,
     /// Whether the model produces a live preview while recording (ASR-15).
     pub live_preview: bool,
@@ -212,7 +212,7 @@ const CC_BY_4_URL: &str = "https://creativecommons.org/licenses/by/4.0/";
 const APACHE_2: &str = "Apache 2.0";
 const APACHE_2_URL: &str = "https://www.apache.org/licenses/LICENSE-2.0";
 
-// size hints are each download's total in decimal MB; a test in onda-asr-coreml
+// size hints are each download's total in decimal MB; a test in onda-asr-gguf
 // checks them against the backend's manifests (MOD-2).
 const STATIC_MODELS: [ModelInfo<'static>; 5] = [
     ModelInfo {
@@ -220,11 +220,11 @@ const STATIC_MODELS: [ModelInfo<'static>; 5] = [
         family: ModelFamily::ParakeetTdt,
         name: "Parakeet TDT v2",
         description: "English only",
-        size_hint: "~464MB",
-        live_preview: true,
+        size_hint: "~730MB",
+        live_preview: false,
         license_name: CC_BY_4,
         license_url: CC_BY_4_URL,
-        attribution: "Parakeet TDT 0.6B v2 by NVIDIA; CoreML conversion by FluidInference",
+        attribution: "Parakeet TDT 0.6B v2 by NVIDIA; GGUF conversion by handy-computer",
         source: ModelSource::Downloaded,
         languages: LanguageSet::Static(&["en"]),
     },
@@ -233,11 +233,11 @@ const STATIC_MODELS: [ModelInfo<'static>; 5] = [
         family: ModelFamily::ParakeetTdt,
         name: "Parakeet Ultra",
         description: "25 European languages",
-        size_hint: "~632MB",
-        live_preview: true,
+        size_hint: "~740MB",
+        live_preview: false,
         license_name: CC_BY_4,
         license_url: CC_BY_4_URL,
-        attribution: "Parakeet Ultra by Moondream, post-trained from NVIDIA Parakeet TDT 0.6B v3; CoreML conversion by FluidInference",
+        attribution: "Parakeet Ultra by Moondream, post-trained from NVIDIA Parakeet TDT 0.6B v3; GGUF conversion by handy-computer",
         source: ModelSource::Downloaded,
         languages: LanguageSet::Static(PARAKEET_ULTRA_LANGUAGES),
     },
@@ -246,11 +246,11 @@ const STATIC_MODELS: [ModelInfo<'static>; 5] = [
         family: ModelFamily::ParakeetTdt,
         name: "Parakeet Japanese",
         description: "Japanese only",
-        size_hint: "~619MB",
-        live_preview: true,
+        size_hint: "~733MB",
+        live_preview: false,
         license_name: CC_BY_4,
         license_url: CC_BY_4_URL,
-        attribution: "Parakeet 0.6B Japanese by NVIDIA; CoreML conversion by FluidInference",
+        attribution: "Parakeet 0.6B Japanese by NVIDIA; GGUF conversion by ASRISEx",
         source: ModelSource::Downloaded,
         languages: LanguageSet::Static(&["ja"]),
     },
@@ -259,11 +259,11 @@ const STATIC_MODELS: [ModelInfo<'static>; 5] = [
         family: ModelFamily::ParakeetUnified,
         name: "Parakeet Unified",
         description: "English with streaming preview",
-        size_hint: "~609MB",
+        size_hint: "~731MB",
         live_preview: true,
         license_name: "NVIDIA Open Model License",
         license_url: "https://www.nvidia.com/en-us/agreements/enterprise-software/nvidia-open-model-license/",
-        attribution: "Parakeet Unified 0.6B by NVIDIA; CoreML conversion by FluidInference",
+        attribution: "Parakeet Unified 0.6B by NVIDIA; GGUF conversion by handy-computer",
         source: ModelSource::Downloaded,
         languages: LanguageSet::Static(&["en"]),
     },
@@ -272,39 +272,27 @@ const STATIC_MODELS: [ModelInfo<'static>; 5] = [
         family: ModelFamily::CohereTranscribe,
         name: "Cohere Transcribe 2 Nano",
         description: "14 languages, no live preview",
-        size_hint: "~530MB",
+        size_hint: "~528MB",
         live_preview: false,
         license_name: APACHE_2,
         license_url: APACHE_2_URL,
-        attribution: "Cohere Transcribe 2 Nano by Cohere; CoreML conversion by FluidInference",
+        attribution: "Cohere Transcribe 2 Nano by Cohere; GGUF conversion by handy-computer",
         source: ModelSource::Downloaded,
         languages: LanguageSet::Static(COHERE_TRANSCRIBE_LANGUAGES),
     },
 ];
 
-/// The model catalog for this run: the static Parakeet models plus the
+/// The model catalog for this run: the static GGUF models plus the
 /// system engine when the shell provides one (MOD-3, MOD-4).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Catalog {
     system_speech: Option<SystemSpeechInfo>,
-    gguf: bool,
 }
 
 impl Catalog {
     /// Builds the catalog. Pass `None` when the shell has no system engine.
     pub fn new(system_speech: Option<SystemSpeechInfo>) -> Catalog {
-        Catalog {
-            system_speech,
-            gguf: false,
-        }
-    }
-
-    /// Linux's downloadable GGUF models, decoded on the CPU by transcribe.cpp.
-    pub fn gguf() -> Catalog {
-        Catalog {
-            system_speech: None,
-            gguf: true,
-        }
+        Catalog { system_speech }
     }
 
     /// Whether the shell provides a system engine.
@@ -322,34 +310,8 @@ impl Catalog {
 
     /// The entry for `id`, or `None` when this catalog has no such backend.
     pub fn model(&self, id: ModelId) -> Option<ModelInfo<'_>> {
-        if self.gguf && id == ModelId::SystemSpeech {
-            return None;
-        }
         if let Some(info) = STATIC_MODELS.iter().find(|m| m.id == id) {
-            let mut info = info.clone();
-            if self.gguf {
-                const HANDY: &str =
-                    "Parakeet by NVIDIA / Moondream; GGUF conversion by handy-computer";
-                // transcribe.cpp streams only the chunked-attention encoder
-                info.live_preview = id == ModelId::ParakeetUnified;
-                (info.size_hint, info.attribution) = match id {
-                    ModelId::ParakeetTdtV2 => ("~730MB", HANDY),
-                    ModelId::ParakeetUltra => ("~740MB", HANDY),
-                    ModelId::ParakeetJapanese => (
-                        "~733MB",
-                        "Parakeet 0.6B Japanese by NVIDIA; GGUF conversion by ASRISEx",
-                    ),
-                    ModelId::ParakeetUnified | ModelId::SystemSpeech => ("~731MB", HANDY),
-                    ModelId::CohereTranscribe2Nano => (
-                        "~528MB",
-                        "Cohere Transcribe 2 Nano by Cohere; GGUF conversion by handy-computer",
-                    ),
-                };
-                if id == ModelId::ParakeetUnified {
-                    info.description = "English only";
-                }
-            }
-            return Some(info);
+            return Some(info.clone());
         }
         let system = self.system_speech.as_ref()?;
         Some(ModelInfo {
@@ -498,23 +460,21 @@ pub(crate) mod tests {
     use super::*;
 
     #[test]
-    fn gguf_catalog_excludes_unavailable_backends() {
-        let catalog = Catalog::gguf();
-        assert!(!catalog.contains(ModelId::SystemSpeech));
-        let ids: Vec<ModelId> = catalog.models().iter().map(|model| model.id).collect();
-        assert_eq!(ids, ModelId::ALL[..5]);
-        let previews: Vec<ModelId> = catalog
-            .models()
-            .iter()
-            .filter(|model| model.live_preview)
-            .map(|model| model.id)
-            .collect();
-        assert_eq!(previews, [ModelId::ParakeetUnified]);
+    fn only_parakeet_unified_offers_live_preview() {
+        for catalog in [with_system(), without_system()] {
+            let previews: Vec<ModelId> = catalog
+                .models()
+                .iter()
+                .filter(|model| model.live_preview)
+                .map(|model| model.id)
+                .collect();
+            assert_eq!(previews, [ModelId::ParakeetUnified]);
+        }
     }
 
     #[test]
-    fn gguf_catalog_routes_japanese_to_parakeet_japanese() {
-        let catalog = Catalog::gguf();
+    fn catalog_without_system_routes_japanese_to_parakeet_japanese() {
+        let catalog = without_system();
         let routes = crate::routing::routes(
             &catalog,
             crate::languages::LanguageSetting::parse("ja").unwrap(),
@@ -524,29 +484,6 @@ pub(crate) mod tests {
             routes,
             [ModelId::ParakeetJapanese, ModelId::CohereTranscribe2Nano]
         );
-    }
-
-    // MOD-1 on Linux: each GGUF conversion's producer is credited
-    #[test]
-    fn gguf_catalog_credits_each_conversion() {
-        let handy = "Parakeet by NVIDIA / Moondream; GGUF conversion by handy-computer";
-        let cases = [
-            (ModelId::ParakeetTdtV2, handy),
-            (ModelId::ParakeetUltra, handy),
-            (
-                ModelId::ParakeetJapanese,
-                "Parakeet 0.6B Japanese by NVIDIA; GGUF conversion by ASRISEx",
-            ),
-            (ModelId::ParakeetUnified, handy),
-            (
-                ModelId::CohereTranscribe2Nano,
-                "Cohere Transcribe 2 Nano by Cohere; GGUF conversion by handy-computer",
-            ),
-        ];
-        let catalog = Catalog::gguf();
-        for (id, want) in cases {
-            assert_eq!(catalog.model(id).unwrap().attribution, want, "{id}");
-        }
     }
 
     /// A macOS-like system engine with Jabber's language list (SYS-1).
@@ -614,7 +551,7 @@ pub(crate) mod tests {
                 want: (
                     "Parakeet TDT v2",
                     "English only",
-                    "~464MB",
+                    "~730MB",
                     ModelSource::Downloaded,
                 ),
             },
@@ -643,30 +580,30 @@ pub(crate) mod tests {
         }
     }
 
-    // MOD-1: the conversion's producer is credited, as Jabber does
+    // MOD-1: the conversion's producer is credited
     #[test]
     fn attributions_credit_the_conversion_mod_1() {
         let cases = [
             (
                 ModelId::ParakeetTdtV2,
-                "Parakeet TDT 0.6B v2 by NVIDIA; CoreML conversion by FluidInference",
+                "Parakeet TDT 0.6B v2 by NVIDIA; GGUF conversion by handy-computer",
             ),
             (
                 ModelId::ParakeetUltra,
                 "Parakeet Ultra by Moondream, post-trained from NVIDIA Parakeet TDT 0.6B v3; \
-                 CoreML conversion by FluidInference",
+                 GGUF conversion by handy-computer",
             ),
             (
                 ModelId::ParakeetJapanese,
-                "Parakeet 0.6B Japanese by NVIDIA; CoreML conversion by FluidInference",
+                "Parakeet 0.6B Japanese by NVIDIA; GGUF conversion by ASRISEx",
             ),
             (
                 ModelId::ParakeetUnified,
-                "Parakeet Unified 0.6B by NVIDIA; CoreML conversion by FluidInference",
+                "Parakeet Unified 0.6B by NVIDIA; GGUF conversion by handy-computer",
             ),
             (
                 ModelId::CohereTranscribe2Nano,
-                "Cohere Transcribe 2 Nano by Cohere; CoreML conversion by FluidInference",
+                "Cohere Transcribe 2 Nano by Cohere; GGUF conversion by handy-computer",
             ),
             (ModelId::SystemSpeech, "Apple Speech Framework"),
         ];

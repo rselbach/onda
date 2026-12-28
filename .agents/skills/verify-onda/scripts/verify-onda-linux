@@ -32,12 +32,13 @@ readonly NOT_COVERED="portal global shortcuts, the layer-shell overlay, and\
  wtype paste need a Wayland compositor; a run is X11 in Xvfb with no window\
  manager"
 
-# model id to the file the app loads, as in shell/linux/src/linux/speech.rs
+# model id to the file the app loads, as in crates/onda-asr-gguf/src/lib.rs
 declare -rA MODEL_FILES=(
   [parakeet-tdt-v2]="parakeet-tdt-0.6b-v2-Q8_0.gguf"
   [parakeet-ultra]="parakeet-ultra-Q8_0.gguf"
   [parakeet-ja]="parakeet-tdt_ctc-0.6b-ja-Q8_0.gguf"
   [parakeet-unified]="parakeet-unified-en-0.6b-Q8_0.gguf"
+  [cohere-transcribe-2-nano]="cohere-transcribe-2.0-nano-Q8_0.gguf"
 )
 
 # window kind to the pattern its X11 name matches
@@ -373,7 +374,7 @@ stage_model() {
     || die "unknown model ${model}; known: ${!MODEL_FILES[*]}"
   [[ -f "${DEV_MODELS}/${file}" ]] \
     || die "no dev model ${DEV_MODELS}/${file}. Download it once from the" \
-      "pinned URL in shell/linux/src/linux/speech.rs and check its SHA-256," \
+      "pinned URL in crates/onda-asr-gguf/src/lib.rs and check its SHA-256," \
       "or launch with --fresh."
   mkdir -p "${data}/Models/${model}"
   cp --reflink=auto "${DEV_MODELS}/${file}" "${data}/Models/${model}/${file}"

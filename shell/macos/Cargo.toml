@@ -76,7 +76,7 @@ objc2-user-notifications = { version = "0.3.2", features = [
 onda-adapters = { path = "../../crates/onda-adapters" }
 onda-app = { path = "../../crates/onda-app" }
 onda-asr = { path = "../../crates/onda-asr" }
-onda-asr-coreml = { path = "../../crates/onda-asr-coreml" }
+onda-asr-gguf = { path = "../../crates/onda-asr-gguf" }
 onda-domain = { path = "../../crates/onda-domain" }
 onda-history = { path = "../../crates/onda-history" }
 onda-host = { path = "../../crates/onda-host" }

@@ -1,4 +1,5 @@
-//! CPU inference, live preview, and pinned GGUF downloads for Linux.
+//! Shared GGUF inference, live preview, and pinned model downloads via
+//! `transcribe.cpp`.
 
 use std::path::{Path, PathBuf};
 use std::sync::mpsc;
@@ -10,6 +11,7 @@ use onda_domain::languages::Language;
 use onda_domain::models::{COHERE_TRANSCRIBE_LANGUAGES, Catalog, ModelId};
 use transcribe_cpp::{Backend, Model, ModelOptions, RunOptions, StreamOptions, TimestampKind};
 
+/// Download manifest for a pinned GGUF model, or `None` for non-GGUF engines.
 pub fn manifest(model: ModelId) -> Option<&'static ModelManifest> {
     match model {
         ModelId::ParakeetTdtV2 => Some(&ModelManifest {
@@ -62,39 +64,68 @@ const COHERE_NANO: [ManifestFile; 1] = [ManifestFile {
     sha256: Some("2afb16bce03e75f2c25aefc3dbc0eaba8734a98a6ddb3bba50147d6b6fcbcd89"),
 }];
 
-// fewest CPUs that run the live preview. the stream encodes a 7.68 s window
+// fewest CPUs that run CPU live preview. the stream encodes a 7.68 s window
 // for every 1.04 s of speech, a little over 2 CPU-seconds per second of
 // audio on the arm64 release baseline: two cores took 1.13 s for each window
 // and fell behind the speaker, four took 0.6 s
 const PREVIEW_MIN_CPUS: usize = 4;
 
-// one stream chunk, 1.04 s. the stream encodes a window for every chunk a
-// feed completes, and the final decode waits for the preview call in flight,
-// so a preview that fell behind delays a stop by one window, not its backlog
-const PREVIEW_FEED_SAMPLES: usize = 16_640;
+/// Maximum samples fed to the streaming preview worker per call (1.04 s at 16 kHz).
+pub const PREVIEW_FEED_SAMPLES: usize = 16_640;
 
 /// CPUs this process may run on.
-pub fn cpus() -> usize {
+fn cpus() -> usize {
     std::thread::available_parallelism().map_or(1, usize::from)
 }
 
-pub fn engine(id: ModelId, directory: &Path) -> Option<Box<dyn SpeechEngine>> {
-    let manifest = manifest(id)?;
-    Some(Box::new(Gguf {
-        id,
-        path: directory.join(manifest.files[0].path),
-        previews: previews(id, cpus()),
-        stream: None,
-        model: None,
-    }))
+/// Default inference backend for this platform: Metal auto-selection on macOS,
+/// CPU elsewhere.
+fn default_backend() -> Backend {
+    if cfg!(target_os = "macos") {
+        Backend::Auto
+    } else {
+        Backend::Cpu
+    }
 }
 
-// whether `id` shows a live preview on a computer with `cpus` CPUs
-fn previews(id: ModelId, cpus: usize) -> bool {
-    cpus >= PREVIEW_MIN_CPUS
-        && Catalog::gguf()
-            .model(id)
-            .is_some_and(|model| model.live_preview)
+/// Speech engine backed by a pinned GGUF model through `transcribe.cpp`.
+pub struct GgufEngine {
+    id: ModelId,
+    path: PathBuf,
+    backend: Backend,
+    previews: bool,
+    // Drop the worker stream before unloading the model it borrows from.
+    stream: Option<PreviewStream>,
+    model: Option<Model>,
+}
+
+impl GgufEngine {
+    /// Creates an unloaded engine for `id` reading weights from `directory`.
+    pub fn new(id: ModelId, directory: &Path) -> Option<Self> {
+        let manifest = manifest(id)?;
+        let backend = default_backend();
+        Some(Self {
+            id,
+            path: directory.join(manifest.files[0].path),
+            backend,
+            previews: previews_for(id, backend, cpus()),
+            stream: None,
+            model: None,
+        })
+    }
+}
+
+/// Creates a boxed [`SpeechEngine`] for `id` from `directory`, if supported.
+pub fn engine(id: ModelId, directory: &Path) -> Option<Box<dyn SpeechEngine>> {
+    GgufEngine::new(id, directory).map(|engine| Box::new(engine) as Box<dyn SpeechEngine>)
+}
+
+// whether `id` shows a live preview with `backend` on a computer with `cpus` CPUs
+fn previews_for(id: ModelId, backend: Backend, cpus: usize) -> bool {
+    Catalog::new(None)
+        .model(id)
+        .is_some_and(|model| model.live_preview)
+        && (backend != Backend::Cpu || cpus >= PREVIEW_MIN_CPUS)
 }
 
 fn run_options(id: ModelId, language: Option<Language>) -> RunOptions {
@@ -111,22 +142,18 @@ fn run_options(id: ModelId, language: Option<Language>) -> RunOptions {
     }
 }
 
-struct Gguf {
-    id: ModelId,
-    path: PathBuf,
-    previews: bool,
-    // Drop the worker stream before unloading the model it borrows from.
-    stream: Option<PreviewStream>,
-    model: Option<Model>,
-}
-
-impl SpeechEngine for Gguf {
+impl SpeechEngine for GgufEngine {
     fn load(&mut self, progress: &mut dyn FnMut(LoadProgress)) -> Result<(), AsrError> {
         if self.model.is_some() {
             return Ok(());
         }
+        let status = if self.backend == Backend::Cpu {
+            "Loading CPU speech model…"
+        } else {
+            "Loading speech model…"
+        };
         progress(LoadProgress {
-            status: "Loading CPU speech model…".into(),
+            status: status.into(),
             fraction: 0.0,
         });
         transcribe_cpp::init_backends_default().map_err(|error| AsrError::LoadFailed {
@@ -136,7 +163,7 @@ impl SpeechEngine for Gguf {
             Model::load_with(
                 &self.path,
                 &ModelOptions {
-                    backend: Backend::Cpu,
+                    backend: self.backend,
                     ..Default::default()
                 },
             )
@@ -151,9 +178,11 @@ impl SpeechEngine for Gguf {
         self.reset_preview();
         self.model = None;
     }
+
     fn supports_preview(&self) -> bool {
         self.previews
     }
+
     fn min_samples(&self) -> usize {
         if self.id == ModelId::CohereTranscribe2Nano {
             320
@@ -161,6 +190,7 @@ impl SpeechEngine for Gguf {
             0
         }
     }
+
     // the preview stream's text is not the offline decode's (the stream drops
     // the last period of jfk.wav), so the final transcript never comes from
     // it: with or without a preview, it is one offline decode of the recording
@@ -179,6 +209,7 @@ impl SpeechEngine for Gguf {
             .map_err(failed)?;
         Ok(transcript.text.trim().to_owned())
     }
+
     fn preview(&mut self, samples: &[f32], _: Option<Language>) -> Result<String, AsrError> {
         if !self.previews {
             return Err(AsrError::Unsupported {
@@ -213,6 +244,7 @@ impl SpeechEngine for Gguf {
         }
         text
     }
+
     fn reset_preview(&mut self) {
         if let Some(stream) = self.stream.take() {
             stream.end();
@@ -322,8 +354,8 @@ mod tests {
     use super::*;
 
     #[test]
-    fn every_linux_model_has_a_pinned_verified_download() {
-        for model in onda_domain::models::Catalog::gguf().models() {
+    fn every_gguf_model_has_a_pinned_verified_download() {
+        for model in Catalog::new(None).models() {
             let manifest = manifest(model.id).unwrap();
             let revision = manifest.base_url.rsplit('/').next().unwrap();
             assert_eq!(revision.len(), 40);
@@ -344,37 +376,105 @@ mod tests {
     }
 
     #[test]
-    fn preview_needs_a_streaming_model_and_enough_cpus() {
+    fn default_backend_matches_platform() {
+        #[cfg(target_os = "macos")]
+        assert_eq!(default_backend(), Backend::Auto);
+        #[cfg(not(target_os = "macos"))]
+        assert_eq!(default_backend(), Backend::Cpu);
+    }
+
+    #[test]
+    fn preview_needs_a_streaming_model_and_enough_cpus_on_cpu_backend() {
         let cases = [
-            ("v2 does not stream", ModelId::ParakeetTdtV2, 8, false),
-            ("ultra does not stream", ModelId::ParakeetUltra, 8, false),
             (
-                "japanese does not stream",
-                ModelId::ParakeetJapanese,
+                "v2 does not stream on CPU",
+                ModelId::ParakeetTdtV2,
+                Backend::Cpu,
                 8,
                 false,
             ),
-            ("unified on 8 CPUs", ModelId::ParakeetUnified, 8, true),
-            ("unified on 4 CPUs", ModelId::ParakeetUnified, 4, true),
-            ("unified on 3 CPUs", ModelId::ParakeetUnified, 3, false),
-            ("unified on 2 CPUs", ModelId::ParakeetUnified, 2, false),
+            (
+                "v2 does not stream on Auto",
+                ModelId::ParakeetTdtV2,
+                Backend::Auto,
+                2,
+                false,
+            ),
+            (
+                "ultra does not stream",
+                ModelId::ParakeetUltra,
+                Backend::Cpu,
+                8,
+                false,
+            ),
+            (
+                "japanese does not stream",
+                ModelId::ParakeetJapanese,
+                Backend::Auto,
+                8,
+                false,
+            ),
+            (
+                "unified on CPU with 8 CPUs",
+                ModelId::ParakeetUnified,
+                Backend::Cpu,
+                8,
+                true,
+            ),
+            (
+                "unified on CPU with 4 CPUs",
+                ModelId::ParakeetUnified,
+                Backend::Cpu,
+                4,
+                true,
+            ),
+            (
+                "unified on CPU with 3 CPUs",
+                ModelId::ParakeetUnified,
+                Backend::Cpu,
+                3,
+                false,
+            ),
+            (
+                "unified on CPU with 2 CPUs",
+                ModelId::ParakeetUnified,
+                Backend::Cpu,
+                2,
+                false,
+            ),
+            (
+                "unified on Auto with 2 CPUs",
+                ModelId::ParakeetUnified,
+                Backend::Auto,
+                2,
+                true,
+            ),
             (
                 "cohere nano does not stream",
                 ModelId::CohereTranscribe2Nano,
+                Backend::Auto,
+                8,
+                false,
+            ),
+            (
+                "system speech is not a gguf streaming model",
+                ModelId::SystemSpeech,
+                Backend::Auto,
                 8,
                 false,
             ),
         ];
-        for (name, id, cpus, want) in cases {
-            assert_eq!(previews(id, cpus), want, "{name}");
+        for (name, id, backend, cpus, want) in cases {
+            assert_eq!(previews_for(id, backend, cpus), want, "{name}");
         }
     }
 
     #[test]
     fn an_engine_without_preview_refuses_one() {
-        let mut engine = Gguf {
+        let mut engine = GgufEngine {
             id: ModelId::ParakeetTdtV2,
             path: PathBuf::from("greendale.gguf"),
+            backend: default_backend(),
             model: None,
             previews: false,
             stream: None,
@@ -418,10 +518,11 @@ mod tests {
         folder
     }
 
-    fn loaded(fixtures: &Path, id: ModelId, previews: bool) -> Gguf {
-        let mut engine = Gguf {
+    fn loaded(fixtures: &Path, id: ModelId, previews: bool) -> GgufEngine {
+        let mut engine = GgufEngine {
             id,
             path: fixtures.join(manifest(id).unwrap().files[0].path),
+            backend: default_backend(),
             model: None,
             previews,
             stream: None,
@@ -441,7 +542,7 @@ mod tests {
     #[test]
     fn the_catalog_offers_preview_for_exactly_the_models_that_stream() {
         let Some(fixtures) = fixtures() else { return };
-        for model in Catalog::gguf().models() {
+        for model in Catalog::new(None).models() {
             let engine = loaded(&fixtures, model.id, false);
             let streams = engine
                 .model

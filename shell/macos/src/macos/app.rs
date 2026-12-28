@@ -28,8 +28,7 @@ use onda_app::system_speech::SystemSpeechEngine;
 use onda_app::views::{OnboardingContent, SettingsStepGuideView};
 use onda_app::{App, Event, EventSink};
 use onda_asr::SpeechEngine;
-use onda_asr_coreml::CoreMlEngine;
-use onda_asr_coreml::manifest::manifest;
+use onda_asr_gguf::manifest;
 use onda_domain::messages::{START_FAILURE_BUTTON, START_FAILURE_TITLE};
 use onda_domain::models::{Catalog, ModelId};
 use onda_domain::non_dictation_ui::DownloadOverlayView;
@@ -159,9 +158,7 @@ impl AppState {
                         speech_for_factory.clone(),
                         settings_source.clone(),
                     )) as Box<dyn SpeechEngine>),
-                    _ => {
-                        CoreMlEngine::new(model, dir).map(|e| Box::new(e) as Box<dyn SpeechEngine>)
-                    }
+                    _ => onda_asr_gguf::engine(model, dir),
                 }) as onda_adapters::EngineFactory
             },
             on_download: app_download_listener,

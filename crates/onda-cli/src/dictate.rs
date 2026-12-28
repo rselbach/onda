@@ -34,9 +34,7 @@ use onda_app::ports::{
 use onda_app::seams::{ModelStore, SecretSource, SettingsSource};
 use onda_app::views::UpdaterState;
 use onda_app::{App, DictationPressState as PressState, Event, EventSink, HotkeyEvent, Ports};
-use onda_asr::SpeechEngine;
-use onda_asr_coreml::CoreMlEngine;
-use onda_asr_coreml::manifest::manifest;
+use onda_asr_gguf::manifest;
 use onda_audio::{AudioCapture, AudioDeviceEvents, DeviceSelection, PollingDeviceEvents};
 use onda_cleanup::CleanupClient;
 use onda_domain::cleanup::{ApiKey, CleanupProvider};
@@ -134,7 +132,7 @@ pub fn run(args: &Args, paths: &DataPaths, models_dir: &Path) -> Result<()> {
     let models = Models::new(
         manager,
         catalog.clone(),
-        Box::new(coreml_engine),
+        Box::new(onda_asr_gguf::engine),
         runtime.handle().clone(),
         download_listener,
     );
@@ -278,11 +276,6 @@ fn secrets() -> Arc<dyn SecretSource> {
         override_key,
         inner: keychain,
     }))
-}
-
-fn coreml_engine(model: ModelId, dir: &Path) -> Option<Box<dyn SpeechEngine>> {
-    let engine = CoreMlEngine::new(model, dir)?;
-    Some(Box::new(engine))
 }
 
 /// History hooks for the terminal: no backup exclusion outside the app.

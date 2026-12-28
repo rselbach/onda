@@ -11,7 +11,6 @@ mod media;
 mod output;
 mod portal;
 mod process;
-mod speech;
 mod system;
 mod target;
 mod tray;

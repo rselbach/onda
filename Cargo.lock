@@ -1924,7 +1924,6 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "08849bbd4767dfae9457696856ae1c84fe4e0281bbe4a7abff2d0e06fb7981f8"
 dependencies = [
  "objc2-encode",
- "objc2-exception-helper",
 ]
 
 [[package]]
@@ -2103,22 +2102,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "objc2-core-ml"
-version = "0.3.2"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "201b055e6acfa0f9f15568255d3f03ce2b54bc86d1814442dc69138e36813e18"
-dependencies = [
- "bitflags 2.13.2",
- "block2",
- "objc2",
- "objc2-core-graphics",
- "objc2-core-video",
- "objc2-foundation",
- "objc2-image-io",
- "objc2-metal",
-]
-
-[[package]]
 name = "objc2-core-text"
 version = "0.3.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -2148,15 +2131,6 @@ name = "objc2-encode"
 version = "4.1.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "ef25abbcd74fb2609453eb695bd2f860d389e457f67dc17cafc8b8cbc89d0c33"
-
-[[package]]
-name = "objc2-exception-helper"
-version = "0.1.1"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "c7a1c5fbb72d7735b076bb47b578523aedc40f3c439bea6dfd595c089d79d98a"
-dependencies = [
- "cc",
-]
 
 [[package]]
 name = "objc2-foundation"
@@ -2203,17 +2177,6 @@ dependencies = [
  "objc2-core-audio-types",
  "objc2-core-foundation",
  "objc2-core-media",
-]
-
-[[package]]
-name = "objc2-metal"
-version = "0.3.2"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "a0125f776a10d00af4152d74616409f0d4a2053a6f57fa5b7d6aa2854ac04794"
-dependencies = [
- "bitflags 2.13.2",
- "objc2",
- "objc2-foundation",
 ]
 
 [[package]]
@@ -2318,18 +2281,14 @@ dependencies = [
 ]
 
 [[package]]
-name = "onda-asr-coreml"
+name = "onda-asr-gguf"
 version = "0.1.0"
 dependencies = [
- "block2",
  "hound",
- "objc2",
- "objc2-core-ml",
- "objc2-foundation",
  "onda-asr",
  "onda-domain",
- "serde_json",
  "tracing",
+ "transcribe-cpp",
 ]
 
 [[package]]
@@ -2369,7 +2328,7 @@ dependencies = [
  "onda-adapters",
  "onda-app",
  "onda-asr",
- "onda-asr-coreml",
+ "onda-asr-gguf",
  "onda-audio",
  "onda-cleanup",
  "onda-domain",
@@ -2444,11 +2403,11 @@ dependencies = [
  "gio",
  "gio-unix",
  "glib",
- "hound",
  "ksni",
  "onda-adapters",
  "onda-app",
  "onda-asr",
+ "onda-asr-gguf",
  "onda-audio",
  "onda-cleanup",
  "onda-domain",
@@ -2464,7 +2423,6 @@ dependencies = [
  "tokio",
  "tracing",
  "tracing-subscriber",
- "transcribe-cpp",
  "uuid",
  "wayland-client",
  "wl-clipboard-rs",
@@ -2487,7 +2445,7 @@ dependencies = [
  "onda-adapters",
  "onda-app",
  "onda-asr",
- "onda-asr-coreml",
+ "onda-asr-gguf",
  "onda-domain",
  "onda-history",
  "onda-host",

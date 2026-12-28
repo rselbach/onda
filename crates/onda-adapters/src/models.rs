@@ -137,8 +137,8 @@ const VERIFYING_STATUS: &str = "Verifying model...";
 /// hashes before the wrapped engine loads it ([`ModelManager::verify`]).
 /// A corrupt or tampered file fails the load with
 /// [`AsrError::LoadFailed`] carrying the domain's "incomplete" copy, and the
-/// wrapped engine never sees it: CoreML crashes on some corrupt files rather
-/// than failing. Every other call is delegated.
+/// wrapped engine never sees it: native inference can crash on some corrupt
+/// files rather than failing. Every other call is delegated.
 struct VerifiedEngine {
     manager: ModelManager,
     model: ModelId,
@@ -271,7 +271,7 @@ mod tests {
         ],
     };
 
-    /// Stands in for CoreML: counts loads and reports one runtime step.
+    /// Stands in for the speech engine: counts loads and reports one runtime step.
     struct FakeEngine(Arc<AtomicU32>);
 
     impl SpeechEngine for FakeEngine {

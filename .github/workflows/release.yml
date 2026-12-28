@@ -249,10 +249,14 @@ jobs:
           restore-keys: |
             macos-release-rust-v2-${{ steps.rust.outputs.rustc_hash }}-${{ env.MACOSX_DEPLOYMENT_TARGET }}-${{ hashFiles('Cargo.lock') }}-
 
+      - name: Ensure cmake
+        run: command -v cmake >/dev/null 2>&1 || brew install cmake
+
       - name: Show toolchains
         run: |
           [[ "$(uname -m)" == "arm64" ]]
           xcodebuild -version
+          cmake --version
           rustc --version
 
       - name: Validate required secrets

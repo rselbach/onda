@@ -16,7 +16,7 @@ use tokio_util::sync::CancellationToken;
 
 use crate::error::{Error, describe};
 use crate::event::{DownloadEvent, DownloadEventKind};
-use crate::integrity::{mark_verified, sha256_file, verify_folder};
+use crate::integrity::{VERIFIED_MARKER, mark_verified, sha256_file, verify_folder};
 use crate::remove::remove_descendant;
 use crate::validate::{manifest_file_path, validate_folder};
 
@@ -359,28 +359,6 @@ impl ModelManager {
     }
 
     fn delete_inner(&self, model: ModelId) -> Result<(), DeleteFailure> {
-        struct DeleteGuard<'a> {
-            inner: &'a Inner,
-            model: ModelId,
-            state: Arc<DeletingState>,
-        }
-
-        impl Drop for DeleteGuard<'_> {
-            fn drop(&mut self) {
-                {
-                    let mut active = self.inner.lock_active();
-                    if matches!(active.get(&self.model), Some(ActiveEntry::Deleting(_))) {
-                        active.remove(&self.model);
-                    }
-                }
-                let _ = self.state.done_tx.send(true);
-                let (lock, cv) = &*self.state.sync;
-                let mut done = lock.lock().unwrap_or_else(PoisonError::into_inner);
-                *done = true;
-                cv.notify_all();
-            }
-        }
-
         let state = loop {
             let sync = {
                 let mut active = self.inner.lock_active();
@@ -530,7 +508,207 @@ impl ModelManager {
                 }
             }
         }
+        self.remove_legacy_coreml();
         deleted
+    }
+
+    fn remove_legacy_coreml(&self) {
+        for model in ModelId::ALL {
+            let Some(manifest) = (self.inner.manifests)(model) else {
+                continue;
+            };
+            let folder = self.model_dir(model);
+            if !is_real_dir(&folder) || legacy_coreml_targets(&folder, model, manifest).is_empty() {
+                continue;
+            }
+            let state = {
+                let mut active = self.inner.lock_active();
+                if active.contains_key(&model) {
+                    continue;
+                }
+                let (done_tx, _) = watch::channel(false);
+                let state = Arc::new(DeletingState {
+                    done_tx,
+                    sync: Arc::new((Mutex::new(false), Condvar::new())),
+                });
+                active.insert(model, ActiveEntry::Deleting(Arc::clone(&state)));
+                state
+            };
+            let _guard = DeleteGuard {
+                inner: &self.inner,
+                model,
+                state,
+            };
+            let lock_path = self.inner.lock_path(model);
+            let file = match open_lock_file(&lock_path) {
+                Ok(file) => file,
+                Err(error) => {
+                    tracing::warn!(%model, path = %lock_path.display(), %error, "could not lock model folder for legacy cleanup");
+                    continue;
+                }
+            };
+            match file.try_lock() {
+                Ok(()) => {}
+                Err(TryLockError::WouldBlock) => {
+                    tracing::debug!(%model, "skipping legacy CoreML cleanup while model folder is locked");
+                    continue;
+                }
+                Err(TryLockError::Error(error)) => {
+                    tracing::warn!(%model, path = %lock_path.display(), %error, "could not lock model folder for legacy cleanup");
+                    continue;
+                }
+            }
+            remove_legacy_coreml_in_folder(self.models_dir(), &folder, model, manifest, true);
+        }
+    }
+}
+
+struct DeleteGuard<'a> {
+    inner: &'a Inner,
+    model: ModelId,
+    state: Arc<DeletingState>,
+}
+
+impl Drop for DeleteGuard<'_> {
+    fn drop(&mut self) {
+        {
+            let mut active = self.inner.lock_active();
+            if matches!(active.get(&self.model), Some(ActiveEntry::Deleting(_))) {
+                active.remove(&self.model);
+            }
+        }
+        let _ = self.state.done_tx.send(true);
+        let (lock, cv) = &*self.state.sync;
+        let mut done = lock.lock().unwrap_or_else(PoisonError::into_inner);
+        *done = true;
+        cv.notify_all();
+    }
+}
+
+fn legacy_coreml_entries(model: ModelId) -> &'static [&'static str] {
+    match model {
+        ModelId::ParakeetTdtV2 => &[
+            "Preprocessor.mlmodelc",
+            "Encoder.mlmodelc",
+            "Decoder.mlmodelc",
+            "JointDecision.mlmodelc",
+            "parakeet_vocab.json",
+            "config.json",
+        ],
+        ModelId::ParakeetUltra => &[
+            "Preprocessor.mlmodelc",
+            "Encoder.mlmodelc",
+            "Decoder.mlmodelc",
+            "JointDecisionv3.mlmodelc",
+            "parakeet_vocab.json",
+            "config.json",
+        ],
+        ModelId::ParakeetJapanese => &[
+            "Preprocessor.mlmodelc",
+            "Encoder.mlmodelc",
+            "Decoderv2.mlmodelc",
+            "Jointerv2.mlmodelc",
+            "vocab.json",
+            "config.json",
+            "metadata.json",
+        ],
+        ModelId::ParakeetUnified => &[
+            "parakeet_unified_encoder_streaming_70_7_7_int8.mlmodelc",
+            "parakeet_unified_decoder.mlmodelc",
+            "parakeet_unified_joint_decision_single_step.mlmodelc",
+            "vocab.json",
+            "metadata.json",
+            "config.json",
+        ],
+        ModelId::CohereTranscribe2Nano => &[
+            "q8/cohere_encoder.mlmodelc",
+            "q8/cohere_decoder_cache_external_v3.mlmodelc",
+            "q8/vocab.json",
+        ],
+        ModelId::SystemSpeech => &[],
+    }
+}
+
+fn manifest_uses(manifest: &ModelManifest, rel: &str) -> bool {
+    manifest.files.iter().any(|file| {
+        file.path == rel
+            || file
+                .path
+                .strip_prefix(rel)
+                .is_some_and(|rest| rest.starts_with('/'))
+    })
+}
+
+fn is_real_dir(path: &Path) -> bool {
+    std::fs::symlink_metadata(path)
+        .is_ok_and(|meta| !meta.file_type().is_symlink() && meta.is_dir())
+}
+
+fn legacy_coreml_targets(folder: &Path, model: ModelId, manifest: &ModelManifest) -> Vec<PathBuf> {
+    let mut targets = Vec::new();
+    for rel in legacy_coreml_entries(model) {
+        if manifest_uses(manifest, rel) {
+            continue;
+        }
+        let rel_path = Path::new(rel);
+        if let Some(parent) = rel_path.parent().filter(|p| !p.as_os_str().is_empty())
+            && !is_real_dir(&folder.join(parent))
+        {
+            continue;
+        }
+        let path = folder.join(rel_path);
+        if std::fs::symlink_metadata(&path).is_ok() {
+            targets.push(path.clone());
+        }
+        if !rel.ends_with(".mlmodelc") {
+            let part = part_path(&path);
+            if std::fs::symlink_metadata(&part).is_ok() {
+                targets.push(part);
+            }
+        }
+    }
+    targets
+}
+
+fn remove_legacy_coreml_in_folder(
+    models_dir: &Path,
+    folder: &Path,
+    model: ModelId,
+    manifest: &ModelManifest,
+    prune_stale_marker_and_empty_dir: bool,
+) {
+    if !is_real_dir(folder) {
+        return;
+    }
+    let mut removed_any = false;
+    for target in legacy_coreml_targets(folder, model, manifest) {
+        match remove_descendant(models_dir, &target) {
+            Ok(()) => {
+                tracing::info!(%model, path = %target.display(), "deleted obsolete CoreML artifact");
+                removed_any = true;
+            }
+            Err(error) => {
+                tracing::warn!(%model, path = %target.display(), %error, "could not delete obsolete CoreML artifact");
+            }
+        }
+    }
+    if model == ModelId::CohereTranscribe2Nano {
+        let q8 = folder.join("q8");
+        if is_real_dir(&q8) {
+            let _ = std::fs::remove_dir(&q8);
+        }
+    }
+    if prune_stale_marker_and_empty_dir
+        && removed_any
+        && !validate_folder(folder, manifest).is_complete()
+    {
+        let marker = folder.join(VERIFIED_MARKER);
+        if std::fs::symlink_metadata(&marker).is_ok()
+            && let Err(error) = remove_descendant(models_dir, &marker)
+        {
+            tracing::warn!(%model, path = %marker.display(), %error, "could not delete stale verification marker");
+        }
+        let _ = std::fs::remove_dir(folder);
     }
 }
 
@@ -683,7 +861,20 @@ impl Job<'_> {
     /// Fetches every file. When this run hashed all of them, marks the
     /// folder verified so the first load skips a second hash; unhashed files
     /// kept from an earlier run leave that to the load.
-    async fn fetch_all(&mut self, manifest: &ModelManifest, folder: &Path) -> Result<(), Error> {
+    async fn fetch_all(
+        &mut self,
+        manifest: &'static ModelManifest,
+        folder: &Path,
+    ) -> Result<(), Error> {
+        if is_real_dir(folder) && !legacy_coreml_targets(folder, self.model, manifest).is_empty() {
+            let models_dir = self.inner.models_dir.clone();
+            let folder = folder.to_path_buf();
+            let model = self.model;
+            let _ = tokio::task::spawn_blocking(move || {
+                remove_legacy_coreml_in_folder(&models_dir, &folder, model, manifest, false);
+            })
+            .await;
+        }
         let mut done = 0;
         let mut fetched_all = true;
         for file in manifest.files {

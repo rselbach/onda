@@ -16,7 +16,7 @@ use super::{
     Message,
     hotkeys::{HeldKeys, Hotkeys},
     output::Output,
-    send, speech,
+    send,
     system::{Desktop, Secrets},
 };
 
@@ -79,13 +79,13 @@ impl Core {
             data_dir: data_dir()?,
             os_language: language,
             platform,
-            catalog: Catalog::gguf(),
+            catalog: Catalog::new(None),
             app_version: env!("ONDA_VERSION").into(),
             runtime: runtime.handle().clone(),
             device_poll_interval: Duration::from_secs(2),
-            manifest: speech::manifest,
+            manifest: onda_asr_gguf::manifest,
             prepare_models_dir: |_: &Path| {},
-            engine_factory: |_| Box::new(speech::engine) as onda_adapters::EngineFactory,
+            engine_factory: |_| Box::new(onda_asr_gguf::engine) as onda_adapters::EngineFactory,
             on_download: move |_| {
                 Arc::new(move |update| send(&download_events, Message::Download(update)))
                     as onda_adapters::DownloadListener

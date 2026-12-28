@@ -130,8 +130,7 @@ pub fn validate_folder(folder: &Path, manifest: &ModelManifest) -> FolderValidat
     validation
 }
 
-// every file now carries a hash, so weights are recognized by name: CoreML
-// compiled models keep their weights in `weights/weight.bin`
+// every file now carries a hash; `weight.bin` marks legacy multi-file weights
 fn is_weight(path: &str) -> bool {
     path.ends_with("weight.bin")
 }

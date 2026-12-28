@@ -78,7 +78,7 @@ jobs:
                 run_macos=true
                 run_linux=true
                 ;;
-              site/* | LICENSE | *.md | .agents/* | scripts/deploy-site.sh | scripts/site-nginx.conf | scripts/verify-published-feeds.py | scripts/gen-model-manifest.py | .github/workflows/republish-feeds.yml | .github/actionlint.yaml)
+              site/* | LICENSE | *.md | .agents/* | scripts/deploy-site.sh | scripts/site-nginx.conf | scripts/verify-published-feeds.py | .github/workflows/republish-feeds.yml | .github/actionlint.yaml)
                 ;;
               *)
                 run_macos=true
@@ -244,10 +244,14 @@ jobs:
           shared-key: macos-rust
           env-vars: MACOSX_DEPLOYMENT_TARGET
 
+      - name: Ensure cmake
+        run: command -v cmake >/dev/null 2>&1 || brew install cmake
+
       - name: Show toolchains
         run: |
           [[ "$(uname -m)" == "arm64" ]]
           xcodebuild -version
+          cmake --version
           rustc --version
           cargo --version
 

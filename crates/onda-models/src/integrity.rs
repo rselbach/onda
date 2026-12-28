@@ -1,6 +1,6 @@
 //! Content verification of a model folder before an engine reads it.
 //!
-//! CoreML crashes the process, rather than failing, on some corrupt model
+//! Native inference can crash the process, rather than failing, on some corrupt model
 //! files, and a corrupt file of the right size passes launch validation
 //! (DL-5). So every file is hashed against its manifest SHA-256 before a
 //! load. Hashing ~600 MB on every load is wasteful, so a successful full

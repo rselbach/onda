@@ -8,8 +8,8 @@ Choosing, downloading, loading, and deleting speech models.
 - `mdl-download-and-use`: "Download & Use" with a progress bar, Cancel, then
   the load (DL-*, OVL-16..19).
 - `mdl-delete`: trash button, confirmation alert.
-- `mdl-load`: first load compiles CoreML (~12 s on a fresh binary); tray
-  shows progress; log `compiled model` lines then `model loaded`.
+- `mdl-load`: first load verifies the model SHA-256 and loads the GGUF weights;
+  tray shows progress; log line `model loaded`.
 - `mdl-compatibility`: language vs model note with its action button.
 - `mdl-failure`: "Retry Loading Model" / "Re-download Model" menu items after
   a load failure.
@@ -47,9 +47,9 @@ Use Main window > Speech or the status menu during a load or after a failure.
 ## On Linux
 
 Linux runs GGUF models on the CPU: `parakeet-tdt-v2`, `parakeet-ultra`,
-`parakeet-ja`, and `parakeet-unified`. `mdl-system-speech` and the CoreML compile of
-`mdl-load` do not exist. Only Parakeet Unified shows a live preview, and
-it needs four CPUs.
+`parakeet-ja`, `parakeet-unified`, and `cohere-transcribe-2-nano`.
+`mdl-system-speech` does not exist on Linux. Only Parakeet Unified shows a live
+preview, and on the CPU backend it needs four CPUs.
 
 Driving it:
 
@@ -88,5 +88,5 @@ Gotchas:
   leaves the shared file alone. Never edit the files in
   `~/.cache/onda-dev-models`.
 - If a dev model is missing, download it once from the pinned URL in
-  `shell/linux/src/linux/speech.rs` into that directory and check its
+  `crates/onda-asr-gguf/src/lib.rs` into that directory and check its
   SHA-256. The helper will not do it for you.

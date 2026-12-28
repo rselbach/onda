@@ -273,7 +273,7 @@ mod tests {
             ("vi", &[COHERE, SYS]),
             ("hi", &[SYS]),
         ];
-        for catalog in [with_system(), without_system(), Catalog::gguf()] {
+        for catalog in [with_system(), without_system()] {
             for &(code, order) in cases {
                 let expected: Vec<_> = order
                     .iter()
@@ -302,7 +302,7 @@ mod tests {
 
     #[test]
     fn explicit_language_choices_match_the_catalog() {
-        for catalog in [with_system(), without_system(), Catalog::gguf()] {
+        for catalog in [with_system(), without_system()] {
             for lang in Language::all() {
                 let models = routes(&catalog, LanguageSetting::Specific(lang));
                 for info in catalog.models() {
@@ -577,12 +577,11 @@ mod tests {
         assert_eq!(default_model(&mac, lang("auto")), SYS);
         assert_eq!(default_model(&mac, lang("hi")), SYS);
         assert_eq!(default_model(&mac, lang("ko")), COHERE);
-        for catalog in [without_system(), Catalog::gguf()] {
-            assert_eq!(default_model(&catalog, lang("auto")), ULTRA);
-            assert_eq!(default_model(&catalog, lang("ko")), COHERE);
-            // No Hindi model: fall back to Auto.
-            assert_eq!(default_model(&catalog, lang("hi")), ULTRA);
-        }
+        let catalog = without_system();
+        assert_eq!(default_model(&catalog, lang("auto")), ULTRA);
+        assert_eq!(default_model(&catalog, lang("ko")), COHERE);
+        // No Hindi model: fall back to Auto.
+        assert_eq!(default_model(&catalog, lang("hi")), ULTRA);
     }
 
     #[test]
@@ -880,7 +879,7 @@ mod tests {
                 availability: ModelAvailability::NotDownloaded,
                 want_text: "Parakeet TDT v2 can't transcribe German, so dictation will come out garbled.",
                 want_action: Some((
-                    "Download & Use Parakeet Ultra (~632MB)",
+                    "Download & Use Parakeet Ultra (~740MB)",
                     NoteActionKind::DownloadAndUse,
                     true,
                 )),

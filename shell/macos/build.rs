@@ -97,7 +97,6 @@ fn build_swift_bridges() {
         "CoreAudio",
         "CoreFoundation",
         "CoreGraphics",
-        "CoreML",
         "CoreVideo",
         "Foundation",
         "FoundationModels",

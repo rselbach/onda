@@ -1393,11 +1393,7 @@ impl Harness {
             restart_answer: Mutex::default(),
             files_error: Mutex::default(),
         });
-        let catalog = if platform.os_name == "Linux" {
-            Catalog::gguf()
-        } else {
-            Catalog::new(system_speech.as_ref().map(|speech| speech.info()))
-        };
+        let catalog = Catalog::new(system_speech.as_ref().map(|speech| speech.info()));
         if let Some(speech) = system_speech {
             *lock(&models.system_speech) = Some((speech, settings.clone()));
         }
