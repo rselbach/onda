@@ -174,11 +174,7 @@ impl ShortcutRecorder {
     fn key_down(&mut self, key: KeyCode, modifiers: ModifierSet) -> RecorderOutcome {
         let escape = key == KeyCode::ESCAPE;
         let shortcut = Shortcut::new(key, modifiers);
-        let error = shortcut
-            .as_ref()
-            .err()
-            .copied()
-            .map_or(0, validation_code);
+        let error = shortcut.as_ref().err().copied().map_or(0, validation_code);
         match crate::blood::onda_recorder_key(self, escape, error) {
             0 => RecorderOutcome::PassThrough,
             2 => RecorderOutcome::Cancel,

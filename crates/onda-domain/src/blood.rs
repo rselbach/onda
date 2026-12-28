@@ -960,11 +960,8 @@ unsafe extern "C" {
         escape: bool,
         error: u8,
     ) -> u8;
-    pub(crate) safe fn onda_reenable(
-        state: &mut StreamReenablePolicy,
-        now: u64,
-        window: u64,
-    ) -> u8;
+    pub(crate) safe fn onda_reenable(state: &mut StreamReenablePolicy, now: u64, window: u64)
+    -> u8;
     pub(crate) safe fn onda_reenable_event(state: &mut StreamReenablePolicy);
     pub(crate) safe fn onda_retry_failure(
         state: &mut RegistrationRetry,
@@ -992,20 +989,11 @@ unsafe extern "C" {
         out: *mut u8,
         len: usize,
     ) -> u64;
-    pub(crate) safe fn onda_hotkey_route(
-        id: u32,
-        pressed: bool,
-        dictation: u32,
-        cancel: u32,
-    ) -> u8;
+    pub(crate) safe fn onda_hotkey_route(id: u32, pressed: bool, dictation: u32, cancel: u32)
+    -> u8;
 }
 
-pub(crate) fn cancel_modifiers(
-    lone: bool,
-    lone_family: u8,
-    combo: u8,
-    out: &mut [u8],
-) -> usize {
+pub(crate) fn cancel_modifiers(lone: bool, lone_family: u8, combo: u8, out: &mut [u8]) -> usize {
     // SAFETY: The output slice is exclusively borrowed with its exact capacity.
     unsafe { onda_cancel_modifiers(lone, lone_family, combo, out.as_mut_ptr(), out.len()) as usize }
 }

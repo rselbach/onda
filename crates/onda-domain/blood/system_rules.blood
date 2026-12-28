@@ -209,9 +209,9 @@ priv const FAIL_INSTALL: u8 = 5
 priv const FAIL_RELAUNCH: u8 = 6
 priv const FAIL_REQUIRES_NEWER_OS: u8 = 7
 
-priv const ACTION_CHECK: u8 = 0
-priv const ACTION_RESTART: u8 = 1
-priv const ACTION_DOWNLOAD: u8 = 2
+priv const UPDATE_ACTION_CHECK: u8 = 0
+priv const UPDATE_ACTION_RESTART: u8 = 1
+priv const UPDATE_ACTION_DOWNLOAD: u8 = 2
 
 priv const TONE_SECONDARY: u8 = 0
 priv const TONE_WARNING: u8 = 1
@@ -232,27 +232,27 @@ pub struct UpdateCaptionOut {
 
 priv fn control_plan(status: u8, failure: u8, dictating: bool, version: str) -> (str, bool, u8) {
     if status == UPDATE_DISABLED || (status == UPDATE_FAILED && failure == FAIL_RELAUNCH) {
-        return ("Check for Updates…", false, ACTION_CHECK)
+        return ("Check for Updates…", false, UPDATE_ACTION_CHECK)
     }
     if status == UPDATE_IDLE || status == UPDATE_UP_TO_DATE || status == UPDATE_FAILED {
-        return ("Check for Updates…", true, ACTION_CHECK)
+        return ("Check for Updates…", true, UPDATE_ACTION_CHECK)
     }
     if status == UPDATE_CHECKING {
-        return ("Checking for Updates…", false, ACTION_CHECK)
+        return ("Checking for Updates…", false, UPDATE_ACTION_CHECK)
     }
     if status == UPDATE_DOWNLOADING {
-        return ("Downloading Update…", false, ACTION_CHECK)
+        return ("Downloading Update…", false, UPDATE_ACTION_CHECK)
     }
     if status == UPDATE_READY {
-        return ("Restart to Update", !dictating, ACTION_RESTART)
+        return ("Restart to Update", !dictating, UPDATE_ACTION_RESTART)
     }
     if status == UPDATE_INSTALLING {
-        return ("Restarting…", false, ACTION_RESTART)
+        return ("Restarting…", false, UPDATE_ACTION_RESTART)
     }
     if status == UPDATE_AVAILABLE {
-        return ("Download Onda ${version}…", true, ACTION_DOWNLOAD)
+        return ("Download Onda ${version}…", true, UPDATE_ACTION_DOWNLOAD)
     }
-    ("Check for Updates…", false, ACTION_CHECK)
+    ("Check for Updates…", false, UPDATE_ACTION_CHECK)
 }
 
 @export("onda_update_control")
@@ -383,17 +383,17 @@ test "update control and caption share the failure rules" {
     let title = [0u8; 128]
     let n = update_control(UPDATE_READY, FAIL_NONE, true, version.view_of(),
                            mut control, mut title) - 1
-    assert !control.enabled && control.action == ACTION_RESTART
+    assert !control.enabled && control.action == UPDATE_ACTION_RESTART
     let ready_title = std.text.from_utf8_slice(title[0..n]) ?? "bad"
     assert ready_title == "Restart to Update"
     let n2 = update_control(UPDATE_AVAILABLE, FAIL_NONE, false, version.view_of(),
                             mut control, mut title) - 1
-    assert control.enabled && control.action == ACTION_DOWNLOAD
+    assert control.enabled && control.action == UPDATE_ACTION_DOWNLOAD
     let available_title = std.text.from_utf8_slice(title[0..n2]) ?? "bad"
     assert available_title == "Download Onda 2.0.0…"
     update_control(UPDATE_FAILED, FAIL_RELAUNCH, false, version.view_of(),
                    mut control, mut title)
-    assert !control.enabled && control.action == ACTION_CHECK
+    assert !control.enabled && control.action == UPDATE_ACTION_CHECK
 
     let caption = UpdateCaptionOut {}
     let text = [0u8; 256]

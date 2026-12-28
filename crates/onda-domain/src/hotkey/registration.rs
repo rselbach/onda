@@ -272,9 +272,7 @@ pub const CANCEL_HOTKEY_ID: u32 = 2;
 /// session; HOT-34 cancels on plain Escape only.)
 pub fn cancel_hotkey_modifiers(shortcut: &Shortcut) -> Vec<ModifierSet> {
     let lone = shortcut.lone_modifier();
-    let lone_family = lone
-        .and_then(|key| key.modifier())
-        .map_or(0, modifier_bit);
+    let lone_family = lone.and_then(|key| key.modifier()).map_or(0, modifier_bit);
     let combo = modifier_bits(shortcut.modifiers());
     let mut out = [0u8; 2];
     let count = crate::blood::cancel_modifiers(lone.is_some(), lone_family, combo, &mut out);

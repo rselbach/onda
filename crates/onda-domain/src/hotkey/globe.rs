@@ -54,9 +54,7 @@ fn warning_from_code(code: u8) -> Option<&'static str> {
         1 => Some(
             "Pressing 🌐 also switches your input source. Set “Press 🌐 key to” to Do Nothing.",
         ),
-        2 => Some(
-            "Pressing 🌐 also opens Emoji & Symbols. Set “Press 🌐 key to” to Do Nothing.",
-        ),
+        2 => Some("Pressing 🌐 also opens Emoji & Symbols. Set “Press 🌐 key to” to Do Nothing."),
         3 => Some(
             "Pressing 🌐 twice also starts macOS dictation. Set “Press 🌐 key to” to Do Nothing.",
         ),
