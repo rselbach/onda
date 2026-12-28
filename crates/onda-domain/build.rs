@@ -7,6 +7,10 @@ fn main() {
     // too, without recursively watching Blood's mutable .blood cache.
     println!("cargo:rerun-if-changed=src/blood");
     println!("cargo:rerun-if-changed=../onda-app/src/session/blood.rs");
+    println!("cargo:rerun-if-changed=../onda-app/src/views");
+    println!("cargo:rerun-if-changed=../onda-update/src/blood.rs");
+    println!("cargo:rerun-if-changed=../onda-audio/src/blood.rs");
+    println!("cargo:rerun-if-changed=../onda-cleanup-local/src/blood.rs");
     for file in std::fs::read_dir("blood").unwrap().flatten() {
         let path = file.path();
         if path.extension().is_some_and(|ext| ext == "blood") {
