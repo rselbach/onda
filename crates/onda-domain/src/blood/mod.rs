@@ -1,5 +1,7 @@
 //! Borrowed-slice ABI of the Blood dictation engine. No pointer escapes a call.
 //! Keep these declarations in sync with `blood build --emit-header`.
+pub(crate) mod history_entry;
+pub(crate) mod languages_providers;
 pub(crate) mod messages;
 pub(crate) mod model_catalog;
 pub(crate) mod shortcut_full;
@@ -8,8 +10,6 @@ use crate::hotkey::{
     FailureMailbox, LoneModifierGesture, PressRouter, RegistrationRetry, ShortcutRecorder,
     StreamReenablePolicy,
 };
-
-pub(crate) mod languages_providers;
 
 #[repr(C)]
 #[derive(Default)]

@@ -2,10 +2,7 @@
 
 use std::fmt;
 
-use super::SAMPLE_RATE;
-
 const HEADER_LEN: usize = 44;
-const BYTES_PER_SAMPLE: usize = 2;
 
 /// The recording does not fit in a WAV file (HIS-11).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -23,52 +20,9 @@ impl std::error::Error for WavTooLarge {}
 /// samples write as 0; values clamp to ±1, so -1 and below write as -32768
 /// and 1 and above as 32767.
 pub fn encode_wav(samples: &[f32]) -> Result<Vec<u8>, WavTooLarge> {
-    let data_len = data_len(samples.len()).ok_or(WavTooLarge)?;
-    let channels: u16 = 1;
-    let block_align = channels * BYTES_PER_SAMPLE as u16;
-
-    let mut wav = Vec::with_capacity(HEADER_LEN + data_len as usize);
-    wav.extend_from_slice(b"RIFF");
-    wav.extend_from_slice(&(36 + data_len).to_le_bytes());
-    wav.extend_from_slice(b"WAVE");
-    wav.extend_from_slice(b"fmt ");
-    wav.extend_from_slice(&16u32.to_le_bytes());
-    wav.extend_from_slice(&1u16.to_le_bytes());
-    wav.extend_from_slice(&channels.to_le_bytes());
-    wav.extend_from_slice(&SAMPLE_RATE.to_le_bytes());
-    wav.extend_from_slice(&(SAMPLE_RATE * u32::from(block_align)).to_le_bytes());
-    wav.extend_from_slice(&block_align.to_le_bytes());
-    wav.extend_from_slice(&16u16.to_le_bytes());
-    wav.extend_from_slice(b"data");
-    wav.extend_from_slice(&data_len.to_le_bytes());
-    for &sample in samples {
-        wav.extend_from_slice(&pcm16(sample).to_le_bytes());
-    }
-    Ok(wav)
-}
-
-// the RIFF size field (36 + data) must fit in a u32.
-fn data_len(sample_count: usize) -> Option<u32> {
-    let len = sample_count.checked_mul(BYTES_PER_SAMPLE)?;
-    let len = u32::try_from(len).ok()?;
-    match len <= u32::MAX - 36 {
-        true => Some(len),
-        false => None,
-    }
-}
-
-fn pcm16(sample: f32) -> i16 {
-    if sample.is_nan() {
-        return 0;
-    }
-    if sample <= -1.0 {
-        return i16::MIN;
-    }
-    if sample >= 1.0 {
-        return i16::MAX;
-    }
-    // |sample| < 1, so the product is within i16 range.
-    (sample * f32::from(i16::MAX)).round() as i16
+    let data_len = crate::blood::history_entry::wav_data_len(samples.len()).ok_or(WavTooLarge)?;
+    crate::blood::history_entry::encode_wav(samples, HEADER_LEN + data_len as usize)
+        .ok_or(WavTooLarge)
 }
 
 #[cfg(test)]
@@ -232,7 +186,12 @@ mod tests {
             },
         ];
         for tc in cases {
-            assert_eq!(data_len(tc.sample_count), tc.want, "{}", tc.name);
+            assert_eq!(
+                crate::blood::history_entry::wav_data_len(tc.sample_count),
+                tc.want,
+                "{}",
+                tc.name
+            );
         }
         assert_eq!(
             WavTooLarge.to_string(),

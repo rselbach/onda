@@ -1,0 +1,623 @@
+namespace dictation
+
+// WAV encoding of kept recordings (HIS-5, HIS-11).
+priv const HE_WAV_HEADER: u64 = 44
+priv const HE_WAV_MAX_SAMPLES: u64 = 2147483629
+priv const HE_SAMPLE_RATE: u32 = 16000
+
+// Return the data byte count plus one, or 0 when the RIFF size cannot fit.
+@export("onda_he_wav_data_len")
+pub fn wav_data_len(sample_count: u64) -> u64 {
+    if sample_count > HE_WAV_MAX_SAMPLES { return 0 }
+    sample_count * 2 + 1
+}
+
+priv fn he_pcm16(sample: f32) -> i16 {
+    if std.f32.is_nan(sample) { return 0 }
+    if sample <= -1.0 { return std.i16.MIN }
+    if sample >= 1.0 { return std.i16.MAX }
+    std.f32.to_i16(std.f32.round(sample * 32767.0))
+}
+
+priv fn he_put_bytes(mut out: [u8], at: u64, src: [u8]) {
+    for i in 0..src.len() { out[at + i] = src[i] }
+}
+
+@export("onda_he_encode_wav")
+pub fn encode_wav(samples: [f32], mut out: [u8]) -> u64 {
+    let count = samples.len()
+    if count > HE_WAV_MAX_SAMPLES { return 0 }
+    let data_len = count * 2
+    if out.len() < HE_WAV_HEADER + data_len { return 0 }
+    he_put_bytes(mut out, 0, b"RIFF")
+    std.bytes.store_u32_le_slice(mut out, 4, (36 + data_len).to_u32())
+    he_put_bytes(mut out, 8, b"WAVE")
+    he_put_bytes(mut out, 12, b"fmt ")
+    std.bytes.store_u32_le_slice(mut out, 16, 16)
+    std.bytes.store_u16_le_slice(mut out, 20, 1)
+    std.bytes.store_u16_le_slice(mut out, 22, 1)
+    std.bytes.store_u32_le_slice(mut out, 24, HE_SAMPLE_RATE)
+    std.bytes.store_u32_le_slice(mut out, 28, HE_SAMPLE_RATE * 2)
+    std.bytes.store_u16_le_slice(mut out, 32, 2)
+    std.bytes.store_u16_le_slice(mut out, 34, 16)
+    he_put_bytes(mut out, 36, b"data")
+    std.bytes.store_u32_le_slice(mut out, 40, data_len.to_u32())
+    for i in 0..count {
+        let sample = he_pcm16(samples[i]).to_u16()
+        std.bytes.store_u16_le_slice(mut out, HE_WAV_HEADER + i * 2, sample)
+    }
+    HE_WAV_HEADER + data_len + 1
+}
+
+// One path segment that cannot escape its parent folder (HIS-8, ARCH-12).
+@export("onda_he_safe_name")
+pub fn safe_name(name: [u8]) -> bool {
+    if name.len() == 0 { return false }
+    if name.len() == 1 && name[0] == 46 { return false }
+    if name.len() == 2 && name[0] == 46 && name[1] == 46 { return false }
+    for i in 0..name.len() {
+        let b = name[i]
+        if b == 47 || b == 92 { return false }
+    }
+    true
+}
+
+// UUID parsing and formatting for metadata and entry folder names.
+priv const HE_HEX: str = "0123456789ABCDEF"
+
+priv fn he_hex_value(b: u8) -> u8 {
+    if b >= 48 && b <= 57 { return b - 48 }
+    if b >= 65 && b <= 70 { return b - 55 }
+    if b >= 97 && b <= 102 { return b - 87 }
+    255
+}
+
+priv fn he_parse_uuid(s: str, mut out: [u8]) -> bool {
+    if out.len() < 16 { return false }
+    let start: u64 = 0
+    let end = s.len()
+    if end >= 2 && s.byte(0) == 123 && s.byte(end - 1) == 125 {
+        start = 1
+        end -= 1
+    } else if end >= 9 && s.starts_with("urn:uuid:") {
+        start = 9
+    }
+    let span = end - start
+    if span != 32 && span != 36 { return false }
+    let index: u64 = 0
+    let high: u8 = 0
+    let have_high = false
+    for i in start..end {
+        let b = s.byte(i)
+        if b == 45 {
+            let rel = i - start
+            if span != 36 || !(rel == 8 || rel == 13 || rel == 18 || rel == 23) { return false }
+            continue
+        }
+        let value = he_hex_value(b)
+        if value == 255 { return false }
+        if !have_high {
+            high = value
+            have_high = true
+        } else {
+            if index >= 16 { return false }
+            out[index] = high * 16 + value
+            index += 1
+            have_high = false
+        }
+    }
+    !have_high && index == 16
+}
+
+priv fn he_push_uuid(mut b: std.text.Builder, id: [u8]) {
+    for i in 0..16 {
+        if i == 4 || i == 6 || i == 8 || i == 10 { b.push_byte(45) }
+        let value = id[i]
+        b.push_byte(HE_HEX.byte((value / 16).to_u64()))
+        b.push_byte(HE_HEX.byte((value % 16).to_u64()))
+    }
+}
+
+priv fn he_format_uuid(id: [u8]) -> str {
+    let b = std.text.Builder.with_capacity(36)
+    he_push_uuid(mut b, id)
+    b.to_str()
+}
+
+// UTC timestamp parsing and formatting (ISO 8601, proleptic Gregorian).
+priv struct HE_Date {
+    year: i64
+    month: i64
+    day: i64
+}
+
+priv struct HE_Time {
+    ok: bool = false
+    seconds: i64 = 0
+    nanos: i32 = 0
+}
+
+priv fn he_is_leap(year: i64) -> bool {
+    (year % 4 == 0 && year % 100 != 0) || year % 400 == 0
+}
+
+priv fn he_days_in_month(year: i64, month: u64) -> u64 {
+    match month {
+        1 | 3 | 5 | 7 | 8 | 10 | 12 => 31
+        4 | 6 | 9 | 11 => 30
+        2 => if he_is_leap(year) { 29 } else { 28 }
+        _ => 0
+    }
+}
+
+priv fn he_days_from_civil(year: i64, month: i64, day: i64) -> i64 {
+    let y = year - (if month <= 2 { 1 } else { 0 })
+    let era = std.i64.div_floor(y, 400)
+    let yoe = y - era * 400
+    let mp = month + (if month > 2 { -3 } else { 9 })
+    let doy = (153 * mp + 2) / 5 + day - 1
+    let doe = yoe * 365 + yoe / 4 - yoe / 100 + doy
+    era * 146097 + doe - 719468
+}
+
+priv fn he_civil_from_days(days: i64) -> HE_Date {
+    let z = days + 719468
+    let era = std.i64.div_floor(z, 146097)
+    let doe = z - era * 146097
+    let yoe = (doe - doe / 1460 + doe / 36524 - doe / 146096) / 365
+    let y = yoe + era * 400
+    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100)
+    let mp = (5 * doy + 2) / 153
+    let day = doy - (153 * mp + 2) / 5 + 1
+    let month = mp + (if mp < 10 { 3 } else { -9 })
+    let year = y + (if month <= 2 { 1 } else { 0 })
+    HE_Date { year: year, month: month, day: day }
+}
+
+priv fn he_read_digits(s: str, mut at: u64, count: u64) -> Option<u64> {
+    if at + count > s.len() { return Option.None }
+    let value: u64 = 0
+    for i in 0..count {
+        let b = s.byte(at + i)
+        if b < 48 || b > 57 { return Option.None }
+        value = value * 10 + (b - 48).to_u64()
+    }
+    at += count
+    Option.Some(value)
+}
+
+priv fn he_expect(s: str, mut at: u64, want: u8) -> bool {
+    if at < s.len() && s.byte(at) == want {
+        at += 1
+        return true
+    }
+    false
+}
+
+priv fn he_parse_timestamp(text: str) -> HE_Time {
+    let at: u64 = 0
+    let negative = false
+    if at < text.len() && text.byte(at) == 45 {
+        negative = true
+        at += 1
+    }
+    let year_mag = he_read_digits(text, mut at, 4) ?? return HE_Time {}
+    let year = if negative { -year_mag.to_i64() } else { year_mag.to_i64() }
+    if !he_expect(text, mut at, 45) { return HE_Time {} }
+    let month = he_read_digits(text, mut at, 2) ?? return HE_Time {}
+    if !he_expect(text, mut at, 45) { return HE_Time {} }
+    let day = he_read_digits(text, mut at, 2) ?? return HE_Time {}
+    if at >= text.len() { return HE_Time {} }
+    let sep = text.byte(at)
+    if sep != 84 && sep != 116 && sep != 32 { return HE_Time {} }
+    at += 1
+    let hour = he_read_digits(text, mut at, 2) ?? return HE_Time {}
+    if !he_expect(text, mut at, 58) { return HE_Time {} }
+    let minute = he_read_digits(text, mut at, 2) ?? return HE_Time {}
+    if !he_expect(text, mut at, 58) { return HE_Time {} }
+    let second = he_read_digits(text, mut at, 2) ?? return HE_Time {}
+    let nanos: u64 = 0
+    if at < text.len() && (text.byte(at) == 46 || text.byte(at) == 44) {
+        at += 1
+        let start = at
+        while at < text.len() && text.byte(at) >= 48 && text.byte(at) <= 57 {
+            if at - start < 9 { nanos = nanos * 10 + (text.byte(at) - 48).to_u64() }
+            at += 1
+        }
+        let digits = at - start
+        if digits == 0 || digits > 9 { return HE_Time {} }
+        let pad = digits
+        while pad < 9 {
+            nanos *= 10
+            pad += 1
+        }
+    }
+    if month < 1 || month > 12 { return HE_Time {} }
+    if day < 1 || day > he_days_in_month(year, month) { return HE_Time {} }
+    if hour > 23 || minute > 59 || second > 59 { return HE_Time {} }
+    if at >= text.len() { return HE_Time {} }
+    let zone = text.byte(at)
+    let offset: i64 = 0
+    if zone == 90 || zone == 122 {
+        at += 1
+    } else if zone == 43 || zone == 45 {
+        let sign: i64 = if zone == 43 { 1 } else { -1 }
+        at += 1
+        let off_hour = he_read_digits(text, mut at, 2) ?? return HE_Time {}
+        let off_minute: u64 = 0
+        if at < text.len() && text.byte(at) == 58 {
+            at += 1
+            off_minute = he_read_digits(text, mut at, 2) ?? return HE_Time {}
+        } else if at + 2 <= text.len() && text.byte(at) >= 48 && text.byte(at) <= 57 {
+            off_minute = he_read_digits(text, mut at, 2) ?? return HE_Time {}
+        }
+        if off_hour > 23 || off_minute > 59 { return HE_Time {} }
+        offset = sign * (off_hour.to_i64() * 3600 + off_minute.to_i64() * 60)
+    } else {
+        return HE_Time {}
+    }
+    if at != text.len() { return HE_Time {} }
+    let days = he_days_from_civil(year, month.to_i64(), day.to_i64())
+    let local = days * 86400 + hour.to_i64() * 3600 + minute.to_i64() * 60 + second.to_i64()
+    HE_Time { ok: true, seconds: local - offset, nanos: nanos.to_i32() }
+}
+
+priv fn he_push_digits(mut b: std.text.Builder, value: i64, width: u64) {
+    let v = value.to_u64()
+    let div: u64 = 1
+    let i: u64 = 1
+    while i < width {
+        div *= 10
+        i += 1
+    }
+    while div > 0 {
+        let digit = (v / div) % 10
+        b.push_byte((48 + digit).to_u8())
+        div /= 10
+    }
+}
+
+priv fn he_format_timestamp(seconds: i64, nanos: i32, directory: bool) -> str {
+    let sec = seconds
+    let ns = nanos.to_i64()
+    if ns < 0 {
+        sec -= 1
+        ns += 1000000000
+    }
+    let days = std.i64.div_floor(sec, 86400)
+    let rem = sec - days * 86400
+    let hour = rem / 3600
+    let minute = (rem % 3600) / 60
+    let second = rem % 60
+    let date = he_civil_from_days(days)
+    let b = std.text.Builder.with_capacity(40)
+    if date.year < 0 {
+        b.push_byte(45)
+        he_push_digits(mut b, -date.year, 4)
+    } else {
+        he_push_digits(mut b, date.year, 4)
+    }
+    b.push_byte(45)
+    he_push_digits(mut b, date.month, 2)
+    b.push_byte(45)
+    he_push_digits(mut b, date.day, 2)
+    b.push_byte(84)
+    let sep: u8 = if directory { 45 } else { 58 }
+    he_push_digits(mut b, hour, 2)
+    b.push_byte(sep)
+    he_push_digits(mut b, minute, 2)
+    b.push_byte(sep)
+    he_push_digits(mut b, second, 2)
+    if directory {
+        b.push_byte(46)
+        he_push_digits(mut b, ns / 1000000, 3)
+    }
+    b.push_byte(90)
+    b.to_str()
+}
+
+@export("onda_he_directory_name")
+pub fn directory_name(seconds: i64, nanos: i32, id: [u8], mut out: [u8]) -> u64 {
+    if id.len() < 16 { return 0 }
+    let b = std.text.Builder.with_capacity(64)
+    b.push_str(he_format_timestamp(seconds, nanos, true))
+    b.push_byte(45)
+    he_push_uuid(mut b, id)
+    let text = b.to_str()
+    if text.len() <= out.len() {
+        for i in 0..text.len() { out[i] = text.byte(i) }
+    }
+    text.len() + 1
+}
+
+// Entry metadata (HIS-3, HIS-4, HIS-5). The host exchanges a length-prefixed
+// binary projection so JSON and validation live in one place.
+@derive(std.Json)
+priv struct HE_Metadata {
+    @std.Json(rename: "appBundleID", omit_empty: true)
+    app_bundle_id: Option<str>
+    @std.Json(rename: "appName", omit_empty: true)
+    app_name: Option<str>
+    @std.Json(rename: "audioByteCount", default: true)
+    audio_byte_count: Option<u64>
+    @std.Json(rename: "audioFilename", omit_empty: true)
+    audio_filename: Option<str>
+    @std.Json(rename: "directoryName")
+    directory_name: str
+    duration: f64
+    id: str
+    language: str
+    @std.Json(rename: "modelID")
+    model_id: str
+    @std.Json(rename: "modelName")
+    model_name: str
+    @std.Json(rename: "postProcessingErrorDescription", omit_empty: true)
+    post_processing_error_description: Option<str>
+    @std.Json(rename: "rawTranscript", omit_empty: true)
+    raw_transcript: Option<str>
+    @std.Json(rename: "sampleRate")
+    sample_rate: u32
+    timestamp: str
+    transcript: str
+    @std.Json(rename: "wasPostProcessed", default: true)
+    was_post_processed: Option<bool>
+}
+
+@derive(std.Json)
+priv struct HE_Wire {
+    id: Vec<u8>
+    seconds: i64
+    nanos: i32
+    duration: f64
+    sample_rate: u32
+    audio_byte_count: u64
+    was_post_processed: bool
+    model_id: str
+    model_name: str
+    language: str
+    transcript: str
+    directory_name: str
+    audio_filename: Option<str>
+    raw_transcript: Option<str>
+    post_processing_error_description: Option<str>
+    app_name: Option<str>
+    app_bundle_id: Option<str>
+}
+
+priv fn he_write_text(text: str, mut out: [u8]) -> u64 {
+    if text.len() <= out.len() {
+        for i in 0..text.len() { out[i] = text.byte(i) }
+    }
+    text.len() + 1
+}
+
+priv fn he_write_bytes(data: [u8], mut out: [u8]) -> u64 {
+    if data.len() <= out.len() {
+        for i in 0..data.len() { out[i] = data[i] }
+    }
+    data.len() + 1
+}
+
+@export("onda_he_encode_metadata")
+pub fn encode_metadata(data: [u8], mut out: [u8]) -> u64 {
+    let wire = try {
+        std.json.decode_bytes<HE_Wire>(data)?
+    } catch {
+        std.json.Bad { .. } => return 0
+    }
+    if wire.id.len() != 16 { return 0 }
+    let metadata = HE_Metadata {
+        app_bundle_id: wire.app_bundle_id,
+        app_name: wire.app_name,
+        audio_byte_count: Option.Some(wire.audio_byte_count),
+        audio_filename: wire.audio_filename,
+        directory_name: wire.directory_name,
+        duration: wire.duration,
+        id: he_format_uuid(wire.id),
+        language: wire.language,
+        model_id: wire.model_id,
+        model_name: wire.model_name,
+        post_processing_error_description: wire.post_processing_error_description,
+        raw_transcript: wire.raw_transcript,
+        sample_rate: wire.sample_rate,
+        timestamp: he_format_timestamp(wire.seconds, wire.nanos, false),
+        transcript: wire.transcript,
+        was_post_processed: Option.Some(wire.was_post_processed),
+    }
+    he_write_text(std.json.encode_pretty(metadata), mut out)
+}
+
+priv fn he_error_result(status: u8, text: str, mut out: [u8]) -> u64 {
+    let result = Vec.with_capacity_u8(text.len() + 1)
+    result.push_byte(status)
+    result.push_str(text)
+    he_write_bytes(result.view_of(), mut out)
+}
+
+@export("onda_he_decode_metadata")
+pub fn decode_metadata(data: [u8], mut out: [u8]) -> u64 {
+    let metadata = try {
+        std.json.decode_bytes<HE_Metadata>(data)?
+    } catch {
+        std.json.Bad { .. } => return he_error_result(1, "invalid metadata JSON", mut out)
+    }
+    let id = [0u8; 16]
+    if !he_parse_uuid(metadata.id, mut id) {
+        return he_error_result(1, "id '${metadata.id}': invalid UUID", mut out)
+    }
+    let time = he_parse_timestamp(metadata.timestamp)
+    if !time.ok {
+        return he_error_result(1, "timestamp '${metadata.timestamp}': invalid timestamp", mut out)
+    }
+    if !safe_name(metadata.directory_name) {
+        return he_error_result(2, metadata.directory_name, mut out)
+    }
+    let audio_filename: Option<str> = match metadata.audio_filename {
+        .Some(name) => {
+            if !safe_name(name) { return he_error_result(2, name, mut out) }
+            Option.Some(name)
+        }
+        .None => Option.None
+    }
+    let id_vec = Vec.with_capacity_u8(16)
+    id_vec.push_bytes(id)
+    let wire = HE_Wire {
+        id: id_vec,
+        seconds: time.seconds,
+        nanos: time.nanos,
+        duration: metadata.duration,
+        sample_rate: metadata.sample_rate,
+        audio_byte_count: if audio_filename.is_some() { metadata.audio_byte_count.unwrap_or(0) } else { 0 },
+        was_post_processed: metadata.was_post_processed.unwrap_or(false),
+        model_id: metadata.model_id,
+        model_name: metadata.model_name,
+        language: metadata.language,
+        transcript: metadata.transcript,
+        directory_name: metadata.directory_name,
+        audio_filename: audio_filename,
+        raw_transcript: metadata.raw_transcript,
+        post_processing_error_description: metadata.post_processing_error_description,
+        app_name: metadata.app_name,
+        app_bundle_id: metadata.app_bundle_id,
+    }
+    let result = Vec.with_capacity_u8(256)
+    result.push_byte(0)
+    result.push_str(std.json.encode(wire))
+    he_write_bytes(result.view_of(), mut out)
+}
+
+test "wav header and samples match the 16 kHz mono PCM layout" {
+    let samples: [f32; 4] = [0.0, 0.5, -1.0, 1.0]
+    let wav = [0u8; 52]
+    assert encode_wav(samples, mut wav) == 53
+    assert std.bytes.eq(wav[0..4], b"RIFF")
+    assert std.bytes.load_u32_le(wav, 4) == 36 + 8
+    assert std.bytes.eq(wav[8..12], b"WAVE")
+    assert std.bytes.eq(wav[12..16], b"fmt ")
+    assert std.bytes.load_u32_le(wav, 16) == 16
+    assert std.bytes.load_u16_le(wav, 20) == 1
+    assert std.bytes.load_u16_le(wav, 22) == 1
+    assert std.bytes.load_u32_le(wav, 24) == 16000
+    assert std.bytes.load_u32_le(wav, 28) == 32000
+    assert std.bytes.load_u16_le(wav, 32) == 2
+    assert std.bytes.load_u16_le(wav, 34) == 16
+    assert std.bytes.eq(wav[36..40], b"data")
+    assert std.bytes.load_u32_le(wav, 40) == 8
+    assert std.bytes.load_i16_le(wav, 44) == 0
+    assert std.bytes.load_i16_le(wav, 46) == 16384
+    assert std.bytes.load_i16_le(wav, 48) == std.i16.MIN
+    assert std.bytes.load_i16_le(wav, 50) == std.i16.MAX
+}
+
+test "wav clamps non-finite samples and rejects oversized recordings" {
+    let samples: [f32; 4] = [std.f32.NAN, std.f32.INFINITY, std.f32.NEG_INFINITY, 0.25]
+    let wav = [0u8; 52]
+    assert encode_wav(samples, mut wav) == 53
+    assert std.bytes.load_i16_le(wav, 44) == 0
+    assert std.bytes.load_i16_le(wav, 46) == std.i16.MAX
+    assert std.bytes.load_i16_le(wav, 48) == std.i16.MIN
+    assert std.bytes.load_i16_le(wav, 50) == 8192
+    let max_samples: u64 = (std.u32.MAX.to_u64() - 36) / 2
+    assert wav_data_len(900 * 16000) == 900 * 16000 * 2 + 1
+    assert wav_data_len(max_samples) == max_samples * 2 + 1
+    assert wav_data_len(max_samples + 1) == 0
+    assert wav_data_len(std.u64.MAX) == 0
+}
+
+test "path components reject traversal and separators" {
+    assert safe_name(b"2025-01-01T00-00-00.000Z-00000000-0000-0000-0000-000000000001")
+    assert safe_name(b"audio.wav")
+    assert safe_name(b"..audio..wav")
+    assert !safe_name(b"")
+    assert !safe_name(b".")
+    assert !safe_name(b"..")
+    assert !safe_name(b"../../escape.wav")
+    assert !safe_name(b"/etc/passwd")
+    assert !safe_name(b"..\\escape.wav")
+}
+
+test "uuid parsing and formatting round-trip in uppercase" {
+    let id = [0u8; 16]
+    assert he_parse_uuid("00000000-0000-0000-0000-000000000001", mut id)
+    assert he_format_uuid(id) == "00000000-0000-0000-0000-000000000001"
+    assert he_parse_uuid("0000000000000000000000000000ABCD", mut id)
+    assert he_format_uuid(id) == "00000000-0000-0000-0000-00000000ABCD"
+    assert !he_parse_uuid("troy-and-abed", mut id)
+    assert !he_parse_uuid("00000000-0000-0000-0000-00000000000G", mut id)
+}
+
+test "timestamps parse offsets and format UTC directory and metadata names" {
+    let plain = he_parse_timestamp("2025-01-01T00:00:00Z")
+    assert plain.ok && he_format_timestamp(plain.seconds, plain.nanos, true) == "2025-01-01T00-00-00.000Z"
+    assert he_format_timestamp(plain.seconds, plain.nanos, false) == "2025-01-01T00:00:00Z"
+    let frac = he_parse_timestamp("2025-09-29T13:05:07.123456Z")
+    assert frac.ok && he_format_timestamp(frac.seconds, frac.nanos, true) == "2025-09-29T13-05-07.123Z"
+    let offset = he_parse_timestamp("2025-09-29T09:00:00-04:00")
+    assert offset.ok && he_format_timestamp(offset.seconds, offset.nanos, true) == "2025-09-29T13-00-00.000Z"
+    let shifted = he_parse_timestamp("2024-01-01T02:00:00.250+02:00")
+    assert shifted.ok && he_format_timestamp(shifted.seconds, shifted.nanos, false) == "2024-01-01T00:00:00Z"
+    let name = [0u8; 61]
+    assert directory_name(plain.seconds, plain.nanos, b"\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x01", mut name) == 62
+    assert std.bytes.eq(name, b"2025-01-01T00-00-00.000Z-00000000-0000-0000-0000-000000000001")
+    assert !he_parse_timestamp("yesterday").ok
+    assert !he_parse_timestamp("2024-01-01T00:00:00").ok
+    assert !he_parse_timestamp("2024-02-30T00:00:00Z").ok
+}
+
+test "metadata encoding and decoding preserve fields and reject unsafe names" {
+    let id = Vec.with_capacity_u8(16)
+    id.push_bytes(b"\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x01")
+    let wire = HE_Wire {
+        id: id,
+        seconds: 1735689600,
+        nanos: 0,
+        duration: 0.5,
+        sample_rate: 16000,
+        audio_byte_count: 84,
+        was_post_processed: false,
+        model_id: "parakeet-tdt-v2",
+        model_name: "Parakeet TDT v2",
+        language: "en",
+        transcript: "Hello.",
+        directory_name: "legacy",
+        audio_filename: Option.Some("audio.wav"),
+        raw_transcript: Option.None,
+        post_processing_error_description: Option.None,
+        app_name: Option.None,
+        app_bundle_id: Option.None,
+    }
+    let input = std.json.encode(wire)
+    let json = [0u8; 1024]
+    let n = encode_metadata(input, mut json) - 1
+    assert n > 0
+    let text = std.text.from_utf8_slice(json[0..n]) ?? return
+    assert text.starts_with("{\n  \"audioByteCount\": 84,\n  \"audioFilename\": \"audio.wav\",\n  \"directoryName\": \"legacy\",\n  \"duration\": 0.5,\n  \"id\": \"00000000-0000-0000-0000-000000000001\",")
+    assert text.ends_with("  \"timestamp\": \"2025-01-01T00:00:00Z\",\n  \"transcript\": \"Hello.\",\n  \"wasPostProcessed\": false\n}")
+    let decoded = [0u8; 1024]
+    let m = decode_metadata(json[0..n], mut decoded) - 1
+    assert m > 1 && decoded[0] == 0
+    let expected = std.json.encode(wire)
+    assert std.bytes.eq(decoded[1..m], expected)
+    let unsafe_json = b"{\"directoryName\":\"..\",\"duration\":0.5,\"id\":\"00000000-0000-0000-0000-000000000001\",\"language\":\"en\",\"modelID\":\"m\",\"modelName\":\"M\",\"sampleRate\":16000,\"timestamp\":\"2024-01-01T00:00:00Z\",\"transcript\":\"x\"}"
+    let error = [0u8; 64]
+    let e = decode_metadata(unsafe_json, mut error) - 1
+    assert e >= 2 && error[0] == 2 && error[1] == 46 && error[2] == 46
+}
+
+test "metadata decoding accepts missing and null optionals and rejects invalid values" {
+    let json = r#"{"audioByteCount":null,"directoryName":"legacy","duration":0.5,"id":"00000000-0000-0000-0000-000000000001","language":"en","modelID":"qwen3","modelName":"Qwen3-ASR","sampleRate":16000,"timestamp":"2024-01-01T02:00:00.250+02:00","transcript":"cool","wasPostProcessed":null,"future":[1,2]}"#
+    let out = [0u8; 1024]
+    let n = decode_metadata(json, mut out) - 1
+    assert n > 1 && out[0] == 0
+    let wire = std.json.decode_bytes<HE_Wire>(out[1..n]) ?? return
+    assert wire.seconds == 1704067200
+    assert wire.nanos == 250000000
+    assert wire.audio_byte_count == 0 && wire.audio_filename.is_none()
+    assert !wire.was_post_processed && wire.app_name.is_none()
+    let bad = [0u8; 64]
+    let b = decode_metadata(b"{ not json", mut bad) - 1
+    assert b > 0 && bad[0] == 1
+    let bad_timestamp = r#"{"directoryName":"legacy","duration":0.5,"id":"00000000-0000-0000-0000-000000000001","language":"en","modelID":"m","modelName":"M","sampleRate":16000,"timestamp":"yesterday","transcript":"x"}"#
+    let t = decode_metadata(bad_timestamp, mut bad) - 1
+    assert t > 0 && bad[0] == 1
+}

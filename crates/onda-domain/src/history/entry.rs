@@ -4,7 +4,6 @@
 use std::fmt;
 
 use jiff::Timestamp;
-use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
 use super::{AUDIO_FILENAME, SAMPLE_RATE};
@@ -18,12 +17,7 @@ impl PathComponent {
     /// Returns `None` when `name` is unsafe to join to a folder path.
     pub fn new(name: impl Into<String>) -> Option<Self> {
         let name = name.into();
-        let unsafe_name =
-            name.is_empty() || name == "." || name == ".." || name.contains(['/', '\\']);
-        match unsafe_name {
-            true => None,
-            false => Some(Self(name)),
-        }
+        crate::blood::history_entry::safe_name(&name).then_some(Self(name))
     }
 
     /// The validated name.
@@ -167,12 +161,11 @@ impl NewEntry {
 /// `:` replaced by `-`, then `-` and the uppercase UUID, for example
 /// `2025-01-01T00-00-00.000Z-00000000-0000-0000-0000-000000000001`.
 pub fn entry_directory_name(timestamp: Timestamp, id: Uuid) -> PathComponent {
-    let time = timestamp.strftime("%Y-%m-%dT%H-%M-%S%.3fZ");
-    PathComponent(format!("{time}-{}", uppercase_uuid(id)))
-}
-
-fn uppercase_uuid(id: Uuid) -> String {
-    format!("{id:X}")
+    PathComponent(crate::blood::history_entry::directory_name(
+        timestamp.as_second(),
+        timestamp.subsec_nanosecond(),
+        id.as_bytes(),
+    ))
 }
 
 /// Why `metadata.json` did not yield a usable entry.
@@ -196,82 +189,12 @@ impl fmt::Display for MetadataError {
 
 impl std::error::Error for MetadataError {}
 
-// on-disk shape. fields are declared in sorted key order so serde_json writes
-// them sorted (HIS-5); optional keys are skipped when absent, like Jabber.
-#[derive(Serialize, Deserialize)]
-struct Metadata {
-    #[serde(
-        rename = "appBundleID",
-        default,
-        skip_serializing_if = "Option::is_none"
-    )]
-    app_bundle_id: Option<String>,
-    #[serde(rename = "appName", default, skip_serializing_if = "Option::is_none")]
-    app_name: Option<String>,
-    #[serde(rename = "audioByteCount", default)]
-    audio_byte_count: Option<u64>,
-    #[serde(
-        rename = "audioFilename",
-        default,
-        skip_serializing_if = "Option::is_none"
-    )]
-    audio_filename: Option<String>,
-    #[serde(rename = "directoryName")]
-    directory_name: String,
-    duration: f64,
-    id: String,
-    language: String,
-    #[serde(rename = "modelID")]
-    model_id: String,
-    #[serde(rename = "modelName")]
-    model_name: String,
-    #[serde(
-        rename = "postProcessingErrorDescription",
-        default,
-        skip_serializing_if = "Option::is_none"
-    )]
-    post_processing_error_description: Option<String>,
-    #[serde(
-        rename = "rawTranscript",
-        default,
-        skip_serializing_if = "Option::is_none"
-    )]
-    raw_transcript: Option<String>,
-    #[serde(rename = "sampleRate")]
-    sample_rate: u32,
-    timestamp: String,
-    transcript: String,
-    #[serde(rename = "wasPostProcessed", default)]
-    was_post_processed: Option<bool>,
-}
-
 /// `metadata.json` contents for `entry` (HIS-5): pretty-printed JSON with
 /// sorted keys, absent optional fields omitted, the id as an uppercase UUID,
 /// and the timestamp as ISO 8601 UTC without fractional seconds (Jabber's
 /// format, so a reloaded entry's timestamp is truncated to the second).
 pub fn encode_metadata(entry: &HistoryEntry) -> serde_json::Result<Vec<u8>> {
-    let metadata = Metadata {
-        app_bundle_id: entry.app_bundle_id.clone(),
-        app_name: entry.app_name.clone(),
-        audio_byte_count: Some(entry.audio_byte_count()),
-        audio_filename: entry
-            .audio
-            .as_ref()
-            .map(|audio| audio.filename.as_str().to_owned()),
-        directory_name: entry.directory_name.as_str().to_owned(),
-        duration: entry.duration,
-        id: uppercase_uuid(entry.id),
-        language: entry.language.clone(),
-        model_id: entry.model_id.clone(),
-        model_name: entry.model_name.clone(),
-        post_processing_error_description: entry.post_processing_error_description.clone(),
-        raw_transcript: entry.raw_transcript.clone(),
-        sample_rate: entry.sample_rate,
-        timestamp: entry.timestamp.strftime("%Y-%m-%dT%H:%M:%SZ").to_string(),
-        transcript: entry.transcript.clone(),
-        was_post_processed: Some(entry.was_post_processed),
-    };
-    serde_json::to_vec_pretty(&metadata)
+    crate::blood::history_entry::encode_metadata(entry)
 }
 
 /// Parses `metadata.json` (HIS-4). Optional fields may be missing or null:
@@ -280,45 +203,7 @@ pub fn encode_metadata(entry: &HistoryEntry) -> serde_json::Result<Vec<u8>> {
 /// `wasPostProcessed` false. Timestamps parse with or without fractional
 /// seconds. Unsafe names are rejected (HIS-8).
 pub fn decode_metadata(bytes: &[u8]) -> Result<HistoryEntry, MetadataError> {
-    let metadata: Metadata =
-        serde_json::from_slice(bytes).map_err(|err| MetadataError::Malformed(err.to_string()))?;
-    let id = Uuid::parse_str(&metadata.id)
-        .map_err(|err| MetadataError::Malformed(format!("id '{}': {err}", metadata.id)))?;
-    let timestamp: Timestamp = metadata.timestamp.parse().map_err(|err| {
-        MetadataError::Malformed(format!("timestamp '{}': {err}", metadata.timestamp))
-    })?;
-    let directory_name = safe_component(metadata.directory_name)?;
-    let audio = match metadata.audio_filename {
-        None => None,
-        Some(filename) => Some(EntryAudio {
-            filename: safe_component(filename)?,
-            byte_count: metadata.audio_byte_count.unwrap_or(0),
-        }),
-    };
-    Ok(HistoryEntry {
-        id,
-        timestamp,
-        duration: metadata.duration,
-        sample_rate: metadata.sample_rate,
-        model_id: metadata.model_id,
-        model_name: metadata.model_name,
-        language: metadata.language,
-        transcript: metadata.transcript,
-        raw_transcript: metadata.raw_transcript,
-        was_post_processed: metadata.was_post_processed.unwrap_or(false),
-        post_processing_error_description: metadata.post_processing_error_description,
-        app_name: metadata.app_name,
-        app_bundle_id: metadata.app_bundle_id,
-        directory_name,
-        audio,
-    })
-}
-
-fn safe_component(name: String) -> Result<PathComponent, MetadataError> {
-    match PathComponent::new(name.clone()) {
-        Some(component) => Ok(component),
-        None => Err(MetadataError::UnsafeName(name)),
-    }
+    crate::blood::history_entry::decode_metadata(bytes)
 }
 
 /// What the storage layer found at `<entry folder>/metadata.json` while
