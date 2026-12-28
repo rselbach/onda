@@ -588,9 +588,26 @@ impl Settings {
         self.read(|s| s.post_processing_enabled())
     }
 
-    /// Stores `postProcessingEnabled`.
+    /// Stores `postProcessingEnabled`. On a fresh install with no saved
+    /// provider or post-processing preference yet, pins `cleanupProvider` to
+    /// `local` so the first write of either value keeps the default Local
+    /// provider.
     pub fn set_post_processing_enabled(&self, enabled: bool) -> Result<(), SettingsError> {
-        self.put(Key::PostProcessingEnabled, Value::from(enabled))
+        self.apply(|| {
+            let mut updates = Vec::new();
+            let fresh = self.read(|s| {
+                s.raw(Key::CleanupProvider).is_none() && s.raw(Key::PostProcessingEnabled).is_none()
+            });
+            if fresh {
+                updates.push((
+                    Key::CleanupProvider,
+                    Some(Value::from(CleanupProvider::Local.id())),
+                ));
+            }
+            updates.push((Key::PostProcessingEnabled, Some(Value::from(enabled))));
+            updates
+        })
+        .map(drop)
     }
 
     /// An unset provider uses the default. An unreadable selection authorizes no provider.
@@ -833,10 +850,10 @@ impl Settings {
 
 fn model_key(provider: CleanupProvider) -> Option<Key> {
     match provider {
+        CleanupProvider::Local | CleanupProvider::AppleIntelligence => None,
         CleanupProvider::OpenRouter => Some(Key::OpenRouterModel),
         CleanupProvider::Fireworks => Some(Key::FireworksModel),
         CleanupProvider::DeepSeek => Some(Key::DeepSeekModel),
-        CleanupProvider::AppleIntelligence => None,
     }
 }
 

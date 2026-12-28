@@ -913,6 +913,15 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "1c66915cc5391097de7a2b0b972e8505aa33c0df401fd3a6811dbdb32881ba48"
 
 [[package]]
+name = "find_cuda_helper"
+version = "0.2.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "f9f9e65c593dd01ac77daad909ea4ad17f0d6d1776193fc8ea766356177abdad"
+dependencies = [
+ "glob",
+]
+
+[[package]]
 name = "fixedbitset"
 version = "0.5.7"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -1160,6 +1169,12 @@ dependencies = [
  "libc",
  "system-deps",
 ]
+
+[[package]]
+name = "glob"
+version = "0.3.4"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "e4eba85ea1d0a966a983acd07deee566e67395d2d96b6fb39e62b5a833f1eb0b"
 
 [[package]]
 name = "gobject-sys"
@@ -1713,6 +1728,28 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "47d9d19d1d6efa0109d2f65ff4c85cddd50bd572e5a00127ab10987290bcefae"
 
 [[package]]
+name = "llama-cpp-2"
+version = "0.1.162"
+source = "git+https://github.com/utilityai/llama-cpp-rs?rev=6edb00fcd64aae49e81687e9f1b3e8634a403e38#6edb00fcd64aae49e81687e9f1b3e8634a403e38"
+dependencies = [
+ "enumflags2",
+ "llama-cpp-sys-2",
+ "thiserror 2.0.21",
+ "tracing",
+]
+
+[[package]]
+name = "llama-cpp-sys-2"
+version = "0.1.162"
+source = "git+https://github.com/utilityai/llama-cpp-rs?rev=6edb00fcd64aae49e81687e9f1b3e8634a403e38#6edb00fcd64aae49e81687e9f1b3e8634a403e38"
+dependencies = [
+ "cc",
+ "cmake",
+ "find_cuda_helper",
+ "glob",
+]
+
+[[package]]
 name = "log"
 version = "0.4.35"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -2248,6 +2285,7 @@ dependencies = [
  "onda-asr",
  "onda-audio",
  "onda-cleanup",
+ "onda-cleanup-local",
  "onda-domain",
  "onda-history",
  "onda-models",
@@ -2317,6 +2355,28 @@ dependencies = [
 ]
 
 [[package]]
+name = "onda-cleanup-helper"
+version = "0.1.0"
+dependencies = [
+ "llama-cpp-2",
+ "onda-cleanup-local",
+ "serde_json",
+]
+
+[[package]]
+name = "onda-cleanup-local"
+version = "0.1.0"
+dependencies = [
+ "onda-domain",
+ "onda-models",
+ "serde",
+ "serde_json",
+ "tempfile",
+ "tokio",
+ "tracing",
+]
+
+[[package]]
 name = "onda-cli"
 version = "0.1.0"
 dependencies = [
@@ -2331,6 +2391,7 @@ dependencies = [
  "onda-asr-gguf",
  "onda-audio",
  "onda-cleanup",
+ "onda-cleanup-local",
  "onda-domain",
  "onda-history",
  "onda-models",
@@ -2381,6 +2442,7 @@ dependencies = [
  "onda-asr",
  "onda-audio",
  "onda-cleanup",
+ "onda-cleanup-local",
  "onda-domain",
  "onda-history",
  "onda-models",
@@ -2465,7 +2527,6 @@ dependencies = [
 name = "onda-models"
 version = "0.1.0"
 dependencies = [
- "onda-asr",
  "onda-domain",
  "reqwest",
  "rustix",

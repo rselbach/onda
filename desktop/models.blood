@@ -109,11 +109,16 @@ priv struct RemoteModel { slug: str, name: str }
 @derive(std.Json)
 priv struct ModelGroup { title: str, models: Vec<RemoteModel> }
 @derive(std.Json)
+priv struct LocalModel {
+    name: str, detail: str, status: str, progress_percent: Option<u64>
+    error: Option<str>, confirming_delete: bool
+}
+@derive(std.Json)
 priv struct Providers {
     providers: Vec<Provider>, selected_provider: str, privacy_note: str, key: Option<KeyInfo>
-    status_message: Option<str>, model_groups: Vec<ModelGroup>, selected_model: Option<str>
-    search_placeholder: str, refresh_models: Option<Button>, models_loading: bool
-    models_notice: Option<Caption>, in_use_model: str, in_use_provider: str
+    local_model: Option<LocalModel>, status_message: Option<str>, model_groups: Vec<ModelGroup>
+    selected_model: Option<str>, search_placeholder: str, refresh_models: Option<Button>
+    models_loading: bool, models_notice: Option<Caption>, in_use_model: str, in_use_provider: str
 }
 @derive(std.Json)
 priv struct Editor {
@@ -127,7 +132,8 @@ priv struct Sample { said: str, result: str }
 @derive(std.Json)
 priv struct Options {
     provider_name: str, model_name: str, dialog: Option<Providers>, caption: str
-    prompt: Prompt, test_button: Button, test_result: Option<Sample>, test_error: Option<Alert>
+    local_model: Option<LocalModel>, prompt: Option<Prompt>, test_button: Button
+    test_result: Option<Sample>, test_error: Option<Alert>
 }
 @derive(std.Json)
 priv struct Cleanup { enabled: Toggle, details: Option<Options> }

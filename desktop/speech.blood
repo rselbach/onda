@@ -99,6 +99,42 @@ priv fn rules_page(mut v: ui.View<Msg>, p: Replacements) {
     copy(mut v, "help", p.footer)
 }
 
+priv fn local_model_controls(mut v: ui.View<Msg>, m: LocalModel, allow_delete: bool) {
+    v.col("local_model", ui.Box { w: .Fill, gap: 8.0 }) { mut v =>
+        copy(mut v, "local_detail", "${m.name}  ·  ${m.detail}", grey(), 13.0)
+        if m.status == "downloading" {
+            let pct = m.progress_percent ?? 0
+            v.row("local_progress", row()) { mut v =>
+                label(mut v, "Downloading… ${pct}%", 14.0, ink())
+                space(mut v)
+                button(mut v, "cancel_local", "Cancel", send("cancel_local_download"))
+            }
+        } else if m.status == "ready" {
+            if allow_delete {
+                if m.confirming_delete {
+                    copy(mut v, "confirm_copy", "Delete ${m.name}? Dictations will use raw transcripts until downloaded again.", grey(), 13.0)
+                    v.row("confirm_delete_row", row()) { mut v =>
+                        button(mut v, "confirm_del_local", "Delete Model", send("confirm_delete_local_model"), .Danger)
+                        button(mut v, "cancel_del_local", "Cancel", send("cancel_delete_local_model"))
+                    }
+                } else {
+                    v.row("ready_local_row", row()) { mut v =>
+                        label(mut v, "Downloaded", 14.0, mint())
+                        space(mut v)
+                        button(mut v, "del_local", "Delete Model", send("delete_local_model"), .Danger)
+                    }
+                }
+            }
+        } else {
+            let cta = if m.error is .Some(_) { "Retry Download" } else { "Download & Use" }
+            v.row("dl_local_row", row()) { mut v =>
+                button(mut v, "dl_local", cta, send("download_local"), .Primary)
+            }
+        }
+        note(mut v, "local_err", m.error, accent())
+    }
+}
+
 priv fn model_dialog(mut v: ui.View<Msg>, s: State, d: Providers) {
     v.col("providers", card(mut v)) { mut v =>
         v.row("head", row()) { mut v =>
@@ -112,6 +148,9 @@ priv fn model_dialog(mut v: ui.View<Msg>, s: State, d: Providers) {
         }
         copy(mut v, "privacy", d.privacy_note)
         note(mut v, "status", d.status_message)
+        if d.local_model is .Some(lm) {
+            local_model_controls(mut v, lm, true)
+        }
         if d.key is .Some(key) {
             if s.editing_key {
                 let border_color = if s.key_focused { accent() } else { ui.Color.srgb(210, 202, 215, 1.0) }
@@ -220,9 +259,11 @@ priv fn cleanup_page(mut v: ui.View<Msg>, s: State, p: Cleanup) {
             model_dialog(mut v, s, dialog)
             return
         }
-        if d.prompt.editor is .Some(e) {
-            prompt_editor(mut v, s, e)
-            return
+        if d.prompt is .Some(pr) {
+            if pr.editor is .Some(e) {
+                prompt_editor(mut v, s, e)
+                return
+            }
         }
     }
     v.col("cleanup", card(mut v)) { mut v =>
@@ -231,17 +272,24 @@ priv fn cleanup_page(mut v: ui.View<Msg>, s: State, p: Cleanup) {
             divider(mut v)
             label(mut v, "Model", 16.0, ink(), 2)
             button(mut v, "model", "${d.model_name}  ·  ${d.provider_name}   ›", send("providers"))
+            if d.local_model is .Some(lm) {
+                if lm.status != "ready" || lm.error is .Some(_) {
+                    local_model_controls(mut v, lm, false)
+                }
+            }
             copy(mut v, "caption", d.caption)
         } else {
             copy(mut v, "privacy", "Optional cleanup runs after speech recognition and before your replacement rules. Choose a provider to control where text is processed.")
         }
     }
     if p.details is .Some(d) {
-        v.col("prompt", card(mut v)) { mut v =>
-            label(mut v, "Prompt", 16.0, ink(), 2)
-            button(mut v, "edit", "${d.prompt.name}   ›", send("edit_prompt"))
-            copy(mut v, "preview", d.prompt.preview)
-            note(mut v, "status", d.prompt.status)
+        if d.prompt is .Some(pr) {
+            v.col("prompt", card(mut v)) { mut v =>
+                label(mut v, "Prompt", 16.0, ink(), 2)
+                button(mut v, "edit", "${pr.name}   ›", send("edit_prompt"))
+                copy(mut v, "preview", pr.preview)
+                note(mut v, "status", pr.status)
+            }
         }
         button(mut v, "test", d.test_button.title, send("test"), .Normal, d.test_button.enabled)
         if d.test_result is .Some(sample) {

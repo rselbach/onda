@@ -1,11 +1,13 @@
 use std::collections::HashMap;
+use std::fmt;
 use std::fs::{File, OpenOptions, TryLockError};
+use std::hash::Hash;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError};
 use std::time::{Duration, Instant};
 
-use onda_asr::{ManifestFile, ModelManifest};
 use onda_domain::download_progress::{ProgressThrottle, retry_delay};
+use onda_domain::manifest::{ManifestFile, ModelManifest};
 use onda_domain::migration::removed_download_folders;
 use onda_domain::models::{FolderValidation, ModelError, ModelId};
 use reqwest::StatusCode;
@@ -28,7 +30,21 @@ const READ_TIMEOUT: Duration = Duration::from_secs(60);
 /// Suffix of a file still downloading; renamed away once verified.
 const PART_SUFFIX: &str = ".part";
 
-type ManifestLookup = Box<dyn Fn(ModelId) -> Option<&'static ModelManifest> + Send + Sync>;
+/// Identifier for a downloadable model managed by [`ModelManager`].
+pub trait ManagedModelId:
+    Copy + Eq + Hash + fmt::Display + fmt::Debug + Send + Sync + 'static
+{
+    /// Stable folder-name identifier for the model.
+    fn as_str(self) -> &'static str;
+}
+
+impl ManagedModelId for ModelId {
+    fn as_str(self) -> &'static str {
+        ModelId::as_str(self)
+    }
+}
+
+type ManifestLookup<Id> = Box<dyn Fn(Id) -> Option<&'static ModelManifest> + Send + Sync>;
 /// `None` while the download runs.
 type Outcome = Option<Result<PathBuf, Error>>;
 
@@ -54,18 +70,25 @@ impl DownloadOutcome {
     }
 }
 
-/// Manages speech models under `<data>/Models/` (DL-1..DL-15).
-#[derive(Clone)]
-pub struct ModelManager {
-    inner: Arc<Inner>,
+/// Manages downloadable models under `<data>/Models/` (DL-1..DL-15).
+pub struct ModelManager<Id: ManagedModelId = ModelId> {
+    inner: Arc<Inner<Id>>,
 }
 
-struct Inner {
+impl<Id: ManagedModelId> Clone for ModelManager<Id> {
+    fn clone(&self) -> Self {
+        Self {
+            inner: Arc::clone(&self.inner),
+        }
+    }
+}
+
+struct Inner<Id: ManagedModelId> {
     models_dir: PathBuf,
-    manifests: ManifestLookup,
+    manifests: ManifestLookup<Id>,
     client: reqwest::Client,
-    events: mpsc::UnboundedSender<DownloadEvent>,
-    active: Mutex<HashMap<ModelId, ActiveEntry>>,
+    events: mpsc::UnboundedSender<DownloadEvent<Id>>,
+    active: Mutex<HashMap<Id, ActiveEntry>>,
     retry_delay: Duration,
 }
 
@@ -90,24 +113,24 @@ enum DeleteFailure {
     Other(Error),
 }
 
-impl ModelManager {
+impl<Id: ManagedModelId> ModelManager<Id> {
     /// Creates a manager for `models_dir` (normally `<data>/Models`) and the
     /// receiver of its download events. `manifests` returns the files of a
-    /// model, or `None` for models that download nothing; the speech backend
-    /// owns it (MOD-1). Touches neither the disk nor the network.
+    /// model, or `None` for models that download nothing; the backend owns it
+    /// (MOD-1). Touches neither the disk nor the network.
     pub fn new(
         models_dir: impl Into<PathBuf>,
-        manifests: impl Fn(ModelId) -> Option<&'static ModelManifest> + Send + Sync + 'static,
-    ) -> Result<(ModelManager, mpsc::UnboundedReceiver<DownloadEvent>), Error> {
+        manifests: impl Fn(Id) -> Option<&'static ModelManifest> + Send + Sync + 'static,
+    ) -> Result<(ModelManager<Id>, mpsc::UnboundedReceiver<DownloadEvent<Id>>), Error> {
         ModelManager::build(models_dir.into(), Box::new(manifests), RETRY_DELAY, true)
     }
 
     pub(crate) fn build(
         models_dir: PathBuf,
-        manifests: ManifestLookup,
+        manifests: ManifestLookup<Id>,
         retry_delay: Duration,
         https_only: bool,
-    ) -> Result<(ModelManager, mpsc::UnboundedReceiver<DownloadEvent>), Error> {
+    ) -> Result<(ModelManager<Id>, mpsc::UnboundedReceiver<DownloadEvent<Id>>), Error> {
         let client = reqwest::Client::builder()
             .user_agent(concat!("Onda/", env!("CARGO_PKG_VERSION")))
             .https_only(https_only)
@@ -156,13 +179,13 @@ impl ModelManager {
     }
 
     /// The folder of `model`: `<models_dir>/<model-id>`.
-    pub fn model_dir(&self, model: ModelId) -> PathBuf {
+    pub fn model_dir(&self, model: Id) -> PathBuf {
         self.inner.model_dir(model)
     }
 
     /// Validates the folder of `model` against its manifest (DL-5); `None`
     /// for models that download nothing.
-    pub fn validate(&self, model: ModelId) -> Option<FolderValidation> {
+    pub fn validate(&self, model: Id) -> Option<FolderValidation> {
         let manifest = (self.inner.manifests)(model)?;
         Some(validate_folder(&self.model_dir(model), manifest))
     }
@@ -176,18 +199,18 @@ impl ModelManager {
     /// Fails with [`ModelError::IncompleteInstallation`] when a file is
     /// missing, corrupt, or unreadable, so the user is offered "Re-download
     /// Model" (DL-11).
-    pub fn verify(&self, model: ModelId, progress: &mut dyn FnMut(f64)) -> Result<(), Error> {
+    pub fn verify(&self, model: Id, progress: &mut dyn FnMut(f64)) -> Result<(), Error> {
         self.check_hashes(model, true, progress)
     }
 
     /// Hashes the installed files even if their verification marker is current.
-    pub fn verify_contents(&self, model: ModelId) -> Result<(), Error> {
+    pub fn verify_contents(&self, model: Id) -> Result<(), Error> {
         self.check_hashes(model, false, &mut |_| {})
     }
 
     fn check_hashes(
         &self,
-        model: ModelId,
+        model: Id,
         use_marker: bool,
         progress: &mut dyn FnMut(f64),
     ) -> Result<(), Error> {
@@ -225,12 +248,11 @@ impl ModelManager {
         })
     }
 
-    /// Models whose folders pass validation, in catalog order (DL-5).
-    /// Incomplete folders are logged and left out. Built-in engines are not
-    /// included; `Catalog::downloaded` adds them.
-    pub fn downloaded_models(&self) -> Vec<ModelId> {
-        ModelId::ALL
-            .into_iter()
+    /// Models in `ids` whose folders pass validation, in order (DL-5).
+    /// Incomplete folders are logged and left out.
+    pub fn downloaded_in(&self, ids: &[Id]) -> Vec<Id> {
+        ids.iter()
+            .copied()
             .filter(|&model| {
                 let Some(validation) = self.validate(model) else {
                     return false;
@@ -246,7 +268,7 @@ impl ModelManager {
     }
 
     /// Whether `model` has a download task running.
-    pub fn is_downloading(&self, model: ModelId) -> bool {
+    pub fn is_downloading(&self, model: Id) -> bool {
         matches!(
             self.inner.lock_active().get(&model),
             Some(ActiveEntry::Downloading(_))
@@ -260,22 +282,22 @@ impl ModelManager {
     ///
     /// Dropping the returned future does not stop the download; use
     /// [`ModelManager::cancel`].
-    pub async fn download(&self, model: ModelId) -> Result<PathBuf, Error> {
+    pub async fn download(&self, model: Id) -> Result<PathBuf, Error> {
         self.fetch(model, false).await.map(DownloadOutcome::path)
     }
 
     /// Like [`ModelManager::download`], distinguishing an already-complete
     /// folder (which emits no manager events) from a completed download task.
-    pub async fn download_or_complete(&self, model: ModelId) -> Result<DownloadOutcome, Error> {
+    pub async fn download_or_complete(&self, model: Id) -> Result<DownloadOutcome, Error> {
         self.fetch(model, false).await
     }
 
     /// Checks and repairs installed files even when their sizes already match.
-    pub async fn download_verified(&self, model: ModelId) -> Result<PathBuf, Error> {
+    pub async fn download_verified(&self, model: Id) -> Result<PathBuf, Error> {
         self.fetch(model, true).await.map(DownloadOutcome::path)
     }
 
-    async fn fetch(&self, model: ModelId, check_existing: bool) -> Result<DownloadOutcome, Error> {
+    async fn fetch(&self, model: Id, check_existing: bool) -> Result<DownloadOutcome, Error> {
         enum FetchAction {
             Join {
                 outcome: watch::Receiver<Outcome>,
@@ -338,7 +360,7 @@ impl ModelManager {
 
     /// Cancels the download of `model`, keeping partial data so the next
     /// attempt resumes (DL-3). Returns whether a download was running.
-    pub fn cancel(&self, model: ModelId) -> bool {
+    pub fn cancel(&self, model: Id) -> bool {
         let active = self.inner.lock_active();
         let Some(ActiveEntry::Downloading(running)) = active.get(&model) else {
             return false;
@@ -351,14 +373,16 @@ impl ModelManager {
     /// Deletes the folder of `model` (DL-9..DL-11), refusing anything that is
     /// not a strict descendant of the models directory (ARCH-12). Fails with
     /// [`ModelError::NotFound`] when there is no folder.
-    pub fn delete(&self, model: ModelId) -> Result<(), Error> {
+    pub fn delete(&self, model: Id) -> Result<(), Error> {
         self.delete_inner(model).map_err(|failure| match failure {
-            DeleteFailure::BusyLocal | DeleteFailure::BusyExternal => Error::Downloading(model),
+            DeleteFailure::BusyLocal | DeleteFailure::BusyExternal => {
+                Error::Downloading(model.as_str().to_owned())
+            }
             DeleteFailure::Other(error) => error,
         })
     }
 
-    fn delete_inner(&self, model: ModelId) -> Result<(), DeleteFailure> {
+    fn delete_inner(&self, model: Id) -> Result<(), DeleteFailure> {
         let state = loop {
             let sync = {
                 let mut active = self.inner.lock_active();
@@ -431,7 +455,7 @@ impl ModelManager {
     /// Deletes the folder of `model`, if any, and downloads it again
     /// (DL-11). A deletion failure also reports a failed download. If a
     /// download is already running, its own task reports the outcome.
-    pub async fn redownload(&self, model: ModelId) -> Result<PathBuf, Error> {
+    pub async fn redownload(&self, model: Id) -> Result<PathBuf, Error> {
         self.redownload_or_complete(model)
             .await
             .map(DownloadOutcome::path)
@@ -439,7 +463,7 @@ impl ModelManager {
 
     /// Like [`ModelManager::redownload`], distinguishing an already-complete
     /// folder completed concurrently from a freshly run download task.
-    pub async fn redownload_or_complete(&self, model: ModelId) -> Result<DownloadOutcome, Error> {
+    pub async fn redownload_or_complete(&self, model: Id) -> Result<DownloadOutcome, Error> {
         let manager = self.clone();
         let deleted = tokio::task::spawn_blocking(move || manager.delete_inner(model))
             .await
@@ -449,9 +473,11 @@ impl ModelManager {
             .and_then(|res| res);
         match deleted {
             Ok(()) | Err(DeleteFailure::Other(Error::Model(ModelError::NotFound { .. }))) => {}
-            Err(DeleteFailure::BusyLocal) => return Err(Error::Downloading(model)),
+            Err(DeleteFailure::BusyLocal) => {
+                return Err(Error::Downloading(model.as_str().to_owned()));
+            }
             Err(DeleteFailure::BusyExternal) => {
-                let error = Error::Downloading(model);
+                let error = Error::Downloading(model.as_str().to_owned());
                 self.inner.emit(
                     model,
                     DownloadEventKind::Failed {
@@ -471,6 +497,15 @@ impl ModelManager {
             }
         }
         self.download_or_complete(model).await
+    }
+}
+
+impl ModelManager<ModelId> {
+    /// Models whose folders pass validation, in catalog order (DL-5).
+    /// Incomplete folders are logged and left out. Built-in engines are not
+    /// included; `Catalog::downloaded` adds them.
+    pub fn downloaded_models(&self) -> Vec<ModelId> {
+        self.downloaded_in(&ModelId::ALL)
     }
 
     /// Deletes the folders of removed models (DL-15), as selected by
@@ -563,13 +598,13 @@ impl ModelManager {
     }
 }
 
-struct DeleteGuard<'a> {
-    inner: &'a Inner,
-    model: ModelId,
+struct DeleteGuard<'a, Id: ManagedModelId> {
+    inner: &'a Inner<Id>,
+    model: Id,
     state: Arc<DeletingState>,
 }
 
-impl Drop for DeleteGuard<'_> {
+impl<Id: ManagedModelId> Drop for DeleteGuard<'_, Id> {
     fn drop(&mut self) {
         {
             let mut active = self.inner.lock_active();
@@ -749,20 +784,20 @@ fn io_attempt(action: &str, path: &Path, error: &std::io::Error) -> Attempt {
     )))
 }
 
-impl Inner {
-    fn model_dir(&self, model: ModelId) -> PathBuf {
+impl<Id: ManagedModelId> Inner<Id> {
+    fn model_dir(&self, model: Id) -> PathBuf {
         self.models_dir.join(model.as_str())
     }
 
-    fn lock_path(&self, model: ModelId) -> PathBuf {
+    fn lock_path(&self, model: Id) -> PathBuf {
         self.models_dir.join(format!(".{}.lock", model.as_str()))
     }
 
-    fn lock_active(&self) -> MutexGuard<'_, HashMap<ModelId, ActiveEntry>> {
+    fn lock_active(&self) -> MutexGuard<'_, HashMap<Id, ActiveEntry>> {
         self.active.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
-    fn emit(&self, model: ModelId, kind: DownloadEventKind) {
+    fn emit(&self, model: Id, kind: DownloadEventKind) {
         if self.events.send(DownloadEvent { model, kind }).is_err() {
             tracing::debug!(%model, "download event receiver dropped");
         }
@@ -770,8 +805,8 @@ impl Inner {
 
     /// The download task: one per model (DL-1).
     async fn run(
-        self: Arc<Inner>,
-        model: ModelId,
+        self: Arc<Inner<Id>>,
+        model: Id,
         manifest: &'static ModelManifest,
         token: CancellationToken,
         sender: watch::Sender<Outcome>,
@@ -837,16 +872,16 @@ impl Inner {
 
 /// One running download: its cancellation token and progress over the
 /// model's total bytes, fed through the domain throttle (DL-2).
-struct Job<'a> {
-    inner: &'a Inner,
-    model: ModelId,
+struct Job<'a, Id: ManagedModelId> {
+    inner: &'a Inner<Id>,
+    model: Id,
     token: &'a CancellationToken,
     total: u64,
     start: Instant,
     throttle: ProgressThrottle,
 }
 
-impl Job<'_> {
+impl<Id: ManagedModelId> Job<'_, Id> {
     fn report(&mut self, bytes: u64) {
         let fraction = match self.total {
             0 => 1.0,
@@ -866,12 +901,14 @@ impl Job<'_> {
         manifest: &'static ModelManifest,
         folder: &Path,
     ) -> Result<(), Error> {
-        if is_real_dir(folder) && !legacy_coreml_targets(folder, self.model, manifest).is_empty() {
+        if let Some(speech) = ModelId::parse(self.model.as_str())
+            && is_real_dir(folder)
+            && !legacy_coreml_targets(folder, speech, manifest).is_empty()
+        {
             let models_dir = self.inner.models_dir.clone();
             let folder = folder.to_path_buf();
-            let model = self.model;
             let _ = tokio::task::spawn_blocking(move || {
-                remove_legacy_coreml_in_folder(&models_dir, &folder, model, manifest, false);
+                remove_legacy_coreml_in_folder(&models_dir, &folder, speech, manifest, false);
             })
             .await;
         }
@@ -1164,8 +1201,8 @@ impl Job<'_> {
     }
 }
 
-async fn verify_sha256(
-    model: ModelId,
+async fn verify_sha256<Id: ManagedModelId>(
+    model: Id,
     part: &Path,
     path: &str,
     want: &str,

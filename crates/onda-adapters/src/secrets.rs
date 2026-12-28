@@ -6,10 +6,12 @@ use onda_app::ports::OnDeviceModel;
 use onda_app::seams::{BoxFuture, CleanupTransport, SecretSource};
 use onda_cleanup::CleanupClient;
 use onda_domain::cleanup::{
-    ApiKey, CleanupError, CleanupModel, CleanupProvider, CleanupRequest, OnDeviceStatus,
-    REQUEST_TIMEOUT, on_device_content,
+    ApiKey, CleanupError, CleanupModel, CleanupProvider, CleanupRequest, LocalModelStatus,
+    OnDeviceStatus, REQUEST_TIMEOUT, on_device_content,
 };
 use onda_settings::SecretStore;
+
+use crate::cleanup_local::LocalCleanup;
 
 /// [`SecretSource`] over any [`SecretStore`] (the Keychain in the app).
 pub struct Keychain<S>(S);
@@ -37,10 +39,12 @@ impl<S: SecretStore + Send + Sync> SecretSource for Keychain<S> {
 }
 
 /// [`CleanupTransport`] for every provider: HTTP providers through the
-/// cleanup client, Apple Intelligence through the shell's on-device model.
+/// cleanup client, Apple Intelligence through the shell's on-device model,
+/// and Onda's downloadable local model through [`LocalCleanup`].
 pub struct CloudCleanup {
     http: CleanupClient,
     on_device: Option<Arc<dyn OnDeviceModel>>,
+    local: Option<Arc<LocalCleanup>>,
     computer_term: &'static str,
 }
 
@@ -53,9 +57,21 @@ impl CloudCleanup {
         on_device: Option<Arc<dyn OnDeviceModel>>,
         computer_term: &'static str,
     ) -> Self {
+        Self::with_local(http, on_device, None, computer_term)
+    }
+
+    /// Wraps `http`, optional Apple Intelligence `on_device`, and optional
+    /// downloadable `local` GGUF cleanup.
+    pub fn with_local(
+        http: CleanupClient,
+        on_device: Option<Arc<dyn OnDeviceModel>>,
+        local: Option<Arc<LocalCleanup>>,
+        computer_term: &'static str,
+    ) -> Self {
         Self {
             http,
             on_device,
+            local,
             computer_term,
         }
     }
@@ -63,6 +79,19 @@ impl CloudCleanup {
 
 impl CleanupTransport for CloudCleanup {
     fn send(&self, request: CleanupRequest) -> BoxFuture<'static, Result<String, CleanupError>> {
+        if let Some(prompt) = request.local_prompt().cloned() {
+            let local = self.local.clone();
+            return Box::pin(async move {
+                let Some(local) = local else {
+                    return Err(CleanupError::Transport(
+                        "Local cleanup model is not configured.".to_owned(),
+                    ));
+                };
+                local
+                    .clean(&prompt.transcript, prompt.app_name.as_deref())
+                    .await
+            });
+        }
         let Some(prompt) = request.on_device_prompt().cloned() else {
             let client = self.http.clone();
             return Box::pin(async move { client.send(&request).await });
@@ -95,6 +124,31 @@ impl CleanupTransport for CloudCleanup {
         self.on_device
             .as_ref()
             .map_or(OnDeviceStatus::DeviceNotEligible, |model| model.status())
+    }
+
+    fn local_model_status(&self) -> LocalModelStatus {
+        self.local
+            .as_ref()
+            .map_or(LocalModelStatus::NotDownloaded, |local| local.status())
+    }
+
+    fn start_local_model_download(&self) {
+        if let Some(local) = &self.local {
+            local.start_download();
+        }
+    }
+
+    fn cancel_local_model_download(&self) {
+        if let Some(local) = &self.local {
+            local.cancel_download();
+        }
+    }
+
+    fn delete_local_model(&self) -> Result<(), String> {
+        let Some(local) = &self.local else {
+            return Err("Local cleanup model is not configured.".to_owned());
+        };
+        local.delete()
     }
 
     fn list_models(

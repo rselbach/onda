@@ -10,7 +10,7 @@ use jiff::Timestamp;
 use onda_asr::SpeechEngine;
 use onda_domain::cleanup::{
     ApiKey, CleanupError, CleanupModel, CleanupPrompt, CleanupProvider, CleanupRequest,
-    OnDeviceStatus,
+    LocalModelStatus, OnDeviceStatus,
 };
 use onda_domain::history::{HistoryEntry, NewEntry, RecentTranscript};
 use onda_domain::hotkey::Shortcut;
@@ -177,6 +177,22 @@ pub trait CleanupTransport: Send + Sync {
 
     /// Whether Apple Intelligence's on-device model can run now; read fresh.
     fn on_device_status(&self) -> OnDeviceStatus;
+
+    /// Availability of Onda's downloadable local cleanup model; read fresh.
+    fn local_model_status(&self) -> LocalModelStatus {
+        LocalModelStatus::NotDownloaded
+    }
+
+    /// Starts downloading Onda's local cleanup model, or joins a running one.
+    fn start_local_model_download(&self) {}
+
+    /// Cancels a running local cleanup model download, keeping partial data.
+    fn cancel_local_model_download(&self) {}
+
+    /// Deletes Onda's local cleanup model folder. Blocking.
+    fn delete_local_model(&self) -> Result<(), String> {
+        Err("Local cleanup model is not supported.".to_owned())
+    }
 
     /// The models `provider` lists. `key` is the provider's stored key,
     /// read only for providers that list with it.

@@ -13,7 +13,7 @@ main() {
     return 1
   fi
   local file
-  for file in libOndaDesktop.so libwgpu_native.so; do
+  for file in libOndaDesktop.so libwgpu_native.so onda-cleanup-helper; do
     install -Dm755 "$(dirname "${binary}")/${file}" "${HOME}/.local/lib/onda/${file}.next"
     mv "${HOME}/.local/lib/onda/${file}.next" "${HOME}/.local/lib/onda/${file}"
   done

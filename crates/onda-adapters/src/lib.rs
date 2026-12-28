@@ -7,6 +7,7 @@
 //! (ARCH-1).
 
 mod audio;
+mod cleanup_local;
 mod history;
 mod models;
 mod secrets;
@@ -15,6 +16,7 @@ mod settings;
 use std::path::{Path, PathBuf};
 
 pub use audio::{Microphone, forward_audio_events};
+pub use cleanup_local::{LocalCleanup, LocalDownloadListener, forward_local_download_events};
 pub use history::History;
 pub use models::{
     DownloadListener, EngineFactory, Models, download_update, forward_download_events,

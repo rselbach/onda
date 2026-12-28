@@ -113,9 +113,8 @@ impl fmt::Display for CleanupError {
 
 impl std::error::Error for CleanupError {}
 
-/// One cleanup request: either an HTTP `POST` to a cloud provider's chat
-/// endpoint with [`REQUEST_TIMEOUT`], or an Apple Intelligence on-device
-/// prompt.
+/// One cleanup request: an HTTP `POST` to a cloud provider, an Apple
+/// Intelligence on-device prompt, or a local GGUF model prompt.
 ///
 /// `Debug` redacts any `Authorization` header (CLN-8).
 #[derive(Debug, Clone, PartialEq)]
@@ -124,6 +123,19 @@ pub enum CleanupRequest {
     Http(HttpCleanupRequest),
     /// On-device Apple Intelligence prompt.
     OnDevice(OnDevicePrompt),
+    /// Local downloadable GGUF cleanup request.
+    Local(LocalPrompt),
+}
+
+/// What the local GGUF cleanup model gets: the raw transcript and optional
+/// destination app name. Its system instructions are fixed to the model's
+/// trained format.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct LocalPrompt {
+    /// Raw dictated transcript.
+    pub transcript: String,
+    /// Optional focused application name.
+    pub app_name: Option<String>,
 }
 
 /// One HTTP cleanup request, ready for an HTTP client: `POST` to the
@@ -174,6 +186,7 @@ impl CleanupRequest {
         match self {
             Self::Http(request) => request.provider,
             Self::OnDevice(_) => CleanupProvider::AppleIntelligence,
+            Self::Local(_) => CleanupProvider::Local,
         }
     }
 
@@ -181,16 +194,23 @@ impl CleanupRequest {
     pub fn http(&self) -> Option<&HttpCleanupRequest> {
         match self {
             Self::Http(request) => Some(request),
-            Self::OnDevice(_) => None,
+            Self::OnDevice(_) | Self::Local(_) => None,
         }
     }
 
-    /// The on-device model's prompt, when this request is for it rather
-    /// than for an HTTP endpoint.
+    /// The Apple Intelligence on-device prompt, when this request is for it.
     pub fn on_device_prompt(&self) -> Option<&OnDevicePrompt> {
         match self {
             Self::OnDevice(prompt) => Some(prompt),
-            Self::Http(_) => None,
+            Self::Http(_) | Self::Local(_) => None,
+        }
+    }
+
+    /// The local GGUF model prompt, when this request is for it.
+    pub fn local_prompt(&self) -> Option<&LocalPrompt> {
+        match self {
+            Self::Local(prompt) => Some(prompt),
+            Self::Http(_) | Self::OnDevice(_) => None,
         }
     }
 }
@@ -237,9 +257,15 @@ pub fn build_request(
     transcript: &str,
     app_name: Option<&str>,
 ) -> CleanupRequest {
+    if provider.is_local_model() {
+        return CleanupRequest::Local(LocalPrompt {
+            transcript: transcript.to_owned(),
+            app_name: app_name.map(str::to_owned),
+        });
+    }
     let instructions = prompt.text();
     let prompt = user_message(transcript, app_name);
-    if provider.on_device() {
+    if provider.is_apple_intelligence() {
         return CleanupRequest::OnDevice(OnDevicePrompt {
             instructions: instructions.to_owned(),
             prompt,
@@ -628,7 +654,10 @@ mod tests {
         let custom = CleanupPrompt::from_text("Fix punctuation only.\nKeep every word.")
             .expect("a prompt with text");
         let user = "Dictating into: Notes\n\n<transcript>\num hi troy\n</transcript>";
-        for provider in CleanupProvider::ALL {
+        for provider in CleanupProvider::ALL
+            .into_iter()
+            .filter(|provider| provider.supports_custom_prompt())
+        {
             let request = |prompt: &CleanupPrompt| {
                 build_request(
                     provider,
@@ -643,6 +672,7 @@ mod tests {
                 CleanupRequest::OnDevice(on_device) => {
                     (on_device.instructions.clone(), on_device.prompt.clone())
                 }
+                CleanupRequest::Local(_) => unreachable!("Local does not use custom prompts"),
                 CleanupRequest::Http(http) => {
                     let body = serde_json::to_value(&http.body).expect("serialize body");
                     let content = |index: usize| {

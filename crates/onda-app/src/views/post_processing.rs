@@ -3,8 +3,8 @@
 use std::fmt;
 
 use onda_domain::cleanup::{
-    CleanupError, CleanupModel, CleanupPrompt, CleanupProvider, ModelListing, SYSTEM_PROMPT,
-    TEST_FAILED_TITLE,
+    CleanupError, CleanupModel, CleanupPrompt, CleanupProvider, LocalModelStatus, ModelListing,
+    SYSTEM_PROMPT, TEST_FAILED_TITLE,
 };
 use onda_domain::platform::Platform;
 
@@ -15,6 +15,11 @@ fn caption(provider: CleanupProvider, platform: Platform) -> String {
     let store = platform.secret_store_term;
     let computer = platform.computer_term;
     match provider {
+        CleanupProvider::Local => format!(
+            "Post-processing runs locally on this {computer} with Coot Scribe 0.8B \
+             (English only); your transcript never leaves it. Falls back to the raw transcript \
+             if the model isn't downloaded or fails."
+        ),
         CleanupProvider::OpenRouter => format!(
             "Cloud post-processing sends your transcript to OpenRouter and the selected model \
              provider for processing. Onda asks OpenRouter to use only providers that don't \
@@ -44,6 +49,11 @@ fn caption(provider: CleanupProvider, platform: Platform) -> String {
 /// goes.
 fn privacy_note(provider: CleanupProvider, platform: Platform) -> String {
     match provider {
+        CleanupProvider::Local => format!(
+            "Runs locally on this {} with Coot Scribe 0.8B (English only · ~535MB). \
+             Your transcript never leaves it.",
+            platform.computer_term
+        ),
         CleanupProvider::OpenRouter => {
             "Your transcript goes to OpenRouter and the model's provider. Onda asks for \
              providers that don't retain it."
@@ -186,6 +196,23 @@ pub struct CleanupModelGroup {
     pub models: Vec<CleanupModelOption>,
 }
 
+/// Status and controls for Onda's downloadable local cleanup model.
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize)]
+pub struct LocalModelView {
+    /// Display name, e.g. "Coot Scribe 0.8B".
+    pub name: String,
+    /// Size and language summary, e.g. "English only · ~535MB".
+    pub detail: String,
+    /// `"not_downloaded"`, `"downloading"`, or `"ready"`.
+    pub status: String,
+    /// Whole percentage (`0..=100`) while downloading.
+    pub progress_percent: Option<u8>,
+    /// Inline error from the last download or delete failure.
+    pub error: Option<String>,
+    /// Whether the delete confirmation controls are visible.
+    pub confirming_delete: bool,
+}
+
 /// The model sheet: pick a provider, set its key, and click the model to
 /// use.
 #[derive(Debug, Clone, PartialEq, Eq, serde::Serialize)]
@@ -203,6 +230,8 @@ pub struct ProvidersDialog {
     /// The provider's API key field; absent for a provider that uses no
     /// key.
     pub key: Option<ApiKeyFieldView>,
+    /// Download / delete controls when the Local Model pane is open.
+    pub local_model: Option<LocalModelView>,
     /// Why the provider cannot run now, e.g. "Turn on Apple Intelligence in
     /// System Settings…"; shown above its models.
     pub status_message: Option<String>,
@@ -313,7 +342,7 @@ pub struct PromptSummaryView {
 pub struct PostProcessingDetails {
     /// "Model"; clicking the row sends `open_providers_dialog`.
     pub model_label: String,
-    /// The provider in use, e.g. "OpenRouter".
+    /// The provider in use, e.g. "Local Model" or "OpenRouter".
     pub provider_name: String,
     /// The model in use (CLN-21), by name.
     pub model_name: String,
@@ -321,9 +350,13 @@ pub struct PostProcessingDetails {
     pub dialog: Option<ProvidersDialog>,
     /// The privacy caption.
     pub caption: String,
-    /// The prompt in use and its sheet.
-    pub prompt: PromptSummaryView,
-    /// "Test with Sample Text"; disabled while a test runs.
+    /// Download status and action block when `Local Model` is active.
+    pub local_model: Option<LocalModelView>,
+    /// The prompt in use and its sheet; hidden for providers with a fixed
+    /// trained prompt (such as Local Model).
+    pub prompt: Option<PromptSummaryView>,
+    /// "Test with Sample Text"; disabled while a test runs or while the
+    /// local model is not downloaded.
     pub test_button: ButtonView,
     /// Show a small spinner next to the button.
     pub test_running: bool,
@@ -368,6 +401,14 @@ pub struct PostProcessingInputs<'a> {
     pub test_result: Option<&'a CleanupTestResult>,
     /// The last test error message.
     pub test_error: Option<&'a str>,
+    /// Availability of the downloadable local cleanup model.
+    pub local_status: LocalModelStatus,
+    /// Download progress in `[0, 1]` while the local model is downloading.
+    pub local_progress: Option<f64>,
+    /// Inline error from the last local model download or delete failure.
+    pub local_error: Option<&'a str>,
+    /// Whether the user is confirming deletion of the local model.
+    pub local_confirm_delete: bool,
     /// The system Onda runs on, for the copy that names it.
     pub platform: Platform,
 }
@@ -457,6 +498,30 @@ fn model_groups(
         .collect()
 }
 
+fn local_model_view(inputs: &PostProcessingInputs<'_>) -> LocalModelView {
+    let status = match inputs.local_status {
+        LocalModelStatus::NotDownloaded => "not_downloaded",
+        LocalModelStatus::Downloading => "downloading",
+        LocalModelStatus::Ready => "ready",
+    };
+    let progress_percent = (inputs.local_status == LocalModelStatus::Downloading).then(|| {
+        let fraction = inputs.local_progress.unwrap_or(0.0).clamp(0.0, 1.0);
+        (fraction * 100.0).round() as u8
+    });
+    LocalModelView {
+        name: CleanupProvider::Local
+            .default_model()
+            .display_name
+            .clone()
+            .into_owned(),
+        detail: "English only · ~535MB".to_owned(),
+        status: status.to_owned(),
+        progress_percent,
+        error: inputs.local_error.map(str::to_owned),
+        confirming_delete: inputs.local_confirm_delete,
+    }
+}
+
 fn providers_dialog(
     page: &PostProcessingInputs<'_>,
     inputs: &ProvidersDialogInputs<'_>,
@@ -473,7 +538,9 @@ fn providers_dialog(
                 id: offered.id().to_owned(),
                 name: offered.display_name().to_owned(),
                 // Apple's mark ships with the OS as a symbol
-                system_symbol: offered.on_device().then(|| "apple.intelligence".to_owned()),
+                system_symbol: offered
+                    .is_apple_intelligence()
+                    .then(|| "apple.intelligence".to_owned()),
                 in_use: Some(*offered) == page.provider,
             })
             .collect(),
@@ -481,6 +548,7 @@ fn providers_dialog(
         provider_name: provider.display_name().to_owned(),
         privacy_note: privacy_note(provider, page.platform),
         key: inputs.key.cloned(),
+        local_model: provider.is_local_model().then(|| local_model_view(page)),
         status_message: inputs.status_message.map(str::to_owned),
         model_groups: model_groups(inputs, selected),
         selected_model: selected.map(|model| model.slug.clone().into_owned()),
@@ -597,19 +665,38 @@ fn prompt_summary(inputs: &PostProcessingInputs<'_>) -> PromptSummaryView {
 /// Builds the page.
 pub fn post_processing_page(inputs: PostProcessingInputs<'_>) -> PostProcessingPage {
     let provider = inputs.provider;
+    let local_active = provider.is_some_and(CleanupProvider::is_local_model);
+    let can_test = provider.is_some()
+        && !inputs.test_running
+        && (!local_active || inputs.local_status == LocalModelStatus::Ready);
     PostProcessingPage {
         enabled: ToggleView::new("Post-process transcripts", inputs.enabled, true),
         details: inputs.enabled.then(|| PostProcessingDetails {
             model_label: "Model".to_owned(),
-            provider_name: provider.map_or("Unknown provider", CleanupProvider::display_name).to_owned(),
-            model_name: provider.map_or("Choose a model", |_| model_name(inputs.model, inputs.listed_models)).to_owned(),
+            provider_name: provider
+                .map_or("Unknown provider", CleanupProvider::display_name)
+                .to_owned(),
+            model_name: provider
+                .map_or("Choose a model", |_| {
+                    model_name(inputs.model, inputs.listed_models)
+                })
+                .to_owned(),
             dialog: inputs
                 .dialog
                 .as_ref()
                 .map(|dialog| providers_dialog(&inputs, dialog)),
-            caption: provider.map_or_else(|| "Onda doesn't recognize the saved provider. Choose a model to resume post-processing.".to_owned(), |provider| caption(provider, inputs.platform)),
-            prompt: prompt_summary(&inputs),
-            test_button: ButtonView::new("Test with Sample Text", provider.is_some() && !inputs.test_running),
+            caption: provider.map_or_else(
+                || {
+                    "Onda doesn't recognize the saved provider. Choose a model to resume post-processing."
+                        .to_owned()
+                },
+                |provider| caption(provider, inputs.platform),
+            ),
+            local_model: local_active.then(|| local_model_view(&inputs)),
+            prompt: provider
+                .is_none_or(CleanupProvider::supports_custom_prompt)
+                .then(|| prompt_summary(&inputs)),
+            test_button: ButtonView::new("Test with Sample Text", can_test),
             test_running: inputs.test_running,
             test_result: inputs.test_result.cloned(),
             test_error: inputs.test_error.map(|message| AlertView {
@@ -656,6 +743,10 @@ mod tests {
             test_running: false,
             test_result: None,
             test_error: None,
+            local_status: LocalModelStatus::NotDownloaded,
+            local_progress: None,
+            local_error: None,
+            local_confirm_delete: false,
             platform: macos(),
         }
     }
@@ -878,7 +969,7 @@ mod tests {
         let details = post_processing_page(inputs(&CLEANUP_MODELS[0], &[]))
             .details
             .expect("details");
-        let prompt = details.prompt;
+        let prompt = details.prompt.expect("prompt for OpenRouter");
         assert_eq!(prompt.title, "Prompt");
         assert_eq!(prompt.name, "Onda default");
         assert_eq!(
@@ -913,19 +1004,42 @@ mod tests {
         })
         .details
         .expect("details");
-        assert_eq!(details.prompt.name, "Custom prompt");
+        let prompt = details.prompt.expect("prompt for OpenRouter");
+        assert_eq!(prompt.name, "Custom prompt");
         assert_eq!(
-            details.prompt.preview,
+            prompt.preview,
             "Fix punctuation only. Keep every word Troy said."
         );
         assert_eq!(
-            details.prompt.status.as_deref(),
+            prompt.status.as_deref(),
             Some("Custom prompt saved. Applies to your next dictation.")
         );
         assert_eq!(
             prompt_saved_text(&CleanupPrompt::default()),
             "Default prompt restored."
         );
+
+        let local = post_processing_page(PostProcessingInputs {
+            provider: Some(CleanupProvider::Local),
+            local_status: LocalModelStatus::NotDownloaded,
+            ..inputs(CleanupProvider::Local.default_model(), &[])
+        })
+        .details
+        .expect("details");
+        assert_eq!(local.prompt, None, "prompt is hidden for Local Model");
+        assert!(!local.test_button.enabled, "test disabled until downloaded");
+        let local_view = local.local_model.expect("local model block");
+        assert_eq!(local_view.status, "not_downloaded");
+
+        let local_ready = post_processing_page(PostProcessingInputs {
+            provider: Some(CleanupProvider::Local),
+            local_status: LocalModelStatus::Ready,
+            ..inputs(CleanupProvider::Local.default_model(), &[])
+        })
+        .details
+        .expect("details");
+        assert_eq!(local_ready.prompt, None);
+        assert!(local_ready.test_button.enabled);
     }
 
     #[test]
@@ -1041,6 +1155,7 @@ mod tests {
             .details
             .expect("details")
             .prompt
+            .expect("prompt for OpenRouter")
             .editor
             .expect(tc.name);
             assert_eq!(editor.text, tc.draft, "{}", tc.name);

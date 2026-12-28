@@ -5,7 +5,7 @@ use std::os::unix::fs::symlink;
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
-use onda_asr::{ManifestFile, ModelManifest};
+use onda_domain::manifest::{ManifestFile, ModelManifest};
 use onda_domain::models::{ModelError, ModelId};
 use sha2::{Digest, Sha256};
 use tokio::sync::mpsc::UnboundedReceiver;
@@ -859,7 +859,10 @@ async fn delete_cross_process_lock_blocks_and_reports_downloading() {
         .open(&lock_path)
         .expect("open lock");
     lock.lock().expect("hold cross-process lock");
-    assert_eq!(manager.delete(MODEL), Err(Error::Downloading(MODEL)));
+    assert_eq!(
+        manager.delete(MODEL),
+        Err(Error::Downloading(MODEL.as_str().to_owned()))
+    );
     drop(lock);
 
     manager.delete(MODEL).expect("delete after lock released");
@@ -884,7 +887,7 @@ async fn redownload_or_complete_does_not_emit_failed_while_local_download_runs()
         .redownload_or_complete(MODEL)
         .await
         .expect_err("busy with local download");
-    assert_eq!(err, Error::Downloading(MODEL));
+    assert_eq!(err, Error::Downloading(MODEL.as_str().to_owned()));
     dl.await.unwrap().expect("original download succeeds");
 
     let mut f2 = Fixture::new().await;
@@ -904,7 +907,7 @@ async fn redownload_or_complete_does_not_emit_failed_while_local_download_runs()
         .redownload_or_complete(MODEL)
         .await
         .expect_err("busy with external lock");
-    assert_eq!(err, Error::Downloading(MODEL));
+    assert_eq!(err, Error::Downloading(MODEL.as_str().to_owned()));
     let events = f2.drain();
     assert!(
         events

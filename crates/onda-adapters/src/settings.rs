@@ -186,6 +186,9 @@ mod tests {
         let dir = tempfile::tempdir().expect("settings directory");
         let settings = Arc::new(Settings::open(dir.path().join("settings.json")));
         settings
+            .set_cleanup_provider(CleanupProvider::OpenRouter)
+            .expect("select openrouter");
+        settings
             .set_post_processing_enabled(true)
             .expect("enable cleanup");
         let adapter = SettingsAdapter::new(

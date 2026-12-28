@@ -58,7 +58,7 @@ pub fn models_request(
     page_token: Option<&str>,
 ) -> Result<Option<ModelsRequest>, CleanupError> {
     let request = match provider {
-        CleanupProvider::AppleIntelligence => return Ok(None),
+        CleanupProvider::Local | CleanupProvider::AppleIntelligence => return Ok(None),
         CleanupProvider::OpenRouter => ModelsRequest {
             url: openrouter::MODELS_ENDPOINT.to_owned(),
             headers: Vec::new(),
@@ -109,7 +109,7 @@ pub fn parse_models_page_redacting(
         CleanupProvider::OpenRouter => (openrouter::parse_models(&json)?, None),
         CleanupProvider::Fireworks => fireworks::parse_models(&json)?,
         CleanupProvider::DeepSeek => (deepseek::parse_models(&json)?, None),
-        CleanupProvider::AppleIntelligence => (Vec::new(), None),
+        CleanupProvider::Local | CleanupProvider::AppleIntelligence => (Vec::new(), None),
     };
     Ok(ModelsPage {
         models,

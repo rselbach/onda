@@ -3,9 +3,9 @@ use onda_domain::models::ModelId;
 
 /// One download event, delivered in order on the manager's channel.
 #[derive(Debug, Clone, PartialEq)]
-pub struct DownloadEvent {
+pub struct DownloadEvent<Id = ModelId> {
     /// The model being downloaded.
-    pub model: ModelId,
+    pub model: Id,
     /// What happened.
     pub kind: DownloadEventKind,
 }
@@ -31,7 +31,7 @@ pub enum DownloadEventKind {
     },
 }
 
-impl DownloadEvent {
+impl<Id> DownloadEvent<Id> {
     /// The phase for [`onda_domain::download_progress::status_text`].
     pub fn status(&self) -> DownloadStatus {
         match &self.kind {

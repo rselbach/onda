@@ -110,6 +110,11 @@ impl App {
             }
             "test" => self.test_cleanup(),
             "dismiss_test" => self.dismiss_cleanup_test_error(),
+            "download_local" => self.download_local_model(),
+            "cancel_local_download" => self.cancel_local_download(),
+            "delete_local_model" => self.request_delete_local_model(),
+            "confirm_delete_local_model" => self.confirm_delete_local_model(),
+            "cancel_delete_local_model" => self.cancel_delete_local_model(),
             "add" => self.add_replacement_rule(),
             "triggers" => self.set_replacement_triggers(id, value),
             "replacement" => self.set_replacement_text(id, value),

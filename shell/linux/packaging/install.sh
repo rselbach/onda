@@ -16,7 +16,7 @@ main() {
   fi
   mkdir -p "${prefix}/bin" "${prefix}/lib/onda" "${data}"
   # Rename executable files so upgrades also work while Onda is running.
-  for file in libOndaDesktop.so libwgpu_native.so; do
+  for file in libOndaDesktop.so libwgpu_native.so onda-cleanup-helper; do
     install -m755 "${source}/lib/onda/${file}" "${prefix}/lib/onda/${file}.next"
     mv "${prefix}/lib/onda/${file}.next" "${prefix}/lib/onda/${file}"
   done

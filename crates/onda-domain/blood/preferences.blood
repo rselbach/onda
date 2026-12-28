@@ -60,11 +60,21 @@ pub fn preferences(bytes: [u8], readable: bool, mut p: Preferences) {
         "month" => 2
         _ => 0
     }
-    p.provider = match setting(c, "cleanupProvider", "openrouter") {
+    let has_cleanup = try {
+        if c.get_field("postProcessingEnabled")? is .Some(v) {
+            let _ = v.as_bool()?
+            true
+        } else {
+            false
+        }
+    } catch { std.json.Bad { .. } => false }
+    let default_provider = if has_cleanup { "openrouter" } else { "local" }
+    p.provider = match setting(c, "cleanupProvider", default_provider) {
         "openrouter" => 1
         "fireworks" => 2
         "deepseek" => 3
         "apple-intelligence" => 4
+        "local" => 5
         _ => 0
     }
 }
@@ -72,7 +82,11 @@ pub fn preferences(bytes: [u8], readable: bool, mut p: Preferences) {
 test "unreadable settings cannot opt into history, prune it or select a provider" {
     let p = Preferences {}
     preferences("{}", true, mut p)
-    assert p.save && p.retention == 2 && p.provider == 1
+    assert p.save && p.retention == 2 && p.provider == 5
+    preferences(r#"{"postProcessingEnabled":true}"#, true, mut p)
+    assert p.provider == 1
+    preferences(r#"{"cleanupProvider":"local","postProcessingEnabled":true}"#, true, mut p)
+    assert p.provider == 5
     preferences(r#"{"historyEnabled":null,"historyRetention":false,"cleanupProvider":null}"#, true, mut p)
     assert !p.save && p.retention == 0 && p.provider == 0
     preferences(r#"{"historyEnabled":true,"historyRetention":"week","cleanupProvider":"fireworks"}"#, false, mut p)

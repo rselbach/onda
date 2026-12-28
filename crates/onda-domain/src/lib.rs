@@ -15,6 +15,7 @@ pub mod joiner;
 pub mod language_menu;
 pub mod languages;
 pub mod level;
+pub mod manifest;
 pub mod messages;
 pub mod migration;
 pub mod model_loads;

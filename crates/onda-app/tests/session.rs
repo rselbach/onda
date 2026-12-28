@@ -1652,7 +1652,10 @@ async fn dictation_sends_the_prompt_in_use_to_every_provider() {
 
     let custom = "Fix punctuation only.\n\nKeep every word Troy said.";
     let user = "Dictating into: Study Room\n\n<transcript>\nhello world\n</transcript>";
-    for provider in CleanupProvider::ALL {
+    for provider in CleanupProvider::ALL
+        .into_iter()
+        .filter(|provider| provider.supports_custom_prompt())
+    {
         for want in [SYSTEM_PROMPT, custom] {
             let prompt = CleanupPrompt::from_text(want).expect("a prompt with text");
             let h = Harness::with(move |s| {

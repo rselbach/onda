@@ -19,8 +19,8 @@ mod provider;
 
 pub use api_key_field::{KeyBaseline, KeyWrite, key_write};
 pub use catalog::{
-    APPLE_MODELS, CLEANUP_MODELS, CleanupModel, ReasoningEffort, custom_model_slug, default_model,
-    model_for_slug, resolve_model,
+    APPLE_MODELS, CLEANUP_MODELS, CleanupModel, LOCAL_MODELS, ReasoningEffort, custom_model_slug,
+    default_model, model_for_slug, resolve_model,
 };
 pub use deepseek::DEEPSEEK_MODELS;
 pub use fireworks::FIREWORKS_MODELS;
@@ -30,9 +30,9 @@ pub use listing::{
     parse_models_page_redacting,
 };
 pub use openrouter::{
-    ApiKey, CleanupError, CleanupRequest, ENDPOINT, HttpCleanupRequest, MODELS_ENDPOINT,
-    OnDevicePrompt, REQUEST_TIMEOUT, RequestBody, build_request, on_device_content, parse_response,
-    parse_response_redacting, user_message,
+    ApiKey, CleanupError, CleanupRequest, ENDPOINT, HttpCleanupRequest, LocalPrompt,
+    MODELS_ENDPOINT, OnDevicePrompt, REQUEST_TIMEOUT, RequestBody, build_request,
+    on_device_content, parse_response, parse_response_redacting, user_message,
 };
 pub use outcome::{
     CleanupNotice, CleanupOutcome, CleanupStart, CleanupStep, TEST_FAILED_TITLE, TEST_SAMPLE,
@@ -40,4 +40,4 @@ pub use outcome::{
     unavailable, unavailable_error,
 };
 pub use prompt::{BlankPrompt, CleanupPrompt, SYSTEM_PROMPT};
-pub use provider::{CleanupProvider, ModelListing, OnDeviceStatus};
+pub use provider::{CleanupProvider, LocalModelStatus, ModelListing, OnDeviceStatus};

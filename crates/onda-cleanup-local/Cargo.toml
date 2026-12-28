@@ -1,0 +1,23 @@
+[package]
+name = "onda-cleanup-local"
+description = "Local GGUF cleanup manifest, prompt formatting, and helper-process client."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+onda-domain = { path = "../onda-domain" }
+onda-models = { path = "../onda-models" }
+serde = { version = "1.0.228", features = ["derive"] }
+serde_json = "1.0.149"
+tokio = { version = "1.54.1", features = ["io-util", "process", "sync", "time"] }
+tracing = "0.1.44"
+
+[dev-dependencies]
+tempfile = "3.27.0"
+tokio = { version = "1.54.1", features = ["macros", "rt"] }
+
+[lints]
+workspace = true

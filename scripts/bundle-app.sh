@@ -52,7 +52,7 @@ build_shell() {
   local minimum
   minimum="$(/usr/libexec/PlistBuddy -c 'Print :LSMinimumSystemVersion' \
     "${SHELL_DIR}/Info.plist")"
-  local cargo_flags=(--locked --manifest-path "${ROOT}/Cargo.toml" -p onda-macos)
+  local cargo_flags=(--locked --manifest-path "${ROOT}/Cargo.toml" -p onda-macos -p onda-cleanup-helper)
   if [[ "${configuration}" == "release" ]]; then
     cargo_flags+=(--release)
   fi
@@ -91,10 +91,12 @@ stamp_version() {
 
 assemble() {
   local binary="$1"
+  local helper="$2"
   local contents="${APP}/Contents"
   rm -rf "${APP}"
-  mkdir -p "${contents}/MacOS" "${contents}/Resources"
+  mkdir -p "${contents}/MacOS" "${contents}/Helpers" "${contents}/Resources"
   cp "${binary}" "${contents}/MacOS/Onda"
+  cp "${helper}" "${contents}/Helpers/onda-cleanup-helper"
   cp "${SHELL_DIR}/Info.plist" "${contents}/Info.plist"
   stamp_version "${contents}/Info.plist"
   printf 'APPL????' >"${contents}/PkgInfo"
@@ -144,6 +146,8 @@ sign() {
     "${APP}/Contents/Frameworks/libOndaDesktop.dylib"
   codesign_run "${retries}" "${flags[@]}" \
     "${APP}/Contents/Frameworks/libMediaRemoteAdapter.dylib"
+  codesign_run "${retries}" "${flags[@]}" \
+    "${APP}/Contents/Helpers/onda-cleanup-helper"
   codesign_run "${retries}" "${flags[@]}" --entitlements "${ENTITLEMENTS}" \
     "${APP}/Contents/MacOS/Onda"
   codesign_run "${retries}" "${flags[@]}" --entitlements "${ENTITLEMENTS}" \
@@ -178,7 +182,7 @@ main() {
   "${ROOT}/scripts/build-mediaremote-adapter.sh" "${ADAPTER_DIR}"
   build_shell "${profile}"
   local target_dir="${CARGO_TARGET_DIR:-${ROOT}/target}"
-  assemble "${target_dir}/${profile}/Onda"
+  assemble "${target_dir}/${profile}/Onda" "${target_dir}/${profile}/onda-cleanup-helper"
 
   local identity
   identity="$(signing_identity)"

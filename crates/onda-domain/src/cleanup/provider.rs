@@ -1,6 +1,6 @@
 //! The services cleanup can run through.
 
-use super::catalog::{self, APPLE_MODELS, CLEANUP_MODELS, CleanupModel};
+use super::catalog::{self, APPLE_MODELS, CLEANUP_MODELS, CleanupModel, LOCAL_MODELS};
 use super::deepseek::{self, DEEPSEEK_MODELS};
 use super::fireworks::{self, FIREWORKS_MODELS};
 use super::openrouter;
@@ -11,8 +11,11 @@ use super::openrouter;
 /// listing, its settings key, and its credential-store account.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default)]
 pub enum CleanupProvider {
-    /// OpenRouter's chat-completions API.
+    /// Local downloadable GGUF cleanup model running in an isolated helper
+    /// process on macOS and Linux.
     #[default]
+    Local,
+    /// OpenRouter's chat-completions API.
     OpenRouter,
     /// Fireworks AI's serverless chat-completions API.
     Fireworks,
@@ -21,6 +24,17 @@ pub enum CleanupProvider {
     /// Apple Intelligence's on-device model, through the shell; offered
     /// only when the Mac supports it.
     AppleIntelligence,
+}
+
+/// Availability of the downloadable local cleanup model on disk.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum LocalModelStatus {
+    /// The model file has not been downloaded yet.
+    NotDownloaded,
+    /// The model is currently downloading.
+    Downloading,
+    /// The model file is present and valid on disk.
+    Ready,
 }
 
 /// Whether Apple Intelligence's on-device model can run now, as the OS
@@ -75,7 +89,8 @@ pub enum ModelListing {
 
 impl CleanupProvider {
     /// Every provider, in picker order.
-    pub const ALL: [CleanupProvider; 4] = [
+    pub const ALL: [CleanupProvider; 5] = [
+        CleanupProvider::Local,
         CleanupProvider::OpenRouter,
         CleanupProvider::Fireworks,
         CleanupProvider::DeepSeek,
@@ -85,6 +100,7 @@ impl CleanupProvider {
     /// The stable id stored in `cleanupProvider`.
     pub const fn id(self) -> &'static str {
         match self {
+            Self::Local => "local",
             Self::OpenRouter => "openrouter",
             Self::Fireworks => "fireworks",
             Self::DeepSeek => "deepseek",
@@ -100,6 +116,7 @@ impl CleanupProvider {
     /// The name shown in the "Provider" picker and in copy.
     pub const fn display_name(self) -> &'static str {
         match self {
+            Self::Local => "Local Model",
             Self::OpenRouter => "OpenRouter",
             Self::Fireworks => "Fireworks AI",
             Self::DeepSeek => "DeepSeek",
@@ -107,14 +124,14 @@ impl CleanupProvider {
         }
     }
 
-    /// The chat endpoint cleanup requests are posted to; `None` for the
-    /// on-device model.
+    /// The chat endpoint cleanup requests are posted to; `None` for on-device
+    /// providers.
     pub const fn chat_endpoint(self) -> Option<&'static str> {
         match self {
             Self::OpenRouter => Some(openrouter::ENDPOINT),
             Self::Fireworks => Some(fireworks::ENDPOINT),
             Self::DeepSeek => Some(deepseek::ENDPOINT),
-            Self::AppleIntelligence => None,
+            Self::Local | Self::AppleIntelligence => None,
         }
     }
 
@@ -122,7 +139,7 @@ impl CleanupProvider {
     pub const fn uses_key(self) -> bool {
         match self {
             Self::OpenRouter | Self::Fireworks | Self::DeepSeek => true,
-            Self::AppleIntelligence => false,
+            Self::Local | Self::AppleIntelligence => false,
         }
     }
 
@@ -133,7 +150,7 @@ impl CleanupProvider {
             Self::OpenRouter => Some("https://openrouter.ai/workspaces/default/keys"),
             Self::Fireworks => Some("https://app.fireworks.ai/settings/users/api-keys"),
             Self::DeepSeek => Some("https://platform.deepseek.com/api_keys"),
-            Self::AppleIntelligence => None,
+            Self::Local | Self::AppleIntelligence => None,
         }
     }
 
@@ -142,13 +159,35 @@ impl CleanupProvider {
     pub fn short_model_id(self, slug: &str) -> &str {
         match self {
             Self::Fireworks => fireworks::short_id(slug),
-            Self::OpenRouter | Self::DeepSeek | Self::AppleIntelligence => slug,
+            Self::Local | Self::OpenRouter | Self::DeepSeek | Self::AppleIntelligence => slug,
         }
     }
 
-    /// Whether the model runs on this Mac rather than over the network.
+    /// Whether the model runs on this computer rather than over the network.
     pub const fn on_device(self) -> bool {
+        matches!(self, Self::Local | Self::AppleIntelligence)
+    }
+
+    /// Whether this provider uses Onda's downloadable local GGUF model.
+    pub const fn is_local_model(self) -> bool {
+        matches!(self, Self::Local)
+    }
+
+    /// Whether this provider uses macOS Apple Intelligence.
+    pub const fn is_apple_intelligence(self) -> bool {
         matches!(self, Self::AppleIntelligence)
+    }
+
+    /// Whether the user can customize the system prompt for this provider.
+    pub const fn supports_custom_prompt(self) -> bool {
+        !matches!(self, Self::Local)
+    }
+
+    /// Whether a guardrail violation should retry the same request once.
+    /// Local greedy decoding is deterministic, so repeating the same request
+    /// only doubles latency.
+    pub const fn retries_on_guardrail(self) -> bool {
+        !matches!(self, Self::Local)
     }
 
     /// How the provider's models are listed.
@@ -156,13 +195,14 @@ impl CleanupProvider {
         match self {
             Self::OpenRouter => ModelListing::Public,
             Self::Fireworks | Self::DeepSeek => ModelListing::WithKey,
-            Self::AppleIntelligence => ModelListing::None,
+            Self::Local | Self::AppleIntelligence => ModelListing::None,
         }
     }
 
     /// The curated models, in picker order; the first is the default.
     pub fn curated_models(self) -> &'static [CleanupModel] {
         match self {
+            Self::Local => &LOCAL_MODELS,
             Self::OpenRouter => &CLEANUP_MODELS,
             Self::Fireworks => &FIREWORKS_MODELS,
             Self::DeepSeek => &DEEPSEEK_MODELS,
@@ -178,6 +218,7 @@ impl CleanupProvider {
     /// The model a stored slug actually uses (CLN-21).
     pub fn resolve_model(self, stored: Option<&str>) -> CleanupModel {
         match self {
+            Self::Local => LOCAL_MODELS[0].clone(),
             Self::OpenRouter => catalog::resolve_model(stored),
             Self::Fireworks => fireworks::resolve_model(stored),
             Self::DeepSeek => deepseek::resolve_model(stored),
@@ -239,7 +280,7 @@ mod tests {
             assert_eq!(CleanupProvider::from_id(provider.id()), Some(provider));
         }
         assert_eq!(CleanupProvider::from_id("greendale"), None);
-        assert_eq!(CleanupProvider::default(), CleanupProvider::OpenRouter);
+        assert_eq!(CleanupProvider::default(), CleanupProvider::Local);
     }
 
     #[test]

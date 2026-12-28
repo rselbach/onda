@@ -5,8 +5,9 @@ use std::sync::{Arc, Mutex, PoisonError, Weak};
 use std::time::Duration;
 
 use onda_adapters::{
-    CloudCleanup, DataPaths, DownloadListener, EngineFactory, History, Microphone, Models,
-    SettingsAdapter, forward_audio_events, forward_download_events,
+    CloudCleanup, DataPaths, DownloadListener, EngineFactory, History, LocalCleanup,
+    LocalDownloadListener, Microphone, Models, SettingsAdapter, forward_audio_events,
+    forward_download_events, forward_local_download_events,
 };
 use onda_app::ports::{
     Files, HotkeySource, LoginItem, MediaControl, Notifier, OnDeviceModel, Permissions, Power,
@@ -17,6 +18,7 @@ use onda_app::{App, EventSink, Ports};
 use onda_asr::ModelManifest;
 use onda_audio::{AudioCapture, AudioDeviceEvents, DeviceSelection, PollingDeviceEvents};
 use onda_cleanup::CleanupClient;
+use onda_cleanup_local::CleanupModelId;
 use onda_domain::models::{Catalog, ModelId};
 use onda_domain::platform::Platform;
 use onda_history::{HistoryHooks, HistoryStore};
@@ -212,6 +214,17 @@ where
     })?;
     let history = HistoryStore::new(paths.history_dir(), BoxedHooks(ports.history_hooks));
     let cleanup = CleanupClient::new()?;
+    let (local_manager, local_downloads) =
+        ModelManager::<CleanupModelId>::new(paths.models_dir(), onda_cleanup_local::manifest)?;
+    let local_app = Arc::downgrade(&app_slot);
+    let local_listener: LocalDownloadListener = Arc::new(move |kind| {
+        with_app_weak(&local_app, move |app| app.local_download_event(kind));
+    });
+    let local_cleanup = Arc::new(LocalCleanup::new(
+        local_manager,
+        params.runtime.clone(),
+        local_listener.clone(),
+    ));
     let core_ports = Ports {
         text_output: ports.text_output,
         permissions: ports.permissions,
@@ -227,9 +240,10 @@ where
         models: Arc::new(models),
         catalog: params.catalog,
         history: Arc::new(History::new(Arc::new(history), settings.clone())),
-        cleanup: Arc::new(CloudCleanup::new(
+        cleanup: Arc::new(CloudCleanup::with_local(
             cleanup,
             ports.on_device,
+            Some(local_cleanup),
             params.platform.computer_term,
         )),
         secrets: ports.secrets,
@@ -241,6 +255,7 @@ where
     forward_audio_events(audio_events, app.audio_signals());
     *lock(&app_slot) = Some(app);
     forward_download_events(&params.runtime, downloads, download_listener);
+    forward_local_download_events(&params.runtime, local_downloads, local_listener);
     let device_listener = (params.on_devices_changed)(Arc::downgrade(&app_slot));
     devices.subscribe(
         microphone

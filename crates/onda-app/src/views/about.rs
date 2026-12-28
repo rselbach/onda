@@ -5,7 +5,7 @@ use onda_domain::platform::Platform;
 
 /// The one-line description under the version (WIN-21).
 pub const ABOUT_TAGLINE: &str = "Local speech-to-text. Audio is processed on-device; optional \
-                                 transcript refinement can use a cloud provider.";
+                                 transcript refinement runs locally or through a cloud provider.";
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum LibraryTarget {
@@ -89,6 +89,12 @@ const LIBRARIES: &[LibraryEntry] = &[
         "MIT or Apache-2.0",
         "https://github.com/open-source-cooperative/keyring-rs",
         LibraryTarget::MacOs,
+    ),
+    lib(
+        "llama.cpp",
+        "MIT",
+        "https://github.com/ggml-org/llama.cpp",
+        LibraryTarget::All,
     ),
     lib(
         "mediaremote-adapter",
@@ -259,6 +265,12 @@ pub fn about_page(catalog: &Catalog, version: &str, platform: Platform) -> About
                 license_name: model.license_name.to_owned(),
                 license_url: model.license_url.to_owned(),
             })
+            .chain(std::iter::once(AboutModel {
+                name: "Coot Scribe 0.8B".to_owned(),
+                attribution: "Coot Scribe 0.8B by Coot AI, fine-tuned from Qwen3.5-0.8B (Apache 2.0); GGUF conversion by Coot AI".to_owned(),
+                license_name: "MIT".to_owned(),
+                license_url: "https://huggingface.co/Coot-AI/coot-scribe-0.8b/blob/main/LICENSE".to_owned(),
+            }))
             .collect(),
         libraries_title: "Libraries".to_owned(),
         libraries: LIBRARIES
@@ -291,7 +303,7 @@ mod tests {
         assert_eq!(
             page.tagline,
             "Local speech-to-text. Audio is processed on-device; optional transcript \
-             refinement can use a cloud provider."
+             refinement runs locally or through a cloud provider."
         );
         // MOD-1: every conversion is credited
         for model in &page.models {
@@ -321,6 +333,7 @@ mod tests {
             ("ed25519-dalek", "BSD-3-Clause"),
             ("jiff", "MIT or Unlicense"),
             ("keyring", "MIT or Apache-2.0"),
+            ("llama.cpp", "MIT"),
             ("mediaremote-adapter", "BSD-3-Clause"),
             ("objc2", "MIT"),
             ("reqwest", "MIT or Apache-2.0"),

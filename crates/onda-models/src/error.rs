@@ -1,7 +1,7 @@
 use std::fmt;
 use std::path::PathBuf;
 
-use onda_domain::models::{ModelError, ModelId};
+use onda_domain::models::ModelError;
 
 /// Errors from model management.
 ///
@@ -18,7 +18,7 @@ pub enum Error {
     /// user (DL-4).
     Download(String),
     /// The model is downloading, so its folder cannot be deleted now.
-    Downloading(ModelId),
+    Downloading(String),
     /// A path to delete is not a strict descendant of the models directory
     /// (ARCH-12).
     UnsafePath(PathBuf),

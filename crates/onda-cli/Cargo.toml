@@ -22,6 +22,7 @@ onda-asr = { path = "../onda-asr" }
 onda-asr-gguf = { path = "../onda-asr-gguf" }
 onda-audio = { path = "../onda-audio" }
 onda-cleanup = { path = "../onda-cleanup" }
+onda-cleanup-local = { path = "../onda-cleanup-local" }
 onda-domain = { path = "../onda-domain" }
 onda-history = { path = "../onda-history" }
 onda-models = { path = "../onda-models" }

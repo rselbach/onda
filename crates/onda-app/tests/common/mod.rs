@@ -991,6 +991,7 @@ impl CleanupTransport for FakeCleanup {
         let body = match &request {
             CleanupRequest::Http(http) => serde_json::to_value(&http.body).unwrap_or_default(),
             CleanupRequest::OnDevice(prompt) => serde_json::to_value(prompt).unwrap_or_default(),
+            CleanupRequest::Local(prompt) => serde_json::to_value(prompt).unwrap_or_default(),
         };
         lock(&self.requests).push(body);
         self.started.fetch_add(1, Ordering::SeqCst);

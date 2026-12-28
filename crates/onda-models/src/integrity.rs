@@ -11,7 +11,7 @@ use std::io::{self, Read, Write};
 use std::path::Path;
 use std::time::{Instant, SystemTime};
 
-use onda_asr::ModelManifest;
+use onda_domain::manifest::ModelManifest;
 use sha2::{Digest, Sha256};
 
 use crate::validate::{check_no_symlinks, manifest_file_path, validate_folder};

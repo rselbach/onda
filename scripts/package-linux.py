@@ -81,7 +81,11 @@ def third_party_notices(stage, target):
     )
     packages = {package["id"]: package for package in metadata["packages"]}
     nodes = {node["id"]: node for node in metadata["resolve"]["nodes"]}
-    pending = [p["id"] for p in packages.values() if p["name"] == "onda-linux"]
+    pending = [
+        p["id"]
+        for p in packages.values()
+        if p["name"] in ("onda-linux", "onda-cleanup-helper")
+    ]
     visited = set()
     notices = []
     while pending:
@@ -109,7 +113,7 @@ def third_party_notices(stage, target):
     notices_path.chmod(0o644)
 
 
-def dependencies(binary, desktop, renderer):
+def dependencies(binary, desktop, renderer, helper):
     # Record the build host's library versions. A build on a newer distribution
     # must not advertise the lower requirements of the official Ubuntu builds.
     versions = {
@@ -117,7 +121,8 @@ def dependencies(binary, desktop, renderer):
         for name in ("glib-2.0", "alsa")
     }
     symbols = "\n".join(
-        output("readelf", "--version-info", str(p)) for p in (binary, desktop, renderer)
+        output("readelf", "--version-info", str(p))
+        for p in (binary, desktop, renderer, helper)
     )
     glibc = max(
         re.findall(r"\bGLIBC_(\d+(?:\.\d+)+)", symbols),
@@ -131,7 +136,7 @@ def dependencies(binary, desktop, renderer):
     )
     cxx = output(*compiler, "-dumpfullversion", "-dumpversion") if is_gcc else None
     needed_sonames = []
-    for path in (binary, desktop, renderer):
+    for path in (binary, desktop, renderer, helper):
         needed_sonames.extend(
             re.findall(
                 r"\(NEEDED\).*?\[(.*?)\]", output("readelf", "-d", str(path))
@@ -208,11 +213,12 @@ def package(version, arch, stage, destination, target):
     copy(ROOT / "build/linux-target/release/onda", binary, 0o755)
     desktop = stage / "lib/onda/libOndaDesktop.so"
     renderer = stage / "lib/onda/libwgpu_native.so"
-    for path in (desktop, renderer):
+    helper = stage / "lib/onda/onda-cleanup-helper"
+    for path in (desktop, renderer, helper):
         copy(ROOT / "build/linux-target/release" / path.name, path, 0o755)
     copy(ROOT / "desktop/LICENSE-Blood.txt", stage / "share/doc/onda/licenses/Blood.txt")
     copy(ROOT / "shell/linux/licenses/wgpu-native.txt", stage / "share/doc/onda/licenses/wgpu-native.txt")
-    run("strip", "--strip-unneeded", str(binary), str(desktop))
+    run("strip", "--strip-unneeded", str(binary), str(desktop), str(helper))
     if output(str(binary), "--version") != f"Onda {version}":
         raise ValueError("Packaged binary has the wrong version")
     copy(
@@ -229,7 +235,7 @@ def package(version, arch, stage, destination, target):
     )
     copy(ROOT / "shell/linux/packaging/README.txt", stage / "share/doc/onda/README.txt")
     third_party_notices(stage, target)
-    deb, rpm, archlinux, versions, glibc = dependencies(binary, desktop, renderer)
+    deb, rpm, archlinux, versions, glibc = dependencies(binary, desktop, renderer, helper)
     requirements = {
         "version": version,
         "architecture": arch,
@@ -381,6 +387,13 @@ def main():
             ),
         ]
     )
+    env["GGML_NATIVE"] = "OFF"
+    env["GGML_CPU_ARM_ARCH"] = "armv8-a"
+    if arch == "x86_64":
+        env["GGML_AVX"] = "ON"
+        env["GGML_AVX2"] = "ON"
+        env["GGML_FMA"] = "ON"
+        env["GGML_F16C"] = "ON"
     # Reject overrides which would bypass or change the documented CPU floor.
     for key in (
         "TRANSCRIBE_DIR",

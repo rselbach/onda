@@ -190,7 +190,8 @@ priv fn sync_prompt_from_cleanup(mut s: State, c: Cleanup) {
         } else {
             clear_key_draft(mut s)
         }
-        if d.prompt.editor is .Some(e) {
+        let prompt_editor: Option<Editor> = if d.prompt is .Some(pr) { pr.editor } else { .None }
+        if prompt_editor is .Some(e) {
             if e.revision != s.prompt_rev {
                 let opening = s.prompt_rev == 0
                 s.prompt_draft = e.text.clone()

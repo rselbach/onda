@@ -107,7 +107,7 @@ fn defaults() -> Snapshot {
         history_retention: HistoryRetention::Month,
         replacement_rules: Vec::new(),
         post_processing_enabled: false,
-        cleanup_provider: Some(CleanupProvider::OpenRouter),
+        cleanup_provider: Some(CleanupProvider::Local),
         openrouter_model: "~openai/gpt-luna-latest".to_owned(),
         fireworks_model: "accounts/fireworks/models/deepseek-v4p1-flash".to_owned(),
         deepseek_model: "deepseek-flash".to_owned(),

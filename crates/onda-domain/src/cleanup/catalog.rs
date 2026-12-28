@@ -73,6 +73,12 @@ pub static CLEANUP_MODELS: [CleanupModel; 3] = [
 pub static APPLE_MODELS: [CleanupModel; 1] =
     [CleanupModel::curated("on-device", "On-Device Model")];
 
+/// Onda's built-in downloadable local cleanup model.
+pub static LOCAL_MODELS: [CleanupModel; 1] = [CleanupModel::curated(
+    "coot-scribe-0.8b",
+    "Coot Scribe 0.8B",
+)];
+
 /// Slugs an earlier release offered, mapped to their replacement, so a
 /// catalog update keeps the user's vendor (CLN-21).
 const REPLACED_SLUGS: [(&str, &str); 1] = [(

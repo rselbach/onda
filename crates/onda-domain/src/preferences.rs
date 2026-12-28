@@ -68,6 +68,7 @@ impl Preferences {
             2 => Some(CleanupProvider::Fireworks),
             3 => Some(CleanupProvider::DeepSeek),
             4 => Some(CleanupProvider::AppleIntelligence),
+            5 => Some(CleanupProvider::Local),
             _ => None,
         }
     }

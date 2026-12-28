@@ -45,5 +45,6 @@ pub fn chat(provider: [u8], model: [u8], effort: [u8], instructions: [u8], promp
 
 test "local dictation cannot produce an HTTP request" {
     assert chat_body("apple-intelligence", "", "", "Troy", "Abed").is_empty()
+    assert chat_body("local", "", "", "Troy", "Abed").is_empty()
     assert chat_body("openrouter", "greendale", "", "", "").contains(r#""zdr":true"#)
 }

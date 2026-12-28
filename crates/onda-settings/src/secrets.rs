@@ -29,8 +29,8 @@ pub const fn key_account(provider: CleanupProvider) -> Option<&'static str> {
         CleanupProvider::OpenRouter => Some(OPENROUTER_ACCOUNT),
         CleanupProvider::Fireworks => Some(FIREWORKS_ACCOUNT),
         CleanupProvider::DeepSeek => Some(DEEPSEEK_ACCOUNT),
-        // the on-device model needs no key
-        CleanupProvider::AppleIntelligence => None,
+        // on-device and local models need no key
+        CleanupProvider::Local | CleanupProvider::AppleIntelligence => None,
     }
 }
 

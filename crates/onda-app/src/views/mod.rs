@@ -36,7 +36,7 @@ pub use onboarding::{
 };
 pub use post_processing::{
     ApiKeyFieldView, CleanupModelGroup, CleanupModelOption, CleanupProviderOption,
-    CleanupTestResult, ModelsNotice, PostProcessingDetails, PostProcessingInputs,
+    CleanupTestResult, LocalModelView, ModelsNotice, PostProcessingDetails, PostProcessingInputs,
     PostProcessingPage, PromptDraftInputs, PromptEditorView, PromptSummaryView, ProvidersDialog,
     ProvidersDialogInputs, models_notice, post_processing_page, prompt_saved_text,
 };

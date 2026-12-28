@@ -8,7 +8,7 @@ use std::time::Duration;
 use onda_asr::AsrError;
 use onda_domain::cleanup::{
     self, CleanupModel, CleanupOutcome, CleanupPrompt, CleanupProvider, CleanupRequest,
-    CleanupStart, CleanupStep, OnDeviceStatus,
+    CleanupStart, CleanupStep, LocalModelStatus, OnDeviceStatus,
 };
 use onda_domain::joiner::join;
 use onda_domain::languages::Language;
@@ -282,7 +282,25 @@ pub(crate) async fn clean_up(job: CleanupJob) -> Msg {
 // block, so they run off the actor
 async fn ready(job: &CleanupJob) -> Result<Option<String>, CleanupOutcome> {
     let provider = job.provider;
-    if provider.on_device() {
+    if provider.is_local_model() {
+        let transport = job.transport.clone();
+        let status = spawn_blocking(move || transport.local_model_status()).await;
+        return match status {
+            Ok(LocalModelStatus::Ready) => Ok(None),
+            Ok(status) => {
+                tracing::info!(
+                    ?status,
+                    "local cleanup model unavailable; using the raw transcript"
+                );
+                Err(cleanup::unavailable(provider))
+            }
+            Err(error) => {
+                tracing::error!(%error, "local cleanup model status check failed");
+                Err(cleanup::unavailable(provider))
+            }
+        };
+    }
+    if provider.is_apple_intelligence() {
         let transport = job.transport.clone();
         let status = spawn_blocking(move || transport.on_device_status()).await;
         return match status {

@@ -26,12 +26,14 @@ main() {
   if [[ -z "${TRANSCRIBE_CMAKE_ARGS+set}" ]] \
     && compiler_rejects_native_cpu; then
     export TRANSCRIBE_CMAKE_ARGS="${PORTABLE_ARM_CMAKE_ARGS}"
+    export GGML_NATIVE=OFF
+    export GGML_CPU_ARM_ARCH=armv8-a
     echo "$0: the compiler rejects -mcpu=native, so the speech library" \
       "builds with TRANSCRIBE_CMAKE_ARGS=\"${TRANSCRIBE_CMAKE_ARGS}\"" >&2
   fi
   (cd "${root}/desktop" && blood pkg fetch)
   cargo build --locked --manifest-path "${root}/Cargo.toml" \
-    -p onda-linux "${flags[@]}"
+    -p onda-linux -p onda-cleanup-helper "${flags[@]}"
 }
 
 main "$@"

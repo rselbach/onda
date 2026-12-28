@@ -11,8 +11,8 @@ use std::sync::Arc;
 
 use onda_domain::cleanup::{
     ApiKey, CleanupError, CleanupModel, CleanupOutcome, CleanupPrompt, CleanupProvider,
-    KeyBaseline, KeyWrite, ModelListing, OnDeviceStatus, SYSTEM_PROMPT, TEST_SAMPLE, build_request,
-    custom_model_slug, key_write, test_result_line, test_said_line,
+    KeyBaseline, KeyWrite, LocalModelStatus, ModelListing, OnDeviceStatus, SYSTEM_PROMPT,
+    TEST_SAMPLE, build_request, custom_model_slug, key_write, test_result_line, test_said_line,
 };
 use tokio::sync::oneshot;
 use tokio::task::spawn_blocking;
@@ -20,7 +20,7 @@ use tokio::task::spawn_blocking;
 use super::{Actor, Msg, SerialQueue, Task, UiMsg, blocking_send, send_when};
 use crate::events::Event;
 use crate::pipeline::refine;
-use crate::seams::{CleanupTransport, SettingChange};
+use crate::seams::{CleanupTransport, DownloadUpdateKind, SettingChange};
 use crate::views::{
     ApiKeyFieldView, CleanupTestResult, MainWindowSection, ModelsNotice, PostProcessingInputs,
     PostProcessingPage, PromptDraftInputs, ProvidersDialogInputs, models_notice,
@@ -65,6 +65,12 @@ pub(super) struct CleanupPageState {
     // sheet shows
     on_device: OnDeviceStatus,
     on_device_generation: u64,
+    // downloadable local GGUF cleanup model state
+    local_status: LocalModelStatus,
+    local_status_generation: u64,
+    local_progress: Option<f64>,
+    local_error: Option<String>,
+    local_confirm_delete: bool,
     // the prompt sheet, while open
     prompt_draft: Option<PromptDraft>,
     // bumped whenever the core puts text in the prompt sheet's editor
@@ -98,6 +104,11 @@ impl Default for CleanupPageState {
             list_notice: None,
             on_device: OnDeviceStatus::DeviceNotEligible,
             on_device_generation: 0,
+            local_status: LocalModelStatus::NotDownloaded,
+            local_status_generation: 0,
+            local_progress: None,
+            local_error: None,
+            local_confirm_delete: false,
             prompt_draft: None,
             prompt_revision: 0,
             prompt_status: None,
@@ -113,7 +124,20 @@ async fn test_key(
     stored: Option<oneshot::Receiver<Result<Option<String>, String>>>,
     computer_term: &str,
 ) -> Result<Option<ApiKey>, String> {
-    if provider.on_device() {
+    if provider.is_local_model() {
+        let transport = transport.clone();
+        let status = spawn_blocking(move || transport.local_model_status())
+            .await
+            .unwrap_or(LocalModelStatus::NotDownloaded);
+        return match status {
+            LocalModelStatus::Ready => Ok(None),
+            LocalModelStatus::Downloading => {
+                Err("The local model is still downloading.".to_owned())
+            }
+            LocalModelStatus::NotDownloaded => Err("Download the local model to test.".to_owned()),
+        };
+    }
+    if provider.is_apple_intelligence() {
         let transport = transport.clone();
         let status = spawn_blocking(move || transport.on_device_status())
             .await
@@ -152,6 +176,7 @@ impl Actor {
     /// unless listing needs the key, which the page never reads (CLN-25).
     pub(super) fn post_processing_appeared(&mut self) {
         self.refresh_on_device();
+        self.refresh_local_model();
         if self.settings.cleanup_enabled {
             self.list_public_models_once();
         }
@@ -183,6 +208,115 @@ impl Actor {
     pub(super) fn on_device_status(&mut self, generation: u64, status: OnDeviceStatus) {
         if generation == self.ui.cleanup.on_device_generation {
             self.ui.cleanup.on_device = status;
+        }
+    }
+
+    fn refresh_local_model(&mut self) {
+        self.ui.cleanup.local_status_generation += 1;
+        let generation = self.ui.cleanup.local_status_generation;
+        let cleanup = self.ports.cleanup.clone();
+        tokio::spawn(blocking_send(self.messages.clone(), move || {
+            Msg::Ui(UiMsg::LocalModelStatus {
+                generation,
+                status: cleanup.local_model_status(),
+            })
+        }));
+    }
+
+    pub(super) fn local_model_status(&mut self, generation: u64, status: LocalModelStatus) {
+        if generation == self.ui.cleanup.local_status_generation {
+            self.ui.cleanup.local_status = status;
+            if status != LocalModelStatus::Downloading {
+                self.ui.cleanup.local_progress = None;
+            }
+        }
+    }
+
+    pub(super) fn download_local_model(&mut self) {
+        self.select_cleanup_model(
+            CleanupProvider::Local,
+            CleanupProvider::Local.default_model().slug.as_ref(),
+        );
+        let page = &mut self.ui.cleanup;
+        page.local_status = LocalModelStatus::Downloading;
+        page.local_progress = Some(0.0);
+        page.local_error = None;
+        page.local_confirm_delete = false;
+        self.ports.cleanup.start_local_model_download();
+    }
+
+    pub(super) fn cancel_local_download(&mut self) {
+        self.ports.cleanup.cancel_local_model_download();
+    }
+
+    pub(super) fn request_delete_local_model(&mut self) {
+        if self.ui.cleanup.local_status == LocalModelStatus::Ready {
+            self.ui.cleanup.local_confirm_delete = true;
+            self.ui.cleanup.local_error = None;
+        }
+    }
+
+    pub(super) fn cancel_delete_local_model(&mut self) {
+        self.ui.cleanup.local_confirm_delete = false;
+    }
+
+    pub(super) fn confirm_delete_local_model(&mut self) {
+        self.ui.cleanup.local_confirm_delete = false;
+        let cleanup = self.ports.cleanup.clone();
+        tokio::spawn(blocking_send(self.messages.clone(), move || {
+            Msg::Ui(UiMsg::LocalModelDeleted(cleanup.delete_local_model()))
+        }));
+    }
+
+    pub(super) fn local_model_deleted(&mut self, result: Result<(), String>) {
+        match result {
+            Ok(()) => {
+                self.ui.cleanup.local_status = LocalModelStatus::NotDownloaded;
+                self.ui.cleanup.local_progress = None;
+                self.ui.cleanup.local_error = None;
+                self.ui.cleanup.test_result = None;
+                self.cancel_cleanup_test();
+            }
+            Err(error) => {
+                tracing::warn!(%error, "could not delete local cleanup model");
+                self.ui.cleanup.local_error = Some(error);
+            }
+        }
+        self.refresh_local_model();
+    }
+
+    pub(super) fn local_download_event(&mut self, kind: DownloadUpdateKind) {
+        let page = &mut self.ui.cleanup;
+        match kind {
+            DownloadUpdateKind::Started => {
+                page.local_status = LocalModelStatus::Downloading;
+                page.local_progress = Some(0.0);
+                page.local_error = None;
+                page.local_confirm_delete = false;
+            }
+            DownloadUpdateKind::Progress(fraction) => {
+                page.local_status = LocalModelStatus::Downloading;
+                page.local_progress = Some(fraction);
+            }
+            DownloadUpdateKind::Finished => {
+                page.local_status = LocalModelStatus::Ready;
+                page.local_progress = None;
+                page.local_error = None;
+            }
+            DownloadUpdateKind::Cancelled => {
+                page.local_status = LocalModelStatus::NotDownloaded;
+                page.local_progress = None;
+                page.local_error = None;
+            }
+            DownloadUpdateKind::Failed { error } => {
+                page.local_status = LocalModelStatus::NotDownloaded;
+                page.local_progress = None;
+                page.local_error = Some(if error.is_empty() {
+                    "Couldn't download the local model.".to_owned()
+                } else {
+                    error
+                });
+            }
         }
     }
 
@@ -226,9 +360,13 @@ impl Actor {
     /// The "Prompt" row: opens the prompt sheet on the prompt in use.
     pub(super) fn open_prompt_editor(&mut self) {
         let visible = self.ui.is_visible(MainWindowSection::PostProcessing);
+        let supported = self
+            .settings
+            .cleanup_provider
+            .is_some_and(CleanupProvider::supports_custom_prompt);
         let page = &mut self.ui.cleanup;
         let sheet_open = page.dialog.is_some() || page.prompt_draft.is_some();
-        if !self.settings.cleanup_enabled || !visible || sheet_open {
+        if !self.settings.cleanup_enabled || !visible || !supported || sheet_open {
             return;
         }
         page.prompt_draft = Some(PromptDraft {
@@ -311,6 +449,7 @@ impl Actor {
             return;
         }
         self.refresh_on_device();
+        self.refresh_local_model();
         self.show_provider(self.settings.cleanup_provider.unwrap_or_default());
     }
 
@@ -335,6 +474,8 @@ impl Actor {
         self.save_api_key();
         self.cancel_key_load();
         self.refresh_on_device();
+        self.refresh_local_model();
+        self.ui.cleanup.local_confirm_delete = false;
         self.show_provider(provider);
     }
 
@@ -517,6 +658,9 @@ impl Actor {
         };
         let model = provider.resolve_model(Some(&slug));
         self.apply_setting(SettingChange::CleanupModel(provider, model));
+        if !provider.supports_custom_prompt() {
+            self.cancel_prompt_editor();
+        }
         // the result resets when the model changes (CLN-27)
         self.cancel_cleanup_test();
         self.ui.cleanup.test_result = None;
@@ -712,7 +856,7 @@ impl Actor {
         let offered: Vec<CleanupProvider> = CleanupProvider::ALL
             .into_iter()
             .filter(|p| {
-                !p.on_device()
+                !p.is_apple_intelligence()
                     || page.on_device != OnDeviceStatus::DeviceNotEligible
                     || Some(*p) == provider
             })
@@ -721,7 +865,9 @@ impl Actor {
         let dialog = page.dialog.map(|shown| ProvidersDialogInputs {
             provider: shown,
             offered: &offered,
-            status_message: status_message.as_deref().filter(|_| shown.on_device()),
+            status_message: status_message
+                .as_deref()
+                .filter(|_| shown.is_apple_intelligence()),
             listed_models: listed(shown),
             models_loading: page.listing.as_ref().is_some_and(|(p, _)| *p == shown),
             models_notice: page
@@ -747,6 +893,10 @@ impl Actor {
             test_running: page.test.is_some(),
             test_result: page.test_result.as_ref(),
             test_error: page.test_error.as_deref(),
+            local_status: page.local_status,
+            local_progress: page.local_progress,
+            local_error: page.local_error.as_deref(),
+            local_confirm_delete: page.local_confirm_delete,
             platform: self.ports.platform,
         })
     }

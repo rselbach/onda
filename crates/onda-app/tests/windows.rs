@@ -1574,7 +1574,7 @@ async fn ui_2_window_presence_follows_open_windows() {
         })
         .expect("the About page");
     assert_eq!(about.version, "Version 1.2.3");
-    assert_eq!(about.models.len(), 5);
+    assert_eq!(about.models.len(), 6);
 }
 
 // ---------------------------------------------------------------------------
@@ -1843,7 +1843,10 @@ async fn custom_prompt_transformations_match_in_samples_and_dictation() {
         ("Expand into a detailed explanation.", expanded.trim()),
         ("Remove all text.", ""),
     ];
-    for provider in CleanupProvider::ALL {
+    for provider in CleanupProvider::ALL
+        .into_iter()
+        .filter(|provider| provider.supports_custom_prompt())
+    {
         for (instructions, output) in cases {
             let h = Harness::with(|s| {
                 s.cleanup_enabled = true;
@@ -1949,7 +1952,11 @@ fn saved_prompt(h: &Harness) -> onda_domain::cleanup::CleanupPrompt {
 }
 
 fn prompt_summary(h: &Harness) -> onda_app::views::PromptSummaryView {
-    post_processing(h).details.expect("details").prompt
+    post_processing(h)
+        .details
+        .expect("details")
+        .prompt
+        .expect("prompt summary")
 }
 
 fn prompt_editor(h: &Harness) -> onda_app::views::PromptEditorView {
@@ -2190,14 +2197,14 @@ async fn the_prompt_draft_is_discarded_with_its_sheet() {
     sleep(10).await;
     let details = post_processing(&h).details.expect("details");
     assert!(details.dialog.is_some());
-    assert_eq!(details.prompt.editor, None);
+    assert_eq!(details.prompt.expect("prompt").editor, None);
     h.app.close_providers_dialog();
     h.app.open_prompt_editor();
     h.app.open_providers_dialog();
     sleep(10).await;
     let details = post_processing(&h).details.expect("details");
     assert_eq!(details.dialog, None);
-    assert!(details.prompt.editor.is_some());
+    assert!(details.prompt.expect("prompt").editor.is_some());
 
     h.app.cancel_prompt_editor();
     h.app.set_cleanup_enabled(false);
@@ -3618,7 +3625,10 @@ async fn apple_intelligence_shows_only_where_it_can_run() {
     h.app.page_appeared(MainWindowSection::PostProcessing);
     h.app.open_providers_dialog();
     sleep(10).await;
-    assert_eq!(sidebar(&h), ["openrouter", "fireworks", "deepseek"]);
+    assert_eq!(
+        sidebar(&h),
+        ["local", "openrouter", "fireworks", "deepseek"]
+    );
 
     // turned off: listed, with the way to turn it on, and no key field
     *lock(&h.cleanup.on_device) = Some(OnDeviceStatus::NotEnabled);
@@ -3626,7 +3636,13 @@ async fn apple_intelligence_shows_only_where_it_can_run() {
     sleep(10).await;
     assert_eq!(
         sidebar(&h),
-        ["openrouter", "fireworks", "deepseek", "apple-intelligence"]
+        [
+            "local",
+            "openrouter",
+            "fireworks",
+            "deepseek",
+            "apple-intelligence"
+        ]
     );
     let dialog = sheet(&h);
     assert_eq!(dialog.key, None);
@@ -4330,4 +4346,30 @@ async fn onb_6_macos_27_3_settings_guide_omits_drag_and_names_global_toggle() {
         .and_then(|g| g.step_guide.as_ref())
         .expect("General step guide");
     assert_eq!(general_step_guide, &step_guide);
+}
+
+#[tokio::test(start_paused = true)]
+async fn download_and_use_local_selects_local_over_active_cloud_provider() {
+    use onda_domain::cleanup::CleanupProvider;
+
+    let h = Harness::with(|s| {
+        s.cleanup_enabled = true;
+        s.cleanup_provider = Some(CleanupProvider::OpenRouter);
+        s.cleanup_model = CleanupProvider::OpenRouter.default_model().clone();
+    })
+    .await;
+    h.app.page_appeared(MainWindowSection::PostProcessing);
+    h.app.open_providers_dialog();
+    h.app.select_dialog_provider(CleanupProvider::Local);
+    h.app.download_local_model();
+    sleep(10).await;
+
+    let details = post_processing(&h).details.expect("details");
+    assert_eq!(details.provider_name, "Local Model");
+    assert_eq!(details.model_name, "Coot Scribe 0.8B");
+    assert_eq!(details.prompt, None);
+    assert_eq!(
+        lock(&h.settings.settings).cleanup_provider,
+        Some(CleanupProvider::Local)
+    );
 }

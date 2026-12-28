@@ -161,6 +161,16 @@ pub fn run(args: &Args, paths: &DataPaths, models_dir: &Path) -> Result<()> {
     let terminal = Arc::new(Terminal {
         console: console.clone(),
     });
+    let (local_manager, _local_downloads) = onda_models::ModelManager::<
+        onda_cleanup_local::CleanupModelId,
+    >::new(
+        paths.models_dir(), onda_cleanup_local::manifest
+    )?;
+    let local_cleanup = Arc::new(onda_adapters::LocalCleanup::new(
+        local_manager,
+        runtime.handle().clone(),
+        Arc::new(|_| {}),
+    ));
     let ports = Ports {
         text_output: terminal.clone(),
         permissions: terminal.clone(),
@@ -176,9 +186,10 @@ pub fn run(args: &Args, paths: &DataPaths, models_dir: &Path) -> Result<()> {
         models: Arc::new(models),
         catalog,
         history: Arc::new(History::new(Arc::new(history), settings.clone())),
-        cleanup: Arc::new(CloudCleanup::new(
+        cleanup: Arc::new(CloudCleanup::with_local(
             CleanupClient::new()?,
             None,
+            Some(local_cleanup),
             platform.computer_term,
         )),
         secrets: secrets(),

@@ -1,7 +1,7 @@
 use std::io;
 use std::path::{Component, Path, PathBuf};
 
-use onda_asr::ModelManifest;
+use onda_domain::manifest::ModelManifest;
 use onda_domain::models::FolderValidation;
 
 /// Resolves a manifest-relative file path strictly inside `folder`, rejecting

@@ -5,7 +5,9 @@
 
 use std::collections::{HashMap, VecDeque};
 
-use onda_domain::cleanup::{CleanupError, CleanupModel, CleanupProvider, OnDeviceStatus};
+use onda_domain::cleanup::{
+    CleanupError, CleanupModel, CleanupProvider, LocalModelStatus, OnDeviceStatus,
+};
 use onda_domain::hotkey::HotkeyPreset;
 use onda_domain::languages::LanguageSetting;
 use onda_domain::messages::{LoginItemError, LoginItemRegistryStatus, LoginItemStatus};
@@ -26,7 +28,7 @@ use super::{Actor, Msg, PermissionSnapshot, SerialQueue, Task, blocking_send, bl
 use crate::effects::Effect;
 use crate::events::Event;
 use crate::ports::{CopyOutcome, PrivacyPane};
-use crate::seams::{InputDeviceInfo, SettingChange};
+use crate::seams::{DownloadUpdateKind, InputDeviceInfo, SettingChange};
 use crate::views::{
     AboutPage, GeneralInputs, GeneralPage, GettingStartedPage, HistoryPage, HotkeyPage,
     MainWindowSection, OnboardingView, PostProcessingPage, ReplacementsPage, SpeechAlert,
@@ -90,6 +92,12 @@ pub(crate) enum UiMsg {
     SavePrompt,
     TestCleanup,
     DismissCleanupTestError,
+    DownloadLocalModel,
+    CancelLocalDownload,
+    RequestDeleteLocalModel,
+    ConfirmDeleteLocalModel,
+    CancelDeleteLocalModel,
+    LocalDownloadEvent(DownloadUpdateKind),
     // Replacements (REP-8..REP-12)
     AddRule,
     SetRuleTriggers(String, String),
@@ -150,6 +158,11 @@ pub(crate) enum UiMsg {
         generation: u64,
         status: OnDeviceStatus,
     },
+    LocalModelStatus {
+        generation: u64,
+        status: LocalModelStatus,
+    },
+    LocalModelDeleted(Result<(), String>),
     KeyLoaded {
         generation: u64,
         result: Result<Option<String>, String>,
@@ -412,6 +425,12 @@ impl Actor {
             UiMsg::SavePrompt => self.save_prompt(),
             UiMsg::TestCleanup => self.test_cleanup(),
             UiMsg::DismissCleanupTestError => self.ui.cleanup.test_error = None,
+            UiMsg::DownloadLocalModel => self.download_local_model(),
+            UiMsg::CancelLocalDownload => self.cancel_local_download(),
+            UiMsg::RequestDeleteLocalModel => self.request_delete_local_model(),
+            UiMsg::ConfirmDeleteLocalModel => self.confirm_delete_local_model(),
+            UiMsg::CancelDeleteLocalModel => self.cancel_delete_local_model(),
+            UiMsg::LocalDownloadEvent(kind) => self.local_download_event(kind),
             UiMsg::AddRule => self.add_rule(),
             UiMsg::SetRuleTriggers(id, text) => self.edit_rule(&id, Some(text), None),
             UiMsg::SetRuleReplacement(id, text) => self.edit_rule(&id, None, Some(text)),
@@ -505,6 +524,10 @@ impl Actor {
             UiMsg::OnDeviceStatus { generation, status } => {
                 self.on_device_status(generation, status);
             }
+            UiMsg::LocalModelStatus { generation, status } => {
+                self.local_model_status(generation, status);
+            }
+            UiMsg::LocalModelDeleted(result) => self.local_model_deleted(result),
             UiMsg::KeyLoaded { generation, result } => self.key_loaded(generation, result),
             UiMsg::KeySaved {
                 generation,

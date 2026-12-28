@@ -678,6 +678,36 @@ impl App {
         self.ui(UiMsg::CancelPromptEditor);
     }
 
+    /// Starts downloading Onda's local cleanup model.
+    pub fn download_local_model(&self) {
+        self.ui(UiMsg::DownloadLocalModel);
+    }
+
+    /// Cancels a running local cleanup model download.
+    pub fn cancel_local_download(&self) {
+        self.ui(UiMsg::CancelLocalDownload);
+    }
+
+    /// Opens delete confirmation for the local cleanup model.
+    pub fn request_delete_local_model(&self) {
+        self.ui(UiMsg::RequestDeleteLocalModel);
+    }
+
+    /// Confirms deletion of the local cleanup model.
+    pub fn confirm_delete_local_model(&self) {
+        self.ui(UiMsg::ConfirmDeleteLocalModel);
+    }
+
+    /// Dismisses delete confirmation for the local cleanup model.
+    pub fn cancel_delete_local_model(&self) {
+        self.ui(UiMsg::CancelDeleteLocalModel);
+    }
+
+    /// Delivers a download lifecycle event for the local cleanup model.
+    pub fn local_download_event(&self, kind: seams::DownloadUpdateKind) {
+        self.ui(UiMsg::LocalDownloadEvent(kind));
+    }
+
     /// "Save" in the prompt sheet: the draft becomes the prompt for every
     /// provider and model; Onda's own text removes the override. A blank
     /// draft is refused.

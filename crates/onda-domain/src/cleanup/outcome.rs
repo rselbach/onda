@@ -214,7 +214,13 @@ pub fn after_first_attempt(
             });
         }
     };
-    evaluate(raw, cleaned, prompt.custom().is_some(), false)
+    let custom = provider.supports_custom_prompt() && prompt.custom().is_some();
+    match evaluate(raw, cleaned, custom, false) {
+        CleanupStep::Retry(reason) if !provider.retries_on_guardrail() => {
+            CleanupStep::Done(fallback(reason.to_string()))
+        }
+        step => step,
+    }
 }
 
 fn evaluate(raw: &str, cleaned: String, custom: bool, retry: bool) -> CleanupStep {
