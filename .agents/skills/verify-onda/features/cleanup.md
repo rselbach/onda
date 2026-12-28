@@ -158,4 +158,8 @@ Gotchas:
   too.
 - A link that Onda asks the desktop to open lands in `opened.log`. No
   browser starts.
+- When testing `Local Model` (`Download & Use` or enabling post-processing
+  without a staged model), confirm the UI leaves `Downloading... 0%` (e.g.
+  moves to an error state after the proxy refuses `huggingface.co`) and that
+  `onda.log` has no `command after shutdown` warnings (`doctor` checks this).
 - Request behavior is covered by the Rust tests in `crates/onda-cleanup`.

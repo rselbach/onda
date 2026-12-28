@@ -58,12 +58,12 @@ impl Host {
                 this.event(message);
             }
         });
-        this.core.app.ui_ready();
+        this.core.with_app(|app| app.ui_ready());
         Ok(this)
     }
 
     pub fn present(&self) {
-        self.core.app.open_app();
+        self.core.with_app(|app| app.open_app());
     }
 
     pub fn status(&self) -> String {
@@ -80,7 +80,7 @@ impl Host {
     fn desktop_command(&self, [name, id, value]: [String; 3]) {
         match name.as_str() {
             "start" => {}
-            "raise" => self.core.app.app_became_active(),
+            "raise" => self.core.with_app(|app| app.app_became_active()),
             "url" if id.starts_with("https://") => {
                 if let Err(error) =
                     gio::AppInfo::launch_default_for_uri(&id, None::<&gio::AppLaunchContext>)
@@ -99,38 +99,54 @@ impl Host {
             "retry_shortcut" => self.core.hotkeys.retry(),
             "recorder_key" => {
                 if let Some(code) = super::hotkeys::resolve_recorder_key(&id) {
-                    let _ = self.core.app.desktop_command("recorder_key", &code, &value);
+                    self.core.with_app(|app| {
+                        let _ = app.desktop_command("recorder_key", &code, &value);
+                    });
                 }
             }
             _ => {
-                let _ = self.core.app.desktop_command(&name, &id, &value);
+                self.core.with_app(|app| {
+                    let _ = app.desktop_command(&name, &id, &value);
+                });
             }
         }
     }
 
     fn tray(&self, command: Command) {
-        let app = &self.core.app;
         match command {
             Command::Show => self.present(),
-            Command::MenuWillOpen => app.menu_will_open(),
-            Command::FixPermissions => app.fix_permissions(),
+            Command::MenuWillOpen => self.core.with_app(|app| app.menu_will_open()),
+            Command::FixPermissions => self.core.with_app(|app| app.fix_permissions()),
             Command::ToggleDictation => {
                 self.core.output.held.update(false);
-                app.toggle_dictation_from_menu();
+                self.core.with_app(|app| app.toggle_dictation_from_menu());
             }
-            Command::CancelDictation => app.cancel_dictation(),
-            Command::DeliverLastTranscript => app.deliver_last_transcript(),
-            Command::DeliverTranscript(text) => app.deliver_transcript(text),
-            Command::ShowAllHistory => app.show_all_history(),
-            Command::RetryFailedDictation => app.retry_failed_dictation(),
-            Command::DiscardFailedDictation => app.discard_failed_dictation(),
-            Command::RetryModelLoad => app.retry_model_load(),
-            Command::RedownloadModel => app.redownload_model(),
-            Command::SelectLanguage(language) => app.select_language_from_menu(language),
-            Command::ChooseOtherLanguage => app.choose_other_language(),
-            Command::OpenApp => app.open_app(),
-            Command::OpenSettings => app.open_settings(),
-            Command::Update(action) => app.update_action(action),
+            Command::CancelDictation => self.core.with_app(|app| app.cancel_dictation()),
+            Command::DeliverLastTranscript => {
+                self.core.with_app(|app| app.deliver_last_transcript());
+            }
+            Command::DeliverTranscript(text) => {
+                self.core.with_app(|app| app.deliver_transcript(text));
+            }
+            Command::ShowAllHistory => self.core.with_app(|app| app.show_all_history()),
+            Command::RetryFailedDictation => {
+                self.core.with_app(|app| app.retry_failed_dictation());
+            }
+            Command::DiscardFailedDictation => {
+                self.core.with_app(|app| app.discard_failed_dictation());
+            }
+            Command::RetryModelLoad => self.core.with_app(|app| app.retry_model_load()),
+            Command::RedownloadModel => self.core.with_app(|app| app.redownload_model()),
+            Command::SelectLanguage(language) => {
+                self.core
+                    .with_app(|app| app.select_language_from_menu(language));
+            }
+            Command::ChooseOtherLanguage => {
+                self.core.with_app(|app| app.choose_other_language());
+            }
+            Command::OpenApp => self.core.with_app(|app| app.open_app()),
+            Command::OpenSettings => self.core.with_app(|app| app.open_settings()),
+            Command::Update(action) => self.core.with_app(|app| app.update_action(action)),
             Command::Quit => self.application.quit(),
         }
     }
@@ -221,15 +237,16 @@ impl Host {
             Message::Desktop(args) => self.desktop_command(args),
             Message::DesktopClosed => self.application.quit(),
             Message::Tray(command) => self.tray(command),
-            Message::Hotkey(event) => self.core.app.on_hotkey_event(event),
-            Message::Download(update) => self.core.app.download_event(update),
-            Message::DevicesChanged => self.core.app.input_devices_changed(),
-            Message::UpdaterChanged => self.core.app.updater_changed(),
+            Message::Hotkey(event) => self.core.with_app(|app| app.on_hotkey_event(event)),
+            Message::Download(update) => self.core.with_app(|app| app.download_event(update)),
+            Message::DevicesChanged => self.core.with_app(|app| app.input_devices_changed()),
+            Message::UpdaterChanged => self.core.with_app(|app| app.updater_changed()),
             Message::ShortcutStatus(status) => self.desktop.setting("ShortcutStatus", status),
             Message::PortalShortcut(status) => self.desktop.setting("PortalShortcut", status),
             Message::ShortcutUnavailable(reason, status) => {
                 self.desktop.setting("ShortcutUnavailable", reason);
-                self.core.app.hotkey_registration_failed(status);
+                self.core
+                    .with_app(|app| app.hotkey_registration_failed(status));
             }
             Message::Notice(title, body) => self.send_notification(&title, &body),
             Message::Inhibit(reason) => self.inhibit(reason.as_deref()),

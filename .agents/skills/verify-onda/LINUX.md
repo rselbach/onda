@@ -140,8 +140,9 @@ that the binary still has its launch hash. It reads Onda's environment from
 `/proc` and compares the display, the bus, the runtime, home, and data
 directories, the audio server, and the proxy with the run's own. It checks
 that the bus, the keyring, the tray watcher, and the accessibility bus all
-belong to processes of this run, and that the default sink is the virtual
-one with no hardware sink loaded. Then it prints the status, the count of
+belong to processes of this run, that the default sink is the virtual
+one with no hardware sink loaded, and that `onda.log` has no
+`command after shutdown` warnings while Onda is live. Then it prints the status, the count of
 refused requests, a note when `target/debug/onda` changed since launch, and
 the `not_covered` line. A failing doctor means stop and clean up.
 

@@ -699,6 +699,10 @@ doctor() {
     in_run "${root}" pactl list short sources)"
   [[ "${sinks}" != *alsa* ]] \
     || die "the run's audio server opened a hardware device"
+  if [[ -f "${evidence}/onda.log" ]] \
+    && grep -Fq 'command after shutdown' "${evidence}/onda.log"; then
+    die "Onda logged 'command after shutdown' while still running"
+  fi
 
   printf 'healthy pid=%s sha256=%s\n' "${pid}" "${current:0:12}"
   for name in DISPLAY DBUS_SESSION_BUS_ADDRESS HOME ONDA_DATA_DIR; do

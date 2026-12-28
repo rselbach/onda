@@ -129,11 +129,11 @@ pub fn run() -> glib::ExitCode {
                 window.core.output.held.update(false);
             }
             match argument {
-                "--start" => window.core.app.start_dictation(),
-                "--stop" => window.core.app.stop_dictation(),
-                "--toggle" => window.core.app.toggle_dictation_from_menu(),
-                "--cancel" => window.core.app.cancel_dictation(),
-                "--paste-last" => window.core.app.deliver_last_transcript(),
+                "--start" => window.core.with_app(|app| app.start_dictation()),
+                "--stop" => window.core.with_app(|app| app.stop_dictation()),
+                "--toggle" => window.core.with_app(|app| app.toggle_dictation_from_menu()),
+                "--cancel" => window.core.with_app(|app| app.cancel_dictation()),
+                "--paste-last" => window.core.with_app(|app| app.deliver_last_transcript()),
                 "--quit" => application.quit(),
                 "--status" => command.print_literal(&format!("{}\n", window.status())),
                 "--background" => {}
@@ -144,10 +144,7 @@ pub fn run() -> glib::ExitCode {
     });
     application.connect_shutdown(move |_| {
         if let Some(window) = state.borrow_mut().take() {
-            window
-                .core
-                .runtime
-                .block_on(window.core.app.shutdown_async());
+            window.core.shutdown();
         }
     });
     application.run()

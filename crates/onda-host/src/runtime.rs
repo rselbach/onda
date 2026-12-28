@@ -107,7 +107,7 @@ pub struct ComposeParams<M, E, P, D, L, B> {
 /// A composed, running core plus the shared handles hosts retain until shutdown.
 pub struct ComposedApp {
     /// Shared slot containing the running [`App`] until shutdown clears it.
-    pub app: Arc<Mutex<Option<App>>>,
+    app: Arc<Mutex<Option<App>>>,
     /// Persisted settings store.
     pub settings: Arc<Settings>,
     /// Shared microphone handle.
@@ -116,9 +116,21 @@ pub struct ComposedApp {
 }
 
 impl ComposedApp {
+    /// Returns a weak handle to the live [`App`] slot for host callbacks.
+    pub fn app_weak(&self) -> Weak<Mutex<Option<App>>> {
+        Arc::downgrade(&self.app)
+    }
+
     /// Runs `command` against the live [`App`], if shutdown has not begun.
     pub fn with_app(&self, command: impl FnOnce(&App)) {
         with_app(&self.app, command);
+    }
+
+    /// Clears the live [`App`] slot and runs its async shutdown on `runtime`.
+    pub fn shutdown_on(&self, runtime: &Handle) {
+        if let Some(app) = lock(&self.app).take() {
+            runtime.block_on(app.shutdown_async());
+        }
     }
 
     /// Stops device polling and returns the running [`App`] for shutdown.
@@ -126,6 +138,11 @@ impl ComposedApp {
         let _ = &mut self.devices;
         lock(&self.app).take()
     }
+}
+
+/// Returns whether the [`App`] in `app` is still live (not yet shut down).
+pub fn is_app_alive(app: &Weak<Mutex<Option<App>>>) -> bool {
+    app.upgrade().is_some_and(|slot| lock(&slot).is_some())
 }
 
 /// Runs `command` on the [`App`] in `app` if still alive.
@@ -283,4 +300,18 @@ pub fn app_device_listener(
     app: Weak<Mutex<Option<App>>>,
 ) -> Arc<dyn Fn(onda_audio::DeviceChange) + Send + Sync> {
     Arc::new(move |_| with_app_weak(&app, App::input_devices_changed))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn is_app_alive_reflects_empty_and_dropped_slots() {
+        let slot: Arc<Mutex<Option<App>>> = Arc::new(Mutex::new(None));
+        let weak = Arc::downgrade(&slot);
+        assert!(!is_app_alive(&weak));
+        drop(slot);
+        assert!(!is_app_alive(&weak));
+    }
 }

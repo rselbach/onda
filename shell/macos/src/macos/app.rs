@@ -4,7 +4,7 @@ use std::cell::RefCell;
 use std::collections::VecDeque;
 use std::path::{Path, PathBuf};
 use std::ptr::NonNull;
-use std::sync::{Arc, PoisonError};
+use std::sync::Arc;
 use std::thread;
 use std::time::Duration;
 
@@ -39,7 +39,7 @@ use onda_history::HistoryHooks;
 use onda_host::desktop::DesktopBridge;
 use onda_host::runtime::{
     ComposeParams, ComposedApp, PlatformPorts, app_device_listener, app_download_listener,
-    compose_app, with_app_weak,
+    compose_app, is_app_alive, with_app_weak,
 };
 use onda_host::sounds::Sounds;
 use onda_settings::KeychainSecretStore;
@@ -190,9 +190,9 @@ impl AppState {
             },
         })
         .map_err(|error| error.to_string())?;
-        let app_weak = Arc::downgrade(&composed.app);
+        let app_weak = composed.app_weak();
         let mic_for_prepare = composed.microphone.clone();
-        let app_for_prepare = composed.app.clone();
+        let app_for_prepare = composed.app_weak();
         let mut hotkeys = Box::new(GlobalHotkeys::new(app_weak.clone()));
         GlobalHotkeys::set_active(&mut *hotkeys);
         hotkeys.start();
@@ -233,10 +233,7 @@ impl AppState {
                 .name("onda-audio-prepare".to_owned())
                 .spawn(move || {
                     let granted = permissions.microphone() == MicrophonePermission::Granted;
-                    let alive = app_for_prepare
-                        .lock()
-                        .unwrap_or_else(PoisonError::into_inner)
-                        .is_some();
+                    let alive = is_app_alive(&app_for_prepare);
                     if granted && alive {
                         mic_for_prepare.capture().prepare();
                     }

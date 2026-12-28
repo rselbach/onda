@@ -1,7 +1,7 @@
 //! Composes portable Onda services with Linux desktop ports.
 
 use std::path::{Path, PathBuf};
-use std::sync::{Arc, PoisonError};
+use std::sync::Arc;
 use std::time::Duration;
 
 use onda_app::{App, Event, EventSink};
@@ -21,14 +21,13 @@ use super::{
 };
 
 pub struct Core {
-    pub app: App,
     /// What the app saved. The window keeps the paste shortcut here, which
     /// the core does not own, and the real-GUI tests read it back.
     pub settings: Arc<Settings>,
     pub output: Arc<Output>,
     pub hotkeys: Arc<Hotkeys>,
     pub runtime: tokio::runtime::Runtime,
-    _host: ComposedApp,
+    host: ComposedApp,
 }
 
 impl Drop for Core {
@@ -139,23 +138,24 @@ impl Core {
                 })
             },
         })?;
-        let app = host
-            .app
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
-            .take()
-            .ok_or_else(|| anyhow::anyhow!("composed app missing"))?;
         let settings = host.settings.clone();
         let output = built_output.ok_or_else(|| anyhow::anyhow!("output port missing"))?;
         let hotkeys = built_hotkeys.ok_or_else(|| anyhow::anyhow!("hotkeys port missing"))?;
         Ok(Self {
-            app,
             settings,
             output,
             hotkeys,
             runtime,
-            _host: host,
+            host,
         })
+    }
+
+    pub fn with_app(&self, command: impl FnOnce(&App)) {
+        self.host.with_app(command);
+    }
+
+    pub fn shutdown(&self) {
+        self.host.shutdown_on(self.runtime.handle());
     }
 }
 
