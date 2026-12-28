@@ -79,54 +79,47 @@ impl RecorderMessage {
 /// [`start`](Self::start) is called and re-registers on commit, cancel, or
 /// [`stop`](Self::stop) (HOT-8).
 #[derive(Debug, Clone, PartialEq, Eq)]
+#[repr(C)]
 pub struct ShortcutRecorder {
     // the platform registers a modifier on its own; without it a modifier
     // press only ever leads into a combo.
     lone_modifiers: bool,
     recording: bool,
     // modifier pressed while it was the only one held; committed on release.
-    armed: Option<ModifierKey>,
-    message: Option<RecorderMessage>,
+    armed: u8,
+    message: u8,
 }
 
 impl ShortcutRecorder {
     /// A recorder that is not recording. It commits only shortcuts
     /// `platform` can register.
     pub fn new(platform: Platform) -> Self {
-        Self {
-            lone_modifiers: platform.lone_modifier_hotkeys,
+        let mut recorder = Self {
+            lone_modifiers: false,
             recording: false,
-            armed: None,
-            message: None,
-        }
+            armed: 0,
+            message: 0,
+        };
+        crate::blood::onda_recorder_init(&mut recorder, platform.lone_modifier_hotkeys);
+        recorder
     }
 
     /// Begins recording, clearing any earlier message and candidate.
     pub fn start(&mut self) {
-        self.recording = true;
-        self.armed = None;
-        self.message = None;
+        crate::blood::onda_recorder_start(self);
     }
 
     /// The shell could not start listening for keys: end the capture at
     /// once and show "Could not start shortcut recording." (HOT-11).
     pub fn start_failed(&mut self) {
-        self.recording = false;
-        self.armed = None;
-        self.message = Some(RecorderMessage::CouldNotStart);
+        crate::blood::onda_recorder_failed(self);
     }
 
     /// Ends recording without a change: the button was clicked again, Cancel
     /// was clicked, or the recorder disappeared (HOT-8). Returns whether a
     /// recording was actually in progress, i.e. whether to re-register.
     pub fn stop(&mut self) -> bool {
-        let was_recording = self.recording;
-        self.recording = false;
-        self.armed = None;
-        if was_recording {
-            self.message = None;
-        }
-        was_recording
+        crate::blood::onda_recorder_stop(self)
     }
 
     /// Whether recording is in progress.
@@ -136,7 +129,7 @@ impl ShortcutRecorder {
 
     /// The message to show under the recorder, if any.
     pub fn message(&self) -> Option<RecorderMessage> {
-        self.message
+        message_from_code(self.message)
     }
 
     /// The record button's title (HOT-11).
@@ -158,9 +151,6 @@ impl ShortcutRecorder {
 
     /// Feeds one local key event.
     pub fn handle(&mut self, event: RecorderEvent) -> RecorderOutcome {
-        if !self.recording {
-            return RecorderOutcome::PassThrough;
-        }
         match event {
             RecorderEvent::FlagsChanged { key, held } => self.flags_changed(&key, held),
             RecorderEvent::KeyDown { key, modifiers } => self.key_down(key, modifiers),
@@ -168,53 +158,116 @@ impl ShortcutRecorder {
     }
 
     fn flags_changed(&mut self, key: &KeyCode, held: HeldModifiers) -> RecorderOutcome {
-        if !self.lone_modifiers {
-            return RecorderOutcome::Wait;
+        let modifier = ModifierKey::from_code(key.as_str());
+        let code = modifier.map_or(0, modifier_code);
+        let (held_bits, fn_key) = held_flags(held);
+        match crate::blood::onda_recorder_flags(self, code, held_bits, fn_key) {
+            0 => RecorderOutcome::PassThrough,
+            2 => match modifier {
+                Some(modifier) => RecorderOutcome::Commit(Shortcut::lone(modifier)),
+                None => RecorderOutcome::Wait,
+            },
+            _ => RecorderOutcome::Wait,
         }
-        // caps lock and other non-modifier flag changes are ignored.
-        let Some(modifier) = ModifierKey::from_code(key.as_str()) else {
-            return RecorderOutcome::Wait;
-        };
-        if held.contains(modifier) {
-            if held == HeldModifiers::only(modifier) {
-                self.armed = Some(modifier);
-            }
-            return RecorderOutcome::Wait;
-        }
-        // any release clears the candidate; only the armed key released with
-        // nothing else held commits.
-        let armed = self.armed.take();
-        if armed != Some(modifier) || !held.is_empty() {
-            return RecorderOutcome::Wait;
-        }
-        self.finish(Shortcut::lone(modifier))
     }
 
     fn key_down(&mut self, key: KeyCode, modifiers: ModifierSet) -> RecorderOutcome {
-        self.armed = None;
-        if key == KeyCode::ESCAPE {
-            self.recording = false;
-            self.message = None;
-            return RecorderOutcome::Cancel;
+        let escape = key == KeyCode::ESCAPE;
+        let shortcut = Shortcut::new(key, modifiers);
+        let error = shortcut
+            .as_ref()
+            .err()
+            .copied()
+            .map_or(0, validation_code);
+        match crate::blood::onda_recorder_key(self, escape, error) {
+            0 => RecorderOutcome::PassThrough,
+            2 => RecorderOutcome::Cancel,
+            3 => match shortcut {
+                Ok(shortcut) => RecorderOutcome::Commit(shortcut),
+                Err(_) => RecorderOutcome::Wait,
+            },
+            4 => match shortcut {
+                Err(err) => RecorderOutcome::Rejected(err),
+                Ok(_) => RecorderOutcome::Wait,
+            },
+            _ => RecorderOutcome::Wait,
         }
-        match Shortcut::new(key, modifiers) {
-            Ok(shortcut) => self.finish(shortcut),
-            Err(err) => {
-                self.message = Some(RecorderMessage::Invalid(err));
-                RecorderOutcome::Rejected(err)
-            }
-        }
-    }
-
-    fn finish(&mut self, shortcut: Shortcut) -> RecorderOutcome {
-        self.recording = false;
-        self.message = None;
-        RecorderOutcome::Commit(shortcut)
     }
 
     #[cfg(test)]
     fn armed(&self) -> Option<ModifierKey> {
-        self.armed
+        modifier_from_code(self.armed)
+    }
+}
+
+fn modifier_code(key: ModifierKey) -> u8 {
+    match key {
+        ModifierKey::ControlLeft => 1,
+        ModifierKey::ControlRight => 2,
+        ModifierKey::AltLeft => 3,
+        ModifierKey::AltRight => 4,
+        ModifierKey::ShiftLeft => 5,
+        ModifierKey::ShiftRight => 6,
+        ModifierKey::MetaLeft => 7,
+        ModifierKey::MetaRight => 8,
+        ModifierKey::Fn => 9,
+    }
+}
+
+#[cfg(test)]
+fn modifier_from_code(code: u8) -> Option<ModifierKey> {
+    match code {
+        1 => Some(ModifierKey::ControlLeft),
+        2 => Some(ModifierKey::ControlRight),
+        3 => Some(ModifierKey::AltLeft),
+        4 => Some(ModifierKey::AltRight),
+        5 => Some(ModifierKey::ShiftLeft),
+        6 => Some(ModifierKey::ShiftRight),
+        7 => Some(ModifierKey::MetaLeft),
+        8 => Some(ModifierKey::MetaRight),
+        9 => Some(ModifierKey::Fn),
+        _ => None,
+    }
+}
+
+fn held_flags(held: HeldModifiers) -> (u8, bool) {
+    let mut bits = 0u8;
+    if held.contains(ModifierKey::ControlLeft) {
+        bits |= 1;
+    }
+    if held.contains(ModifierKey::AltLeft) {
+        bits |= 2;
+    }
+    if held.contains(ModifierKey::ShiftLeft) {
+        bits |= 4;
+    }
+    if held.contains(ModifierKey::MetaLeft) {
+        bits |= 8;
+    }
+    (bits, held.contains(ModifierKey::Fn))
+}
+
+fn validation_code(err: ValidationError) -> u8 {
+    match err {
+        ValidationError::EscapeReserved => 1,
+        ValidationError::MissingRequiredModifier => 2,
+        ValidationError::UnidentifiedKey => 3,
+        ValidationError::ModifierKeyWithModifiers => 4,
+    }
+}
+
+fn message_from_code(code: u8) -> Option<RecorderMessage> {
+    match code {
+        1 => Some(RecorderMessage::CouldNotStart),
+        2 => Some(RecorderMessage::Invalid(ValidationError::EscapeReserved)),
+        3 => Some(RecorderMessage::Invalid(
+            ValidationError::MissingRequiredModifier,
+        )),
+        4 => Some(RecorderMessage::Invalid(ValidationError::UnidentifiedKey)),
+        5 => Some(RecorderMessage::Invalid(
+            ValidationError::ModifierKeyWithModifiers,
+        )),
+        _ => None,
     }
 }
 

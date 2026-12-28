@@ -23,11 +23,11 @@ impl GlobeKeyAction {
     /// Maps macOS's `AppleFnUsageType` (domain `com.apple.HIToolbox`), or
     /// `None` when it is unset.
     pub fn from_apple_fn_usage_type(usage_type: Option<i64>) -> Self {
-        match usage_type {
-            Some(0) => Self::DoNothing,
-            Some(1) => Self::ChangeInputSource,
-            Some(2) => Self::ShowEmojiAndSymbols,
-            Some(3) => Self::StartDictation,
+        match crate::blood::onda_globe_action(usage_type.is_some(), usage_type.unwrap_or(0)) {
+            0 => Self::DoNothing,
+            1 => Self::ChangeInputSource,
+            2 => Self::ShowEmojiAndSymbols,
+            3 => Self::StartDictation,
             _ => Self::Unknown,
         }
     }
@@ -35,22 +35,35 @@ impl GlobeKeyAction {
     /// The warning shown when Fn is the shortcut, or `None` when the key
     /// does nothing else.
     pub fn fn_warning(self) -> Option<&'static str> {
-        let message = match self {
-            Self::DoNothing => return None,
-            Self::ChangeInputSource => {
-                "Pressing 🌐 also switches your input source. Set “Press 🌐 key to” to Do Nothing."
-            }
-            Self::ShowEmojiAndSymbols => {
-                "Pressing 🌐 also opens Emoji & Symbols. Set “Press 🌐 key to” to Do Nothing."
-            }
-            Self::StartDictation => {
-                "Pressing 🌐 twice also starts macOS dictation. Set “Press 🌐 key to” to Do Nothing."
-            }
-            Self::Unknown => {
-                "If 🌐 also opens Emoji & Symbols or switches input source, set “Press 🌐 key to” to Do Nothing."
-            }
-        };
-        Some(message)
+        warning_from_code(crate::blood::onda_globe_warning(self.code()))
+    }
+
+    fn code(self) -> u8 {
+        match self {
+            Self::DoNothing => 0,
+            Self::ChangeInputSource => 1,
+            Self::ShowEmojiAndSymbols => 2,
+            Self::StartDictation => 3,
+            Self::Unknown => 4,
+        }
+    }
+}
+
+fn warning_from_code(code: u8) -> Option<&'static str> {
+    match code {
+        1 => Some(
+            "Pressing 🌐 also switches your input source. Set “Press 🌐 key to” to Do Nothing.",
+        ),
+        2 => Some(
+            "Pressing 🌐 also opens Emoji & Symbols. Set “Press 🌐 key to” to Do Nothing.",
+        ),
+        3 => Some(
+            "Pressing 🌐 twice also starts macOS dictation. Set “Press 🌐 key to” to Do Nothing.",
+        ),
+        4 => Some(
+            "If 🌐 also opens Emoji & Symbols or switches input source, set “Press 🌐 key to” to Do Nothing.",
+        ),
+        _ => None,
     }
 }
 
@@ -66,10 +79,11 @@ pub fn fn_key_warning(
     action: GlobeKeyAction,
     platform: Platform,
 ) -> Option<&'static str> {
-    if !platform.lone_modifier_hotkeys || shortcut.lone_modifier() != Some(ModifierKey::Fn) {
-        return None;
-    }
-    action.fn_warning()
+    warning_from_code(crate::blood::onda_globe_fn_warning(
+        platform.lone_modifier_hotkeys,
+        shortcut.lone_modifier() == Some(ModifierKey::Fn),
+        action.code(),
+    ))
 }
 
 #[cfg(test)]

@@ -4,7 +4,7 @@
 
 use std::time::Duration;
 
-use super::shortcut::{ModifierSet, Shortcut};
+use super::shortcut::{Modifier, ModifierSet, Shortcut};
 use crate::platform::Platform;
 use crate::types::MonoTime;
 
@@ -28,13 +28,29 @@ pub enum StreamDisableDecision {
     AlreadyDead,
 }
 
+#[repr(C)]
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+#[allow(dead_code)]
+struct Recent {
+    times: [u64; 5],
+    count: u8,
+}
+
+impl Recent {
+    #[cfg(test)]
+    fn len(&self) -> usize {
+        self.count as usize
+    }
+}
+
 /// Bounds the disable/re-enable loop of the lone-modifier event stream
 /// (HOT-17): at most [`MAX_REENABLES`] re-enables in any rolling
 /// [`REENABLE_WINDOW`].
+#[repr(C)]
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct StreamReenablePolicy {
-    // in-window disable times, oldest first.
-    recent: Vec<MonoTime>,
+    // in-window disable times, oldest first, in the Blood state layout.
+    recent: Recent,
     dead: bool,
 }
 
@@ -46,29 +62,26 @@ impl StreamReenablePolicy {
 
     /// Records a disable at `now` and decides what to do.
     pub fn on_disabled(&mut self, now: MonoTime) -> StreamDisableDecision {
-        if self.dead {
-            return StreamDisableDecision::AlreadyDead;
+        match crate::blood::onda_reenable(self, nanos(now), nanos(REENABLE_WINDOW)) {
+            1 => StreamDisableDecision::Reenable,
+            2 => StreamDisableDecision::GiveUp,
+            _ => StreamDisableDecision::AlreadyDead,
         }
-        let cutoff = now.saturating_sub(REENABLE_WINDOW);
-        self.recent.retain(|t| *t >= cutoff);
-        self.recent.push(now);
-        if self.recent.len() <= MAX_REENABLES {
-            return StreamDisableDecision::Reenable;
-        }
-        self.dead = true;
-        self.recent.clear();
-        StreamDisableDecision::GiveUp
     }
 
     /// A real event arrived, so the stream is healthy: forget past disables.
     pub fn on_event(&mut self) {
-        self.recent.clear();
+        crate::blood::onda_reenable_event(self);
     }
 
     /// Whether the stream was given up on.
     pub fn is_dead(&self) -> bool {
         self.dead
     }
+}
+
+fn nanos(time: Duration) -> u64 {
+    time.as_nanos().try_into().unwrap_or(u64::MAX)
 }
 
 /// Title of every registration-failure notification (HOT-19).
@@ -99,16 +112,19 @@ impl RegistrationFailureNotice {
     /// [`STATUS_NOT_GRANTED`].
     pub fn new(shortcut: &Shortcut, status: i32, platform: Platform) -> Self {
         let display = shortcut.display(platform.key_names);
-        let reason = match platform.typing_permission {
-            Some(naming) if shortcut.is_lone_modifier() => format!(
+        let reason = match crate::blood::onda_registration_notice(
+            platform.typing_permission.is_some(),
+            shortcut.is_lone_modifier(),
+            platform.error_code_term.is_some(),
+            status,
+        ) {
+            1 => format!(
                 "Could not register {display} as a global hotkey. {}",
-                naming.lone_modifier_requirement()
+                platform.privacy_naming().lone_modifier_requirement()
             ),
-            _ if platform.error_code_term.is_none() && status == STATUS_NOT_GRANTED => {
-                format!(
-                    "Could not register the global hotkey ({display}). The desktop did not grant it."
-                )
-            }
+            2 => format!(
+                "Could not register the global hotkey ({display}). The desktop did not grant it."
+            ),
             _ => format!(
                 "Could not register the global hotkey ({display}). It may be in use by another application."
             ),
@@ -142,10 +158,12 @@ pub enum FailureReport {
 /// feeding each result to [`record_trust`](Self::record_trust). Call
 /// [`reset`](Self::reset) on a successful registration and before every
 /// explicit registration (settings change, capture start or end).
+#[repr(C)]
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub struct RegistrationRetry {
-    // trust last observed during the episode; `None` when nothing is pending.
-    last_trust: Option<bool>,
+    // trust last observed during the episode; not pending when false.
+    pending: bool,
+    trusted: bool,
 }
 
 impl RegistrationRetry {
@@ -156,12 +174,12 @@ impl RegistrationRetry {
 
     /// Whether a lone-modifier failure is pending, i.e. whether to poll.
     pub fn is_pending(&self) -> bool {
-        self.last_trust.is_some()
+        self.pending
     }
 
     /// Whether the pending episode is waiting on missing Typing Access.
     pub fn waiting_for_trust(&self) -> bool {
-        self.last_trust == Some(false)
+        self.pending && !self.trusted
     }
 
     /// Records that registering `shortcut` failed with `status` while
@@ -177,15 +195,14 @@ impl RegistrationRetry {
         trusted: bool,
         platform: Platform,
     ) -> Option<FailureReport> {
-        if !self.record(shortcut.needs_accessibility(platform), trusted) {
-            return None;
+        let lone_modifier = shortcut.needs_accessibility(platform);
+        match crate::blood::onda_retry_failure(self, lone_modifier, trusted) {
+            0 => None,
+            1 => Some(FailureReport::GrantTypingAccess),
+            _ => Some(FailureReport::Notice(RegistrationFailureNotice::new(
+                shortcut, status, platform,
+            ))),
         }
-        Some(match shortcut.needs_accessibility(platform) && !trusted {
-            true => FailureReport::GrantTypingAccess,
-            false => {
-                FailureReport::Notice(RegistrationFailureNotice::new(shortcut, status, platform))
-            }
-        })
     }
 
     /// Records a trust check. Returns true when the caller should register
@@ -193,35 +210,23 @@ impl RegistrationRetry {
     /// trusted. A failure while already trusted waits for the user to
     /// toggle Accessibility rather than retrying on a timer.
     pub fn record_trust(&mut self, trusted: bool) -> bool {
-        let Some(was_trusted) = self.last_trust else {
-            return false;
-        };
-        self.last_trust = Some(trusted);
-        !was_trusted && trusted
+        crate::blood::onda_retry_trust(self, trusted)
     }
 
     /// Ends the episode.
     pub fn reset(&mut self) {
-        self.last_trust = None;
-    }
-
-    fn record(&mut self, lone_modifier: bool, trusted: bool) -> bool {
-        if !lone_modifier {
-            self.last_trust = None;
-            return true;
-        }
-        let new_episode = self.last_trust.is_none();
-        self.last_trust = Some(trusted);
-        new_episode
+        crate::blood::onda_retry_reset(self);
     }
 }
 
 /// Holds a registration failure reported before the core wired its handler,
 /// keeping only the most recent one (HOT-20).
+#[repr(C)]
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub struct FailureMailbox {
     handler_ready: bool,
-    held: Option<i32>,
+    held: bool,
+    status: i32,
 }
 
 impl FailureMailbox {
@@ -233,17 +238,22 @@ impl FailureMailbox {
     /// A failure with `status` happened. Returns it when the handler is
     /// ready to receive it now; otherwise holds it, replacing any older one.
     pub fn report(&mut self, status: i32) -> Option<i32> {
-        if self.handler_ready {
-            return Some(status);
+        let mut held = 0;
+        if crate::blood::onda_mailbox_report(self, status, &mut held) {
+            Some(held)
+        } else {
+            None
         }
-        self.held = Some(status);
-        None
     }
 
     /// The handler is wired. Returns the held failure to deliver, if any.
     pub fn handler_ready(&mut self) -> Option<i32> {
-        self.handler_ready = true;
-        self.held.take()
+        let mut held = 0;
+        if crate::blood::onda_mailbox_ready(self, &mut held) {
+            Some(held)
+        } else {
+            None
+        }
     }
 }
 
@@ -261,16 +271,46 @@ pub const CANCEL_HOTKEY_ID: u32 = 2;
 /// (Deviation: Escape with the shortcut's own modifiers also cancels during a
 /// session; HOT-34 cancels on plain Escape only.)
 pub fn cancel_hotkey_modifiers(shortcut: &Shortcut) -> Vec<ModifierSet> {
-    let own = match shortcut.lone_modifier() {
-        Some(key) => key
-            .modifier()
-            .map_or(ModifierSet::EMPTY, |m| ModifierSet::EMPTY.with(m)),
-        None => shortcut.modifiers(),
-    };
-    if own.is_empty() {
-        return vec![ModifierSet::EMPTY];
+    let lone = shortcut.lone_modifier();
+    let lone_family = lone
+        .and_then(|key| key.modifier())
+        .map_or(0, modifier_bit);
+    let combo = modifier_bits(shortcut.modifiers());
+    let mut out = [0u8; 2];
+    let count = crate::blood::cancel_modifiers(lone.is_some(), lone_family, combo, &mut out);
+    out[..count]
+        .iter()
+        .map(|&bits| modifier_set(bits))
+        .collect()
+}
+
+fn modifier_bit(modifier: Modifier) -> u8 {
+    match modifier {
+        Modifier::Control => 1,
+        Modifier::Alt => 2,
+        Modifier::Shift => 4,
+        Modifier::Meta => 8,
     }
-    vec![ModifierSet::EMPTY, own]
+}
+
+fn modifier_bits(set: ModifierSet) -> u8 {
+    let mut bits = 0u8;
+    for modifier in Modifier::ALL {
+        if set.contains(modifier) {
+            bits |= modifier_bit(modifier);
+        }
+    }
+    bits
+}
+
+fn modifier_set(bits: u8) -> ModifierSet {
+    let mut set = ModifierSet::EMPTY;
+    for modifier in Modifier::ALL {
+        if bits & modifier_bit(modifier) != 0 {
+            set = set.with(modifier);
+        }
+    }
+    set
 }
 
 /// What a global-hotkey press or release means. Two hotkeys share one
@@ -291,10 +331,10 @@ impl HotkeyRoute {
     /// Routes an event for registered hotkey `id`. Escape fires on press;
     /// its release does nothing.
     pub fn route(id: u32, pressed: bool) -> Self {
-        match (id, pressed) {
-            (DICTATION_HOTKEY_ID, true) => Self::DictationDown,
-            (DICTATION_HOTKEY_ID, false) => Self::DictationUp,
-            (CANCEL_HOTKEY_ID, true) => Self::Cancel,
+        match crate::blood::onda_hotkey_route(id, pressed, DICTATION_HOTKEY_ID, CANCEL_HOTKEY_ID) {
+            1 => Self::DictationDown,
+            2 => Self::DictationUp,
+            3 => Self::Cancel,
             _ => Self::Ignore,
         }
     }

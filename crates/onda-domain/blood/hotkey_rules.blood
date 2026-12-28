@@ -1,0 +1,413 @@
+namespace dictation
+
+// Fn / Globe warning (HOT-35). The host reads the macOS preference and
+// owns the copy; these rules decide which warning, if any, applies.
+priv const GLOBE_DO_NOTHING: u8 = 0
+priv const GLOBE_CHANGE_INPUT: u8 = 1
+priv const GLOBE_EMOJI: u8 = 2
+priv const GLOBE_DICTATION: u8 = 3
+priv const GLOBE_UNKNOWN: u8 = 4
+
+@export("onda_globe_action")
+pub fn globe_action(known: bool, usage: i64) -> u8 {
+    if !known { return GLOBE_UNKNOWN }
+    match usage {
+        0 => GLOBE_DO_NOTHING
+        1 => GLOBE_CHANGE_INPUT
+        2 => GLOBE_EMOJI
+        3 => GLOBE_DICTATION
+        _ => GLOBE_UNKNOWN
+    }
+}
+
+@export("onda_globe_warning")
+pub fn globe_warning(action: u8) -> u8 {
+    if action == GLOBE_DO_NOTHING { return 0 }
+    if action == GLOBE_CHANGE_INPUT { return 1 }
+    if action == GLOBE_EMOJI { return 2 }
+    if action == GLOBE_DICTATION { return 3 }
+    4
+}
+
+@export("onda_globe_fn_warning")
+pub fn globe_fn_warning(lone_modifier_hotkeys: bool, is_fn: bool, action: u8) -> u8 {
+    if !lone_modifier_hotkeys || !is_fn { return 0 }
+    globe_warning(action)
+}
+
+// Shortcut recorder (HOT-9 to HOT-11). The host translates key events into
+// modifier codes and validation results; the reducer owns all transitions.
+// Modifier codes follow ModifierKey::ALL: control 1-2, alt 3-4, shift 5-6,
+// meta 7-8, fn 9. Zero means the key is not a modifier.
+priv const REC_PASS: u8 = 0
+priv const REC_WAIT: u8 = 1
+priv const REC_COMMIT: u8 = 2
+priv const REC_CANCEL: u8 = 2
+priv const REC_REJECT: u8 = 4
+
+priv const MESSAGE_NONE: u8 = 0
+priv const MESSAGE_COULD_NOT_START: u8 = 1
+
+@repr(C)
+@derive(Copy)
+pub struct Recorder {
+    lone_modifiers: bool = false
+    recording: bool = false
+    armed: u8 = 0
+    message: u8 = 0
+}
+
+priv fn recorder_family(code: u8) -> u8 {
+    if code <= 2 { 1 }
+    else if code <= 4 { 2 }
+    else if code <= 6 { 4 }
+    else if code <= 8 { 8 }
+    else { 0 }
+}
+
+@export("onda_recorder_init")
+pub fn recorder_init(mut r: Recorder, lone_modifiers: bool) {
+    r = Recorder { lone_modifiers: lone_modifiers, recording: false, armed: 0, message: MESSAGE_NONE }
+}
+
+@export("onda_recorder_start")
+pub fn recorder_start(mut r: Recorder) {
+    r.recording = true
+    r.armed = 0
+    r.message = MESSAGE_NONE
+}
+
+@export("onda_recorder_failed")
+pub fn recorder_failed(mut r: Recorder) {
+    r.recording = false
+    r.armed = 0
+    r.message = MESSAGE_COULD_NOT_START
+}
+
+@export("onda_recorder_stop")
+pub fn recorder_stop(mut r: Recorder) -> bool {
+    let was_recording = r.recording
+    r.recording = false
+    r.armed = 0
+    if was_recording { r.message = MESSAGE_NONE }
+    was_recording
+}
+
+@export("onda_recorder_flags")
+pub fn recorder_flags(mut r: Recorder, modifier: u8, held: u8, fn_key: bool) -> u8 {
+    if !r.recording { return REC_PASS }
+    if !r.lone_modifiers || modifier == 0 { return REC_WAIT }
+    let family = recorder_family(modifier)
+    let contains = if modifier == 9 { fn_key } else { held & family != 0 }
+    if contains {
+        let only = if modifier == 9 { held == 0 && fn_key } else { held == family && !fn_key }
+        if only { r.armed = modifier }
+        return REC_WAIT
+    }
+    let armed = r.armed
+    r.armed = 0
+    if armed != modifier || held != 0 || fn_key { return REC_WAIT }
+    r.recording = false
+    r.message = MESSAGE_NONE
+    REC_COMMIT
+}
+
+@export("onda_recorder_key")
+pub fn recorder_key(mut r: Recorder, escape: bool, error: u8) -> u8 {
+    if !r.recording { return REC_PASS }
+    r.armed = 0
+    if escape {
+        r.recording = false
+        r.message = MESSAGE_NONE
+        return REC_CANCEL
+    }
+    if error == 0 {
+        r.recording = false
+        r.message = MESSAGE_NONE
+        return 3
+    }
+    r.message = error + 1
+    REC_REJECT
+}
+
+// Event-stream re-enable bound (HOT-17). Recent disable times stay oldest
+// first; only the five most recent entries can be in the window.
+@repr(C)
+@derive(Copy)
+pub struct Recent {
+    times: [u64; 5]
+    count: u8
+}
+
+@repr(C)
+@derive(Copy)
+pub struct Reenables {
+    recent: Recent
+    dead: bool
+}
+
+priv fn reenable_clear(mut p: Reenables) {
+    p.recent.count = 0
+    let i: u64 = 0
+    while i < 5 {
+        p.recent.times[i] = 0
+        i += 1
+    }
+}
+
+@export("onda_reenable")
+pub fn reenable(mut p: Reenables, now: u64, window: u64) -> u8 {
+    if p.dead { return 3 }
+    let cutoff = if now > window { now - window } else { 0 }
+    let kept: u64 = 0
+    for i in 0..p.recent.count.to_u64() {
+        let t = p.recent.times[i]
+        if t >= cutoff {
+            p.recent.times[kept] = t
+            kept += 1
+        }
+    }
+    if kept >= 5 {
+        reenable_clear(mut p)
+        p.dead = true
+        return 2
+    }
+    p.recent.times[kept] = now
+    p.recent.count = kept.to_u8() + 1
+    let i = kept + 1
+    while i < 5 {
+        p.recent.times[i] = 0
+        i += 1
+    }
+    1
+}
+
+@export("onda_reenable_event")
+pub fn reenable_event(mut p: Reenables) {
+    reenable_clear(mut p)
+}
+
+// Registration failure episode and retry (HOT-19), failure mailbox (HOT-20),
+// and notice selection.
+@repr(C)
+@derive(Copy)
+pub struct Retry {
+    pending: bool = false
+    trusted: bool = false
+}
+
+@export("onda_retry_failure")
+pub fn retry_failure(mut r: Retry, lone_modifier: bool, trusted: bool) -> u8 {
+    if !lone_modifier {
+        r.pending = false
+        r.trusted = false
+        return 2
+    }
+    let new_episode = !r.pending
+    r.pending = true
+    r.trusted = trusted
+    if !new_episode { return 0 }
+    if trusted { 2 } else { 1 }
+}
+
+@export("onda_retry_trust")
+pub fn retry_trust(mut r: Retry, trusted: bool) -> bool {
+    if !r.pending { return false }
+    let was_trusted = r.trusted
+    r.trusted = trusted
+    !was_trusted && trusted
+}
+
+@export("onda_retry_reset")
+pub fn retry_reset(mut r: Retry) {
+    r = Retry { pending: false, trusted: false }
+}
+
+@repr(C)
+@derive(Copy)
+pub struct Mailbox {
+    ready: bool = false
+    held: bool = false
+    status: i32 = 0
+}
+
+@export("onda_mailbox_report")
+pub fn mailbox_report(mut m: Mailbox, status: i32, mut out: i32) -> bool {
+    if m.ready {
+        out = status
+        return true
+    }
+    m.held = true
+    m.status = status
+    false
+}
+
+@export("onda_mailbox_ready")
+pub fn mailbox_ready(mut m: Mailbox, mut out: i32) -> bool {
+    m.ready = true
+    if !m.held { return false }
+    m.held = false
+    out = m.status
+    true
+}
+
+@export("onda_registration_notice")
+pub fn registration_notice(has_typing_permission: bool, lone_modifier: bool,
+                           has_error_code_term: bool, status: i32) -> u8 {
+    if has_typing_permission && lone_modifier { return 1 }
+    if !has_error_code_term && status == -2 { return 2 }
+    3
+}
+
+// Cancel hotkey modifier sets (HOT-34): plain Escape first, then the
+// shortcut's own family modifiers when it has any. A lone Fn adds none.
+@export("onda_cancel_modifiers")
+pub fn cancel_modifiers(lone: bool, lone_family: u8, combo: u8, mut out: [u8]) -> u64 {
+    if out.len() < 2 { return 0 }
+    let own = if lone { lone_family } else { combo }
+    out[0] = 0
+    if own == 0 { return 1 }
+    out[1] = own
+    2
+}
+
+// Hotkey id routing: 1 dictation, 2 cancel Escape.
+@export("onda_hotkey_route")
+pub fn hotkey_route(id: u32, pressed: bool, dictation: u32, cancel: u32) -> u8 {
+    if id == dictation { return if pressed { 1 } else { 2 } }
+    if id == cancel && pressed { return 3 }
+    0
+}
+
+test "globe settings map to warnings only for the Fn shortcut" {
+    assert globe_action(false, 0) == GLOBE_UNKNOWN
+    assert globe_action(true, 0) == GLOBE_DO_NOTHING
+    assert globe_action(true, 1) == GLOBE_CHANGE_INPUT
+    assert globe_action(true, 2) == GLOBE_EMOJI
+    assert globe_action(true, 3) == GLOBE_DICTATION
+    assert globe_action(true, 7) == GLOBE_UNKNOWN
+    assert globe_action(true, -1) == GLOBE_UNKNOWN
+    assert globe_warning(GLOBE_DO_NOTHING) == 0
+    assert globe_warning(GLOBE_EMOJI) == 2
+    assert globe_fn_warning(true, true, GLOBE_EMOJI) == 2
+    assert globe_fn_warning(false, true, GLOBE_EMOJI) == 0
+    assert globe_fn_warning(true, false, GLOBE_EMOJI) == 0
+}
+
+test "solo modifier arms on press and commits only on its release" {
+    let r = Recorder { lone_modifiers: true, recording: false, armed: 0, message: 0 }
+    recorder_start(mut r)
+    assert r.recording
+    assert recorder_flags(mut r, 4, 2, false) == REC_WAIT && r.armed == 4
+    assert recorder_flags(mut r, 4, 0, false) == REC_COMMIT
+    assert !r.recording && r.armed == 0 && r.message == 0
+    assert recorder_flags(mut r, 4, 2, false) == REC_PASS
+    assert recorder_key(mut r, false, 0) == REC_PASS
+}
+
+test "recorder validation and lifecycle transitions" {
+    let r = Recorder { lone_modifiers: false, recording: false, armed: 0, message: 0 }
+    recorder_failed(mut r)
+    assert !r.recording && r.message == MESSAGE_COULD_NOT_START
+    assert !recorder_stop(mut r) && r.message == MESSAGE_COULD_NOT_START
+    recorder_start(mut r)
+    assert r.recording && r.message == MESSAGE_NONE
+    assert recorder_flags(mut r, 4, 2, false) == REC_WAIT && r.armed == 0
+    assert recorder_key(mut r, false, 2) == REC_REJECT
+    assert r.recording && r.message == 3
+    assert recorder_key(mut r, false, 0) == 3 && !r.recording && r.message == 0
+    recorder_start(mut r)
+    assert recorder_key(mut r, true, 1) == REC_CANCEL && !r.recording
+    recorder_start(mut r)
+    assert recorder_stop(mut r) && !r.recording && r.message == 0
+}
+
+test "event stream gives up after five re-enables in the rolling window" {
+    let p = Reenables {
+        recent: Recent { times: [0, 0, 0, 0, 0], count: 0 },
+        dead: false
+    }
+    let window: u64 = 100
+    let i: u64 = 0
+    while i < 5 {
+        assert reenable(mut p, 1000 + i, window) == 1
+        i += 1
+    }
+    assert p.recent.count == 5
+    assert reenable(mut p, 1005, window) == 2 && p.dead && p.recent.count == 0
+    assert reenable(mut p, 1006, window) == 3
+    reenable_event(mut p)
+    assert reenable(mut p, 1007, window) == 3
+}
+
+test "old disables leave the window and early clocks do not underflow" {
+    let p = Reenables {
+        recent: Recent { times: [0, 0, 0, 0, 0], count: 0 },
+        dead: false
+    }
+    let window: u64 = 100
+    assert reenable(mut p, 1000, window) == 1
+    assert reenable(mut p, 1100, window) == 1 && p.recent.count == 2
+    assert reenable(mut p, 1200, window) == 1 && p.recent.count == 2
+    assert reenable(mut p, 1300, window) == 1 && p.recent.count == 2
+    assert reenable(mut p, 1401, window) == 1 && p.recent.count == 1
+    reenable_event(mut p)
+    assert p.recent.count == 0
+    let fresh = Reenables {
+        recent: Recent { times: [0, 0, 0, 0, 0], count: 0 },
+        dead: false
+    }
+    assert reenable(mut fresh, 0, window) == 1 && fresh.recent.count == 1
+    assert reenable(mut fresh, 1, window) == 1 && fresh.recent.count == 2
+}
+
+test "lone modifier retries only after trust returns" {
+    let r = Retry { pending: false, trusted: false }
+    assert retry_failure(mut r, true, false) == 1 && r.pending && !r.trusted
+    assert retry_failure(mut r, true, true) == 0 && r.trusted
+    assert !retry_trust(mut r, true)
+    assert !retry_trust(mut r, false) && !r.trusted
+    assert retry_trust(mut r, true) && r.trusted
+    retry_reset(mut r)
+    assert !r.pending && !r.trusted
+    assert retry_failure(mut r, false, false) == 2 && !r.pending
+    assert retry_failure(mut r, true, false) == 1 && r.pending
+    assert retry_failure(mut r, false, true) == 2 && !r.pending
+}
+
+test "registration failures reported before wiring replay only once" {
+    let m = Mailbox { ready: false, held: false, status: 0 }
+    let out: i32 = 0
+    assert !mailbox_report(mut m, -50, mut out) && !m.ready
+    assert !mailbox_report(mut m, -9878, mut out)
+    assert mailbox_ready(mut m, mut out) && out == -9878
+    assert !mailbox_ready(mut m, mut out)
+    assert mailbox_report(mut m, -1, mut out) && out == -1
+}
+
+test "registration notice blames typing permission only where the platform has one" {
+    assert registration_notice(true, true, true, -9874) == 1
+    assert registration_notice(false, true, false, -2) == 2
+    assert registration_notice(true, false, true, -2) == 3
+    assert registration_notice(false, false, false, -2) == 2
+    assert registration_notice(false, true, true, -2) == 3
+}
+
+test "cancel escape claims plain escape plus the shortcut family" {
+    let combo = [0u8, 0u8]
+    assert cancel_modifiers(false, 0, 3, mut combo) == 2 && combo[0] == 0 && combo[1] == 3
+    let lone = [0u8, 0u8]
+    assert cancel_modifiers(true, 2, 0, mut lone) == 2 && lone[1] == 2
+    let fn_only = [0u8, 0u8]
+    assert cancel_modifiers(true, 0, 0, mut fn_only) == 1 && fn_only[0] == 0
+    let empty = [0u8, 0u8]
+    assert cancel_modifiers(false, 0, 0, mut empty) == 1
+}
+
+test "dictation and cancel hotkeys route by id and press" {
+    assert hotkey_route(1, true, 1, 2) == 1
+    assert hotkey_route(1, false, 1, 2) == 2
+    assert hotkey_route(2, true, 1, 2) == 3
+    assert hotkey_route(2, false, 1, 2) == 0
+    assert hotkey_route(99, true, 1, 2) == 0
+}

@@ -1,6 +1,9 @@
 //! Borrowed-slice ABI of the Blood dictation engine. No pointer escapes a call.
 //! Keep these declarations in sync with `blood build --emit-header`.
-use crate::hotkey::{LoneModifierGesture, PressRouter};
+use crate::hotkey::{
+    FailureMailbox, LoneModifierGesture, PressRouter, RegistrationRetry, ShortcutRecorder,
+    StreamReenablePolicy,
+};
 
 #[repr(C)]
 #[derive(Default)]
@@ -932,4 +935,77 @@ pub(crate) fn update_caption(
     })
     .unwrap_or_default();
     (out, text)
+}
+
+unsafe extern "C" {
+    pub(crate) safe fn onda_globe_action(known: bool, usage: i64) -> u8;
+    pub(crate) safe fn onda_globe_warning(action: u8) -> u8;
+    pub(crate) safe fn onda_globe_fn_warning(
+        lone_modifier_hotkeys: bool,
+        is_fn: bool,
+        action: u8,
+    ) -> u8;
+    pub(crate) safe fn onda_recorder_init(state: &mut ShortcutRecorder, lone_modifiers: bool);
+    pub(crate) safe fn onda_recorder_start(state: &mut ShortcutRecorder);
+    pub(crate) safe fn onda_recorder_failed(state: &mut ShortcutRecorder);
+    pub(crate) safe fn onda_recorder_stop(state: &mut ShortcutRecorder) -> bool;
+    pub(crate) safe fn onda_recorder_flags(
+        state: &mut ShortcutRecorder,
+        modifier: u8,
+        held: u8,
+        fn_key: bool,
+    ) -> u8;
+    pub(crate) safe fn onda_recorder_key(
+        state: &mut ShortcutRecorder,
+        escape: bool,
+        error: u8,
+    ) -> u8;
+    pub(crate) safe fn onda_reenable(
+        state: &mut StreamReenablePolicy,
+        now: u64,
+        window: u64,
+    ) -> u8;
+    pub(crate) safe fn onda_reenable_event(state: &mut StreamReenablePolicy);
+    pub(crate) safe fn onda_retry_failure(
+        state: &mut RegistrationRetry,
+        lone_modifier: bool,
+        trusted: bool,
+    ) -> u8;
+    pub(crate) safe fn onda_retry_trust(state: &mut RegistrationRetry, trusted: bool) -> bool;
+    pub(crate) safe fn onda_retry_reset(state: &mut RegistrationRetry);
+    pub(crate) safe fn onda_mailbox_report(
+        state: &mut FailureMailbox,
+        status: i32,
+        out: &mut i32,
+    ) -> bool;
+    pub(crate) safe fn onda_mailbox_ready(state: &mut FailureMailbox, out: &mut i32) -> bool;
+    pub(crate) safe fn onda_registration_notice(
+        has_typing_permission: bool,
+        lone_modifier: bool,
+        has_error_code_term: bool,
+        status: i32,
+    ) -> u8;
+    fn onda_cancel_modifiers(
+        lone: bool,
+        lone_family: u8,
+        combo: u8,
+        out: *mut u8,
+        len: usize,
+    ) -> u64;
+    pub(crate) safe fn onda_hotkey_route(
+        id: u32,
+        pressed: bool,
+        dictation: u32,
+        cancel: u32,
+    ) -> u8;
+}
+
+pub(crate) fn cancel_modifiers(
+    lone: bool,
+    lone_family: u8,
+    combo: u8,
+    out: &mut [u8],
+) -> usize {
+    // SAFETY: The output slice is exclusively borrowed with its exact capacity.
+    unsafe { onda_cancel_modifiers(lone, lone_family, combo, out.as_mut_ptr(), out.len()) as usize }
 }
