@@ -13,9 +13,7 @@ use serde::{Deserialize, Serialize};
 pub(crate) struct Prefs {
     pub(crate) automatic_checks: bool,
     /// Seconds since the Unix epoch.
-    #[serde(default)]
     pub(crate) last_check: Option<u64>,
-    #[serde(default)]
     pub(crate) highest_build_seen: u64,
 }
 
@@ -29,10 +27,12 @@ impl Prefs {
             highest_build_seen: 0,
         };
         match std::fs::read(file) {
-            Ok(bytes) => serde_json::from_slice(&bytes).unwrap_or_else(|error| {
-                tracing::warn!(%error, "unreadable updater state; starting over");
-                fresh
-            }),
+            Ok(bytes) => crate::blood::prefs(0, &bytes, b"", bytes.len() * 2 + 128)
+                .and_then(|out| serde_json::from_str(&out).ok())
+                .unwrap_or_else(|| {
+                    tracing::warn!("unreadable updater state; starting over");
+                    fresh
+                }),
             Err(error) if error.kind() == std::io::ErrorKind::NotFound => fresh,
             Err(error) => {
                 tracing::warn!(%error, "could not read the updater state");
@@ -52,14 +52,12 @@ impl Prefs {
     ) -> Result<Self, E> {
         let _lock = lock_prefs(file);
         let mut merged = if file.exists() {
-            let mut on_disk = Self::load(file, in_memory.automatic_checks);
-            on_disk.highest_build_seen =
-                on_disk.highest_build_seen.max(in_memory.highest_build_seen);
-            on_disk.last_check = match (on_disk.last_check, in_memory.last_check) {
-                (Some(a), Some(b)) => Some(a.max(b)),
-                (a, b) => a.or(b),
-            };
-            on_disk
+            let on_disk = Self::load(file, in_memory.automatic_checks);
+            let first = serde_json::to_vec(&on_disk).unwrap_or_default();
+            let second = serde_json::to_vec(in_memory).unwrap_or_default();
+            crate::blood::prefs(2, &first, &second, first.len() + second.len() + 128)
+                .and_then(|out| serde_json::from_str(&out).ok())
+                .unwrap_or(on_disk)
         } else {
             in_memory.clone()
         };
@@ -72,17 +70,15 @@ impl Prefs {
 
     /// Writes `file` atomically.
     pub(crate) fn save(&self, file: &Path) -> std::io::Result<()> {
-        let parent = file
-            .parent()
-            .filter(|p| !p.as_os_str().is_empty())
-            .unwrap_or_else(|| Path::new("."));
+        let parent = state_parent(file);
         std::fs::create_dir_all(parent)?;
         let mut temporary = tempfile::Builder::new()
             .prefix(".updater-")
             .suffix(".tmp")
             .tempfile_in(parent)?;
-        // serializing this plain struct cannot fail
-        temporary.write_all(&serde_json::to_vec_pretty(self).unwrap_or_default())?;
+        let json = serde_json::to_vec(self).unwrap_or_default();
+        let saved = crate::blood::prefs(1, &json, b"", json.len() * 2 + 128).unwrap_or_default();
+        temporary.write_all(saved.as_bytes())?;
         temporary.as_file().sync_all()?;
         temporary.persist(file).map_err(|error| error.error)?;
         Ok(())
@@ -103,11 +99,14 @@ impl Prefs {
     }
 }
 
-fn lock_prefs(file: &Path) -> Option<std::fs::File> {
-    let parent = file
-        .parent()
+fn state_parent(file: &Path) -> &Path {
+    file.parent()
         .filter(|p| !p.as_os_str().is_empty())
-        .unwrap_or_else(|| Path::new("."));
+        .unwrap_or_else(|| Path::new("."))
+}
+
+fn lock_prefs(file: &Path) -> Option<std::fs::File> {
+    let parent = state_parent(file);
     if let Err(error) = std::fs::create_dir_all(parent) {
         tracing::warn!(%error, "could not create updater state directory for lock");
         return None;

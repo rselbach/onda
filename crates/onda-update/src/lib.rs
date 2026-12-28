@@ -15,6 +15,8 @@
 //! scheduling, with semantic-version comparison and package-specific browser
 //! downloads. Installation remains with the user's package manager or installer.
 
+#[allow(unsafe_code)]
+mod blood;
 pub mod feed;
 pub mod install;
 mod prefs;

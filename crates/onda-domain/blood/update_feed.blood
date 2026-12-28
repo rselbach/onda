@@ -1,0 +1,470 @@
+namespace dictation
+
+// Update feed validation, ordering, and updater preferences (UPD-5).
+// The host owns Ed25519 verification and filesystem I/O; only the pure
+// rules cross this ABI.
+
+priv const UF_SCHEMA: u32 = 1
+priv const UF_APP: str = "com.rselbach.onda"
+priv const UF_CHANNEL: str = "stable"
+priv const UF_KIND_APP_ZIP: str = "app-zip"
+priv const UF_KIND_DMG: str = "dmg"
+priv const UF_MAX_ARTIFACT_BYTES: u64 = 2147483648
+priv const UF_NOTES_PREFIX: str = "/rselbach/onda/"
+priv const UF_TEST_ORIGINS: str = r##"{"artifact_prefix":"https://github.com/rselbach/onda/releases/download/","redirect_hosts":["github.com","objects.githubusercontent.com","release-assets.githubusercontent.com","rselbach.github.io"],"https_only":true}"##
+
+@derive(std.Json)
+priv struct UF_Origins {
+    artifact_prefix: str
+    redirect_hosts: Vec<str>
+    https_only: bool
+}
+
+@derive(std.Json)
+priv struct UF_Artifact {
+    os: str
+    arch: str
+    kind: str
+    minimum_os: str
+    url: str
+    size: u64
+    sha256: str
+}
+
+@derive(std.Json)
+priv struct UF_Release {
+    schema: u32
+    app: str
+    channel: str
+    version: str
+    build: u64
+    published_at: str
+    notes_url: Option<str>
+    artifacts: Vec<UF_Artifact>
+}
+
+@derive(std.Json)
+priv struct UF_Install {
+    build: u64
+    os_version: Vec<u32>
+    replaceable: bool
+}
+
+@derive(std.Json)
+priv struct UF_DecideInput {
+    release: UF_Release
+    install: UF_Install
+    os: str
+    arch: str
+}
+
+@derive(std.Json)
+priv struct UF_Prefs {
+    automatic_checks: bool
+    last_check: Option<u64>
+    highest_build_seen: u64 = 0
+}
+
+priv fn uf_allows_scheme(url: std.url.Url, https_only: bool) -> bool {
+    if url.scheme == "https" { return true }
+    url.scheme == "http" && !https_only
+}
+
+priv fn uf_bad_artifact_path(text: str, from: u64) -> bool {
+    let bytes: [u8] = text
+    let start = from
+    for i in from..=bytes.len() {
+        if i == bytes.len() || bytes[i] == 47 {
+            let segment = text[start..i]
+            if segment.is_empty() || segment == ".." { return true }
+            start = i + 1
+        }
+    }
+    false
+}
+
+priv fn uf_allows_artifact(origins: UF_Origins, text: str) -> bool {
+    let parsed = try { std.url.parse(text)? } catch { std.Malformed { .. } => return false }
+    if !uf_allows_scheme(parsed, origins.https_only) { return false }
+    if parsed.href() != text { return false }
+    let prefix = origins.artifact_prefix
+    if !text.starts_with(prefix) || text.len() <= prefix.len() { return false }
+    if !parsed.userinfo.is_empty() { return false }
+    if parsed.query.is_some() || parsed.fragment.is_some() { return false }
+    !uf_bad_artifact_path(text, prefix.len())
+}
+
+priv fn uf_allows_redirect(origins: UF_Origins, text: str) -> bool {
+    let parsed = try { std.url.parse(text)? } catch { std.Malformed { .. } => return false }
+    if !uf_allows_scheme(parsed, origins.https_only) { return false }
+    if origins.https_only && parsed.port.is_some() { return false }
+    if !parsed.userinfo.is_empty() { return false }
+    for host in origins.redirect_hosts {
+        if host == parsed.host { return true }
+    }
+    false
+}
+
+priv fn uf_has_parent_segment(text: str) -> bool {
+    let bytes: [u8] = text
+    let n = bytes.len()
+    let start: u64 = 0
+    for i in 0..=n {
+        if i == n || bytes[i] == 47 || bytes[i] == 63 || bytes[i] == 35 {
+            let segment = text[start..i]
+            if segment == ".." || std.text.eq_ignore_ascii_case(segment, "%2e%2e") { return true }
+            start = i + 1
+        }
+    }
+    false
+}
+
+priv fn uf_valid_notes_url(text: str) -> bool {
+    let parsed = try { std.url.parse(text)? } catch { std.Malformed { .. } => return false }
+    if parsed.scheme != "https" { return false }
+    if !parsed.userinfo.is_empty() { return false }
+    if parsed.port.is_some() { return false }
+    if parsed.host != "github.com" { return false }
+    if !parsed.path.starts_with(UF_NOTES_PREFIX) || parsed.path.len() <= UF_NOTES_PREFIX.len() { return false }
+    !uf_has_parent_segment(text)
+}
+
+priv fn uf_is_version(text: str) -> bool {
+    let bytes: [u8] = text
+    if bytes.len() < 1 || bytes.len() > 64 { return false }
+    if !std.text.is_ascii_digit(bytes[0]) { return false }
+    for b in bytes {
+        if !(std.text.is_ascii_alnum(b) || b == 46 || b == 45 || b == 43) { return false }
+    }
+    true
+}
+
+priv fn uf_is_sha256(text: str) -> bool {
+    text.len() == 64 && std.enc.is_lower_hex(text)
+}
+
+priv fn uf_parse_os(text: str) -> Option<[u32; 3]> {
+    let parts: [u32; 3] = [0, 0, 0]
+    let segments = text.trim().split(".")
+    if segments.len() > 3 { return Option.None }
+    for i in 0..segments.len() {
+        let part = segments[i]
+        if part.is_empty() { return Option.None }
+        let bytes: [u8] = part
+        for b in bytes {
+            if !std.text.is_ascii_digit(b) { return Option.None }
+        }
+        let value = try { std.num.parse_u32(part)? } catch { _ => return Option.None }
+        parts[i] = value
+    }
+    Option.Some(parts)
+}
+
+priv fn uf_os_greater(a: [u32; 3], b: [u32; 3]) -> bool {
+    if a[0] != b[0] { return a[0] > b[0] }
+    if a[1] != b[1] { return a[1] > b[1] }
+    a[2] > b[2]
+}
+
+priv fn uf_find_artifact(release: UF_Release, os: str, arch: str, kind: str) -> u64 {
+    for i in 0..release.artifacts.len() {
+        let artifact = release.artifacts[i]
+        if artifact.os == os && artifact.arch == arch && artifact.kind == kind { return i }
+    }
+    std.u64.MAX
+}
+
+@export("onda_uf_check")
+pub fn onda_uf_check(payload: [u8], origins_json: [u8], mut status: u8, mut out: [u8]) -> u64 {
+    let origins = try { std.json.decode_bytes<UF_Origins>(origins_json)? } catch { _ => {
+        status = 2
+        return write("invalid origins", mut out)
+    } }
+    let release = try { std.json.decode_bytes<UF_Release>(payload)? } catch { e => {
+        status = 2
+        return write(std.json.Bad.format_in(e, payload), mut out)
+    } }
+    if release.schema != UF_SCHEMA {
+        status = 1
+        return write("schema ${release.schema}", mut out)
+    }
+    if release.app != UF_APP {
+        status = 1
+        return write("app ${release.app}", mut out)
+    }
+    if release.channel != UF_CHANNEL {
+        status = 1
+        return write("channel ${release.channel}", mut out)
+    }
+    if !uf_is_version(release.version) {
+        status = 2
+        return write("version ${std.text.fmt_quoted(release.version)}", mut out)
+    }
+    if release.build == 0 {
+        status = 2
+        return write("build 0", mut out)
+    }
+    if release.notes_url is .Some(notes) && !uf_valid_notes_url(notes) {
+        status = 2
+        return write("notes URL ${notes}", mut out)
+    }
+    for artifact in release.artifacts {
+        if !uf_is_sha256(artifact.sha256) {
+            status = 2
+            return write("SHA-256 of ${artifact.url}", mut out)
+        }
+        if artifact.size == 0 || artifact.size > UF_MAX_ARTIFACT_BYTES {
+            status = 2
+            return write("size of ${artifact.url}", mut out)
+        }
+        if uf_parse_os(artifact.minimum_os) is .None {
+            status = 2
+            return write("minimum OS ${std.text.fmt_quoted(artifact.minimum_os)}", mut out)
+        }
+        if !uf_allows_artifact(origins, artifact.url) {
+            status = 2
+            return write("artifact URL ${artifact.url}", mut out)
+        }
+    }
+    status = 0
+    write(std.json.encode(release), mut out)
+}
+
+@export("onda_uf_allows")
+pub fn onda_uf_allows(origins_json: [u8], url: [u8], redirect: bool) -> bool {
+    let origins = try { std.json.decode_bytes<UF_Origins>(origins_json)? } catch { _ => return false }
+    let url_text = std.text.from_utf8_slice(url) ?? return false
+    if redirect { uf_allows_redirect(origins, url_text) } else { uf_allows_artifact(origins, url_text) }
+}
+
+@export("onda_uf_predicate")
+pub fn onda_uf_predicate(kind: u8, text: [u8]) -> bool {
+    let value = std.text.from_utf8_slice(text) ?? return false
+    if kind == 0 { return uf_is_sha256(value) }
+    if kind == 1 { return uf_valid_notes_url(value) }
+    false
+}
+
+@export("onda_uf_os_parse")
+pub fn onda_uf_os_parse(text: [u8], mut out: [u32]) -> bool {
+    let value = std.text.from_utf8_slice(text) ?? return false
+    let .Some(parts) = uf_parse_os(value) else { return false }
+    if out.len() < 3 { return false }
+    out[0] = parts[0]
+    out[1] = parts[1]
+    out[2] = parts[2]
+    true
+}
+
+@export("onda_uf_os_cmp")
+pub fn onda_uf_os_cmp(a0: u32, a1: u32, a2: u32, b0: u32, b1: u32, b2: u32) -> i8 {
+    let a: [u32; 3] = [a0, a1, a2]
+    let b: [u32; 3] = [b0, b1, b2]
+    if uf_os_greater(a, b) { 1 }
+    else if uf_os_greater(b, a) { -1 }
+    else { 0 }
+}
+
+@export("onda_uf_decide")
+pub fn onda_uf_decide(request: [u8], mut out: [u8]) -> u64 {
+    let input = try { std.json.decode_bytes<UF_DecideInput>(request)? } catch { _ => return write("\"UpToDate\"", mut out) }
+    let install = input.install
+    if install.os_version.len() < 3 { return write("\"UpToDate\"", mut out) }
+    let release = input.release
+    if release.build <= install.build { return write("\"UpToDate\"", mut out) }
+    let zip = uf_find_artifact(release, input.os, input.arch, UF_KIND_APP_ZIP)
+    let dmg = uf_find_artifact(release, input.os, input.arch, UF_KIND_DMG)
+    let chosen = if install.replaceable { zip } else if dmg != std.u64.MAX { dmg } else { zip }
+    if chosen == std.u64.MAX { return write("\"UpToDate\"", mut out) }
+    let artifact = release.artifacts[chosen]
+    let minimum: [u32; 3] = uf_parse_os(artifact.minimum_os) ?? [std.u32.MAX, std.u32.MAX, std.u32.MAX]
+    let installed: [u32; 3] = [install.os_version[0], install.os_version[1], install.os_version[2]]
+    if uf_os_greater(minimum, installed) {
+        let text = "{\"RequiresNewerOs\":{\"minimum_os\":"
+        text.push(std.json.encode(artifact.minimum_os))
+        text.push("}}")
+        return write(text, mut out)
+    }
+    let name = if install.replaceable { "Install" } else { "DownloadOnly" }
+    let text = "{\""
+    text.push(name)
+    text.push("\":")
+    text.push(std.json.encode(artifact))
+    text.push("}")
+    write(text, mut out)
+}
+
+@export("onda_uf_prefs")
+pub fn onda_uf_prefs(op: u8, first: [u8], second: [u8], mut out: [u8]) -> u64 {
+    if op == 0 {
+        let parsed = try { std.json.decode_bytes<UF_Prefs>(first)? } catch { _ => return 0 }
+        return write(std.json.encode(parsed), mut out)
+    }
+    if op == 1 {
+        let parsed = try { std.json.decode_bytes<UF_Prefs>(first)? } catch { _ => return 0 }
+        return write(std.json.encode_pretty(parsed), mut out)
+    }
+    if op == 2 {
+        let a = try { std.json.decode_bytes<UF_Prefs>(first)? } catch { _ => return 0 }
+        let b = try { std.json.decode_bytes<UF_Prefs>(second)? } catch { _ => return 0 }
+        let automatic = a.automatic_checks
+        let highest = if a.highest_build_seen > b.highest_build_seen { a.highest_build_seen } else { b.highest_build_seen }
+        let last: Option<u64> = match (a.last_check, b.last_check) {
+            (Option.Some(x), Option.Some(y)) => Option.Some(if x > y { x } else { y })
+            (Option.Some(x), Option.None) => Option.Some(x)
+            (Option.None, Option.Some(y)) => Option.Some(y)
+            _ => Option.None
+        }
+        let merged = UF_Prefs { automatic_checks: automatic, last_check: last, highest_build_seen: highest }
+        return write(std.json.encode(merged), mut out)
+    }
+    0
+}
+
+priv fn uf_out_text(out: [u8], written: u64) -> str {
+    if written == 0 || written > out.len() + 1 { return "" }
+    std.text.from_utf8_slice(out[0..written - 1]) ?? ""
+}
+
+priv fn uf_release_json(minimum_os: str, url: str) -> str {
+    let text = r##"{"schema":1,"app":"com.rselbach.onda","channel":"stable","version":"2.0.0","build":42,"published_at":"2026-11-01T12:00:00Z","notes_url":"https://github.com/rselbach/onda/releases/tag/v2.0.0","artifacts":[{"os":"macos","arch":"arm64","kind":"app-zip","minimum_os":""##
+    text.push(minimum_os)
+    text.push(r##"","url":""##)
+    text.push(url)
+    text.push(r##"","size":1024,"sha256":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"},{"os":"macos","arch":"arm64","kind":"dmg","minimum_os":"26.0","url":""##)
+    text.push(url)
+    text.push(r##"","size":1024,"sha256":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"}]}"##)
+    text
+}
+
+test "check accepts a valid release and rejects identity and field damage" {
+    let url = "https://github.com/rselbach/onda/releases/download/v2.0.0/Onda-2.0.0.app-zip"
+    let out: [u8; 4096] = [0u8; 4096]
+    let status: u8 = 9
+    let n = onda_uf_check(uf_release_json("26.0", url), UF_TEST_ORIGINS, mut status, mut out)
+    assert status == 0
+    assert uf_out_text(out, n).starts_with(r#"{"schema":1,"#)
+    let n = onda_uf_check(uf_release_json("26.0", url).replace("com.rselbach.onda", "edu.greendale.onda"), UF_TEST_ORIGINS, mut status, mut out)
+    assert status == 1 && uf_out_text(out, n) == "app edu.greendale.onda"
+    let n = onda_uf_check(uf_release_json("26.0", url).replace("\"schema\":1", "\"schema\":2"), UF_TEST_ORIGINS, mut status, mut out)
+    assert status == 1 && uf_out_text(out, n) == "schema 2"
+    let n = onda_uf_check(uf_release_json("26.0", url).replace("\"channel\":\"stable\"", "\"channel\":\"beta\""), UF_TEST_ORIGINS, mut status, mut out)
+    assert status == 1 && uf_out_text(out, n) == "channel beta"
+    let n = onda_uf_check(uf_release_json("26.0", url).replace("\"version\":\"2.0.0\"", "\"version\":\"../2.0.0\""), UF_TEST_ORIGINS, mut status, mut out)
+    assert status == 2 && uf_out_text(out, n) == "version \"../2.0.0\""
+    let n = onda_uf_check(uf_release_json("26.x", url), UF_TEST_ORIGINS, mut status, mut out)
+    assert status == 2 && uf_out_text(out, n) == "minimum OS \"26.x\""
+    let n = onda_uf_check(uf_release_json("26.0", "https://greendale.edu/rselbach/onda/releases/download/x.zip"), UF_TEST_ORIGINS, mut status, mut out)
+    assert status == 2 && uf_out_text(out, n).starts_with("artifact URL ")
+    let n = onda_uf_check(r#"{"schema":1}"#, UF_TEST_ORIGINS, mut status, mut out)
+    assert status == 2 && !uf_out_text(out, n).is_empty()
+    let n = onda_uf_check(uf_release_json("26.0", url).replace("\"size\":1024", "\"size\":0"), UF_TEST_ORIGINS, mut status, mut out)
+    assert status == 2 && uf_out_text(out, n).starts_with("size of ")
+    let n = onda_uf_check(uf_release_json("26.0", url).replace("aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa", "AB"), UF_TEST_ORIGINS, mut status, mut out)
+    assert status == 2 && uf_out_text(out, n).starts_with("SHA-256 of ")
+}
+
+test "artifact and redirect origins stay on the configured hosts" {
+    let allowed = "https://github.com/rselbach/onda/releases/download/v2.0.0/Onda-2.0.0.zip"
+    assert onda_uf_allows(UF_TEST_ORIGINS, allowed, false)
+    assert !onda_uf_allows(UF_TEST_ORIGINS, "http://github.com/rselbach/onda/releases/download/v2.0.0/Onda.zip", false)
+    assert !onda_uf_allows(UF_TEST_ORIGINS, "https://github.com/rselbach/onda/releases/download/", false)
+    assert !onda_uf_allows(UF_TEST_ORIGINS, "https://github.com/rselbach/onda/releases/download/../../evil/x.zip", false)
+    assert !onda_uf_allows(UF_TEST_ORIGINS, "https://github.com/rselbach/onda/releases/download/v2/x.zip?token=1", false)
+    assert !onda_uf_allows(UF_TEST_ORIGINS, "https://github.com/rselbach/onda/releases/download/v2/x.zip#frag", false)
+    assert !onda_uf_allows(UF_TEST_ORIGINS, "https://github.com.greendale.edu/rselbach/onda/releases/download/v2/x.zip", false)
+    assert !onda_uf_allows(UF_TEST_ORIGINS, "https://github.com@greendale.edu/rselbach/onda/releases/download/v2/x.zip", false)
+    assert !onda_uf_allows(UF_TEST_ORIGINS, "https://github.com/rselbach/onda-evil/releases/download/v2/x.zip", false)
+    assert !onda_uf_allows(UF_TEST_ORIGINS, "https://github.com/rselbach/onda/releases/download/v2/%2e%2e/x.zip", false)
+    assert !onda_uf_allows(UF_TEST_ORIGINS, "https://github.com/rselbach/onda/releases/download/v3.2.0//Onda.zip", false)
+    assert onda_uf_allows(UF_TEST_ORIGINS, "https://objects.githubusercontent.com/github-production-release-asset/1", true)
+    assert onda_uf_allows(UF_TEST_ORIGINS, "https://release-assets.githubusercontent.com/github-production-release-asset/1", true)
+    assert !onda_uf_allows(UF_TEST_ORIGINS, "http://objects.githubusercontent.com/x", true)
+    assert !onda_uf_allows(UF_TEST_ORIGINS, "https://greendale.edu/x", true)
+    assert !onda_uf_allows(UF_TEST_ORIGINS, "https://user@objects.githubusercontent.com/x", true)
+    assert !onda_uf_allows(UF_TEST_ORIGINS, "https://objects.githubusercontent.com:8443/x", true)
+    assert !onda_uf_allows(UF_TEST_ORIGINS, "ftp://github.com/x", true)
+    assert !onda_uf_predicate(1, "https://greendale.edu/notes")
+    assert !onda_uf_predicate(1, "http://github.com/rselbach/onda/releases/tag/v2.0.0")
+    assert !onda_uf_predicate(1, "https://github.com:8443/rselbach/onda/releases/tag/v2.0.0")
+    assert !onda_uf_predicate(1, "https://user@github.com/rselbach/onda/releases/tag/v2.0.0")
+    assert !onda_uf_predicate(1, "https://github.com/rselbach/onda/releases/../../evil")
+    assert onda_uf_predicate(1, "https://github.com/rselbach/onda/releases/tag/v2.0.0")
+}
+
+test "os versions parse and order numerically" {
+    let out: [u32; 3] = [0u32; 3]
+    assert onda_uf_os_parse("26.10", mut out) && out[0] == 26 && out[1] == 10 && out[2] == 0
+    assert onda_uf_os_parse(" 26 ", mut out) && out[0] == 26 && out[1] == 0 && out[2] == 0
+    assert !onda_uf_os_parse("", mut out)
+    assert !onda_uf_os_parse("26.", mut out)
+    assert !onda_uf_os_parse("26.x", mut out)
+    assert !onda_uf_os_parse("1.2.3.4", mut out)
+    assert !onda_uf_os_parse("-1", mut out)
+    assert onda_uf_os_cmp(26, 10, 0, 26, 9, 0) == 1
+    assert onda_uf_os_cmp(26, 0, 0, 26, 0, 0) == 0
+    assert onda_uf_os_cmp(27, 0, 0, 26, 99, 99) == 1
+    assert onda_uf_os_cmp(26, 0, 0, 27, 0, 0) == -1
+}
+
+priv fn uf_decide_request(minimum_os: str, build: u64, replaceable: bool, os: str, arch: str) -> str {
+    let url = "https://github.com/rselbach/onda/releases/download/v2.0.0/Onda-2.0.0.app-zip"
+    let text = r##"{"release":"##
+    text.push(uf_release_json(minimum_os, url))
+    text.push(r##","install":{"build":"##)
+    std.text.push_u64(mut text, build)
+    text.push(r##","os_version":[26,0,0],"replaceable":"##)
+    text.push(if replaceable { "true" } else { "false" })
+    text.push(r##"},"os":""##)
+    text.push(os)
+    text.push(r##"","arch":""##)
+    text.push(arch)
+    text.push(r##""}"##)
+    text
+}
+
+test "decisions choose zip or dmg and enforce build and minimum os" {
+    let out: [u8; 4096] = [0u8; 4096]
+    let n = onda_uf_decide(uf_decide_request("26.0", 42, true, "macos", "arm64"), mut out)
+    assert uf_out_text(out, n) == "\"UpToDate\""
+    let n = onda_uf_decide(uf_decide_request("26.0", 41, true, "macos", "arm64"), mut out)
+    assert uf_out_text(out, n).starts_with("{\"Install\":{\"os\":\"macos\"")
+    let n = onda_uf_decide(uf_decide_request("26.0", 41, false, "macos", "arm64"), mut out)
+    assert uf_out_text(out, n).starts_with("{\"DownloadOnly\":{\"os\":\"macos\"")
+    let n = onda_uf_decide(uf_decide_request("27.1", 41, true, "macos", "arm64"), mut out)
+    assert uf_out_text(out, n) == "{\"RequiresNewerOs\":{\"minimum_os\":\"27.1\"}}"
+    let n = onda_uf_decide(uf_decide_request("26.0", 41, true, "linux", "x86_64"), mut out)
+    assert uf_out_text(out, n) == "\"UpToDate\""
+}
+
+test "hash, version, and updater preferences round trip" {
+    assert onda_uf_predicate(0, "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa")
+    assert !onda_uf_predicate(0, "ABABABABABABABABABABABABABABABABABABABABABABABABABABABABABABABAB")
+    assert !onda_uf_predicate(0, "aa")
+    assert uf_is_version("2.0.0-rc.1+build")
+    assert !uf_is_version("../2.0.0")
+    assert !uf_is_version("")
+    let out: [u8; 512] = [0u8; 512]
+    let n = onda_uf_prefs(0, r#"{"automatic_checks":false,"last_check":1700000000,"highest_build_seen":42}"#, "", mut out)
+    assert uf_out_text(out, n) == r#"{"automatic_checks":false,"last_check":1700000000,"highest_build_seen":42}"#
+    let n = onda_uf_prefs(0, r#"{"automatic_checks":true}"#, "", mut out)
+    assert uf_out_text(out, n) == r#"{"automatic_checks":true,"last_check":null,"highest_build_seen":0}"#
+    assert onda_uf_prefs(0, r#"{"automatic_checks":true,"highest_build_seen":null}"#, "", mut out) == 0
+    assert onda_uf_prefs(0, "Pierce", "", mut out) == 0
+    let n = onda_uf_prefs(1, r#"{"automatic_checks":true,"last_check":null,"highest_build_seen":42}"#, "", mut out)
+    assert uf_out_text(out, n) == "{\n  \"automatic_checks\": true,\n  \"last_check\": null,\n  \"highest_build_seen\": 42\n}"
+    let n = onda_uf_prefs(
+        2,
+        r#"{"automatic_checks":false,"last_check":100,"highest_build_seen":42}"#,
+        r#"{"automatic_checks":true,"last_check":200,"highest_build_seen":7}"#,
+        mut out,
+    )
+    assert uf_out_text(out, n) == r#"{"automatic_checks":false,"last_check":200,"highest_build_seen":42}"#
+    let n = onda_uf_prefs(
+        2,
+        r#"{"automatic_checks":true,"last_check":null,"highest_build_seen":0}"#,
+        r#"{"automatic_checks":true,"last_check":5,"highest_build_seen":3}"#,
+        mut out,
+    )
+    assert uf_out_text(out, n) == r#"{"automatic_checks":true,"last_check":5,"highest_build_seen":3}"#
+}

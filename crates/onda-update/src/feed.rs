@@ -108,7 +108,7 @@ impl Release {
 }
 
 /// Where feeds may send downloads and where downloads may redirect.
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, Serialize)]
 pub struct Origins {
     /// Every artifact URL must start with this.
     pub artifact_prefix: String,
@@ -138,39 +138,12 @@ impl Origins {
 
     /// `url` may be requested directly as an artifact.
     pub fn allows_artifact(&self, url: &str) -> bool {
-        let Ok(parsed) = Url::parse(url) else {
-            return false;
-        };
-        self.allows_scheme(&parsed)
-            && parsed.as_str() == url
-            && url.starts_with(&self.artifact_prefix)
-            && url.len() > self.artifact_prefix.len()
-            && parsed.username().is_empty()
-            && parsed.password().is_none()
-            && parsed.query().is_none()
-            && parsed.fragment().is_none()
-            && !url[self.artifact_prefix.len()..]
-                .split('/')
-                .any(|s| s.is_empty() || s == "..")
+        crate::blood::allows(self, url, false)
     }
 
     /// A redirect to `url` may be followed.
     pub fn allows_redirect(&self, url: &Url) -> bool {
-        self.allows_scheme(url)
-            && (!self.https_only || url.port().is_none())
-            && url.username().is_empty()
-            && url.password().is_none()
-            && url
-                .host_str()
-                .is_some_and(|host| self.redirect_hosts.iter().any(|allowed| allowed == host))
-    }
-
-    fn allows_scheme(&self, url: &Url) -> bool {
-        match url.scheme() {
-            "https" => true,
-            "http" => !self.https_only,
-            _ => false,
-        }
+        crate::blood::allows(self, url.as_str(), true)
     }
 }
 
@@ -272,106 +245,31 @@ pub fn open(feed: &[u8], key: &VerifyingKey, origins: &Origins) -> Result<Releas
         &Signature::from_bytes(&signature),
     )
     .map_err(|_| FeedError::BadSignature)?;
-    let release: Release =
-        serde_json::from_slice(&payload).map_err(|error| malformed(&error.to_string()))?;
-    check(&release, origins)?;
-    Ok(release)
+    crate::blood::check(&payload, origins)
 }
 
 fn signed_message(payload: &[u8]) -> Vec<u8> {
     [SIGNING_CONTEXT, payload].concat()
 }
 
-fn check(release: &Release, origins: &Origins) -> Result<(), FeedError> {
-    let identity = |why: String| Err(FeedError::WrongIdentity(why));
-    let malformed = |why: String| Err(FeedError::Malformed(why));
-    if release.schema != SCHEMA {
-        return identity(format!("schema {}", release.schema));
-    }
-    if release.app != crate::BUNDLE_ID {
-        return identity(format!("app {}", release.app));
-    }
-    if release.channel != CHANNEL {
-        return identity(format!("channel {}", release.channel));
-    }
-    if !is_version(&release.version) {
-        return malformed(format!("version {:?}", release.version));
-    }
-    if release.build == 0 {
-        return malformed("build 0".to_owned());
-    }
-    if let Some(notes) = &release.notes_url
-        && !valid_notes_url(notes)
-    {
-        return malformed(format!("notes URL {notes}"));
-    }
-    for artifact in &release.artifacts {
-        if !is_sha256(&artifact.sha256) {
-            return malformed(format!("SHA-256 of {}", artifact.url));
-        }
-        if artifact.size == 0 || artifact.size > MAX_ARTIFACT_BYTES {
-            return malformed(format!("size of {}", artifact.url));
-        }
-        if OsVersion::parse(&artifact.minimum_os).is_none() {
-            return malformed(format!("minimum OS {:?}", artifact.minimum_os));
-        }
-        if !origins.allows_artifact(&artifact.url) {
-            return malformed(format!("artifact URL {}", artifact.url));
-        }
-    }
-    Ok(())
-}
-
-fn valid_notes_url(notes: &str) -> bool {
-    let Ok(parsed) = Url::parse(notes) else {
-        return false;
-    };
-    let rest = parsed.path().strip_prefix("/rselbach/onda/");
-    parsed.scheme() == "https"
-        && parsed.username().is_empty()
-        && parsed.password().is_none()
-        && parsed.port().is_none()
-        && parsed.host_str() == Some("github.com")
-        && rest.is_some_and(|tail| !tail.is_empty())
-        && !notes
-            .split(['/', '?', '#'])
-            .any(|seg| seg == ".." || seg.eq_ignore_ascii_case("%2e%2e"))
-}
-
-/// A version is shown and compared with the bundle's for equality only;
-/// builds order releases. It names staging folders, so it must be a safe
-/// file name.
-fn is_version(text: &str) -> bool {
-    (1..=64).contains(&text.len())
-        && text.as_bytes()[0].is_ascii_digit()
-        && text
-            .bytes()
-            .all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'.' | b'-' | b'+'))
-}
-
 pub(crate) fn is_sha256(text: &str) -> bool {
-    text.len() == 64
-        && text
-            .bytes()
-            .all(|byte| byte.is_ascii_digit() || (b'a'..=b'f').contains(&byte))
+    crate::blood::predicate(0, text)
+}
+
+#[cfg(test)]
+fn valid_notes_url(notes: &str) -> bool {
+    crate::blood::predicate(1, notes)
 }
 
 /// A dotted OS version such as "26.0.1"; missing parts count as zero.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct OsVersion([u32; 3]);
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+pub struct OsVersion(pub(crate) [u32; 3]);
 
 impl OsVersion {
     /// Parses "26", "26.1", or "26.1.2".
     pub fn parse(text: &str) -> Option<Self> {
         let mut parts = [0; 3];
-        for (index, part) in text.trim().split('.').enumerate() {
-            let slot = parts.get_mut(index)?;
-            if part.is_empty() || !part.bytes().all(|byte| byte.is_ascii_digit()) {
-                return None;
-            }
-            *slot = part.parse().ok()?;
-        }
-        Some(Self(parts))
+        crate::blood::os_parse(text, &mut parts).then_some(Self(parts))
     }
 }
 
@@ -383,12 +281,12 @@ impl PartialOrd for OsVersion {
 
 impl Ord for OsVersion {
     fn cmp(&self, other: &Self) -> Ordering {
-        self.0.cmp(&other.0)
+        crate::blood::os_cmp(self.0, other.0).cmp(&0)
     }
 }
 
 /// The running install, as the update decision sees it.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct Install {
     /// `CFBundleVersion`.
     pub build: u64,
@@ -399,7 +297,7 @@ pub struct Install {
 }
 
 /// What to do about a verified release.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
 pub enum Decision {
     /// The release is not newer, or has nothing for this platform.
     UpToDate,
@@ -417,29 +315,14 @@ pub enum Decision {
 /// Decides what `release` means for `install`. Only a strictly higher build
 /// is an update, so a replayed older feed can never downgrade Onda.
 pub fn decide(release: &Release, install: &Install) -> Decision {
-    if release.build <= install.build {
-        return Decision::UpToDate;
-    }
-    let zip = release.artifact(crate::OS, crate::ARCH, KIND_APP_ZIP);
-    let dmg = release.artifact(crate::OS, crate::ARCH, KIND_DMG);
-    let chosen = match install.replaceable {
-        true => zip,
-        false => dmg.or(zip),
-    };
-    let Some(artifact) = chosen else {
+    let request = serde_json::json!({"release": release, "install": install, "os": crate::OS, "arch": crate::ARCH});
+    let Some(out) = serde_json::to_vec(&request)
+        .ok()
+        .and_then(|request| crate::blood::decide(&request))
+    else {
         return Decision::UpToDate;
     };
-    // checked by `open`
-    let minimum = OsVersion::parse(&artifact.minimum_os).unwrap_or(OsVersion([u32::MAX; 3]));
-    if minimum > install.os_version {
-        return Decision::RequiresNewerOs {
-            minimum_os: artifact.minimum_os.clone(),
-        };
-    }
-    match install.replaceable {
-        true => Decision::Install(artifact.clone()),
-        false => Decision::DownloadOnly(artifact.clone()),
-    }
+    serde_json::from_str(&out).unwrap_or(Decision::UpToDate)
 }
 
 #[cfg(test)]
