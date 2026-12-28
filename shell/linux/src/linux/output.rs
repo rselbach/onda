@@ -13,6 +13,7 @@ use ashpd::desktop::{
     remote_desktop::{DeviceType, KeyState, RemoteDesktop, SelectDevicesOptions},
 };
 use onda_app::ports::{CopyOutcome, Delivery, FieldText, InsertOutcome, Target, TextOutput};
+use onda_domain::joiner::FieldKind;
 use onda_settings::Settings;
 use tokio::sync::OwnedMutexGuard;
 
@@ -37,6 +38,7 @@ pub struct Output {
     requesting: AtomicBool,
     serial: Mutex<()>,
     settings: Arc<Settings>,
+    last_field_terminal: AtomicBool,
     pub held: Arc<HeldKeys>,
 }
 
@@ -64,6 +66,7 @@ impl Output {
             requesting: AtomicBool::default(),
             serial: Mutex::new(()),
             settings,
+            last_field_terminal: AtomicBool::new(false),
             held,
         }
     }
@@ -378,18 +381,23 @@ async fn open_grant(path: &Path) -> anyhow::Result<Grant> {
 
 impl TextOutput for Output {
     fn focused_target(&self) -> Option<Target> {
-        if process::wayland() {
-            return None;
-        }
         target::focused().unwrap_or_else(|error| {
             tracing::debug!(%error, "focused application unreadable");
             None
         })
     }
     fn field_text(&self, target: Option<&Target>) -> Option<FieldText> {
-        field::read(target.map(|target| target.process_id))
+        let field = field::read(target.map(|target| target.process_id));
+        self.last_field_terminal.store(
+            field
+                .as_ref()
+                .is_some_and(|field| field.kind == FieldKind::Terminal),
+            Ordering::Release,
+        );
+        field
     }
     fn insert(&self, text: &str, target: Option<&Target>, delivery: &Delivery) -> InsertOutcome {
+        let field_terminal = self.last_field_terminal.swap(false, Ordering::AcqRel);
         let Some(keyboard) = self.keyboard(delivery) else {
             return InsertOutcome::Cancelled;
         };
@@ -424,7 +432,16 @@ impl TextOutput for Output {
         if target.is_some_and(target::left) {
             return InsertOutcome::TargetLeft;
         }
-        match self.press(keyboard, self.settings.terminal_paste_shortcut(), &paste) {
+        let terminal_paste = self.settings.terminal_paste_shortcut()
+            || field_terminal
+            || target.map(target::is_terminal).unwrap_or_else(|| {
+                target::focused()
+                    .ok()
+                    .flatten()
+                    .as_ref()
+                    .is_some_and(target::is_terminal)
+            });
+        match self.press(keyboard, terminal_paste, &paste) {
             Ok(true) => {
                 if paste.can_restore() {
                     std::thread::sleep(Duration::from_millis(500));
