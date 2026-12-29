@@ -260,7 +260,7 @@ mod tests {
     fn model_order_and_recommendation() {
         let cases: &[(&str, &[ModelId])] = &[
             ("auto", &[SYS, ULTRA, V2, UNIFIED, COHERE]),
-            ("en", &[V2, ULTRA, UNIFIED, COHERE, SYS]),
+            ("en", &[UNIFIED, V2, ULTRA, COHERE, SYS]),
             ("de", &[ULTRA, COHERE, SYS]),
             ("pt", &[ULTRA, COHERE, SYS]),
             ("ru", &[ULTRA, SYS]),
@@ -573,7 +573,7 @@ mod tests {
     #[test]
     fn default_model_lang_6() {
         let mac = with_system();
-        assert_eq!(default_model(&mac, lang("en")), V2);
+        assert_eq!(default_model(&mac, lang("en")), UNIFIED);
         assert_eq!(default_model(&mac, lang("auto")), SYS);
         assert_eq!(default_model(&mac, lang("hi")), SYS);
         assert_eq!(default_model(&mac, lang("ko")), COHERE);
@@ -628,12 +628,12 @@ mod tests {
                 Some(Supported),
             ),
             case(
-                "english on japanese recommends v2",
+                "english on japanese recommends unified",
                 "en",
                 JA,
                 pt,
                 Some(Unsupported {
-                    recommended: Some(V2),
+                    recommended: Some(UNIFIED),
                 }),
             ),
             case(

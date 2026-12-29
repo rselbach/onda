@@ -175,19 +175,17 @@ priv fn preview(text: str) -> str {
 }
 
 priv fn meter(mut v: ui.View<Msg>, s: State) {
+    if s.overlay is .Some(o) && o.content.levels is .Some(levels) {
+        pulse_meter(mut v, s.pulse, levels, o.trailing)
+        return
+    }
     v.col("meter", ui.Box { gap: 8.0, pad: ui.Insets.xy(18.0, 12.0), h: .Fill, justify: .Center, style: v.style(surface(plum(), 18.0)) }) { mut v =>
         if s.overlay is .Some(o) {
             let c = o.content
             if c.title is .Some(t) { label(mut v, t, 15.0, coral(), 2) }
             note(mut v, "detail", c.message, cream())
-            if c.text is .Some(t) { label(mut v, preview(t), 13.0, cream()) }
             if c.preview is .Some(t) { label(mut v, preview(t), 13.0, muted()) }
             v.row("signal", row()) { mut v =>
-                if c.levels is .Some(levels) {
-                    v.canvas("bars", ui.Size { w: 248.0, h: 32.0 }) { mut ctx, _time =>
-                        for i in 0..50 { stroke(mut ctx, 2.0 + 5.0 * i.to_f32(), 16.0, amplitude(levels, i), 2.8, coral()) }
-                    }
-                }
                 if c.label is .Some(t) { label(mut v, t, 15.0, cream(), 2) }
                 space(mut v)
                 if o.trailing is .Some(t) {

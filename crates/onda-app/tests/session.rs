@@ -1815,7 +1815,7 @@ async fn preview_harness() -> Harness {
 }
 
 #[tokio::test(start_paused = true)]
-async fn asr_15_preview_decodes_the_whole_prefix_every_300_ms() {
+async fn asr_15_preview_decodes_the_whole_prefix_every_160_ms() {
     let h = preview_harness().await;
     *lock(&h.script.preview_text) = "troy and abed".to_owned();
     h.audio.starts_with(loud(280_000));
@@ -1824,19 +1824,22 @@ async fn asr_15_preview_decodes_the_whole_prefix_every_300_ms() {
     assert_eq!(h.previews(), vec!["troy and abed"]);
     assert!(h.script.calls().contains(&EngineCall::Preview(280_000)));
     h.audio.push(loud(1_600));
-    sleep(300).await;
-    let previews: Vec<_> = h
-        .script
-        .calls()
-        .into_iter()
-        .filter(|c| matches!(c, EngineCall::Preview(_)))
-        .collect();
+    let previews = || {
+        h.script
+            .calls()
+            .into_iter()
+            .filter(|c| matches!(c, EngineCall::Preview(_)))
+            .collect::<Vec<_>>()
+    };
+    sleep(140).await;
+    assert_eq!(previews().len(), 1);
+    sleep(30).await;
     assert_eq!(
-        previews,
+        previews(),
         vec![EngineCall::Preview(280_000), EngineCall::Preview(281_600)]
     );
-    sleep(300).await;
-    assert_eq!(previews.len(), 2, "no new audio: tick skipped (ASR-16)");
+    sleep(160).await;
+    assert_eq!(previews().len(), 2, "no new audio: tick skipped (ASR-16)");
     let resets = h
         .script
         .calls()
@@ -1848,15 +1851,15 @@ async fn asr_15_preview_decodes_the_whole_prefix_every_300_ms() {
 }
 
 #[tokio::test(start_paused = true)]
-async fn asr_16_preview_waits_for_half_a_second_of_audio() {
+async fn asr_16_preview_starts_with_one_chunk_of_audio() {
     let h = preview_harness().await;
     *lock(&h.script.preview_text) = "troy".to_owned();
-    h.audio.starts_with(loud(4_000));
+    h.audio.starts_with(loud(2_559));
     h.tap();
-    sleep(1_000).await;
+    sleep(1).await;
     assert!(h.previews().is_empty());
-    h.audio.push(loud(4_000));
-    sleep(300).await;
+    h.audio.push(loud(1));
+    sleep(170).await;
     assert_eq!(h.previews(), vec!["troy"]);
     h.app.cancel_dictation();
 }

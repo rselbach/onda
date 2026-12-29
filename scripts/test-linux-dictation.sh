@@ -542,8 +542,8 @@ ${menu_tail}"
   printf 'Greendale clipboard' | xclip -selection clipboard -in
   "${binary}" --start
   wait_until 'the recording overlay' overlay_shown
-  # the cancel button, in the 420x106 Blood overlay's own coordinates
-  xdotool mousemove --window "$(overlay_window)" 368 53 click 1
+  # Cancel in the compact pill, before any speech reaches the microphone.
+  xdotool mousemove --window "$(overlay_window)" 258 84 click 1
   wait_until 'the cancel button to end the recording' overlay_hidden
   wait_ready
   [[ "$(xdotool getwindowfocus)" == "${target_window}" ]]

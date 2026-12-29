@@ -385,6 +385,14 @@ mod tests {
                 want: Current(ParakeetUnified),
             },
             Case {
+                name: "existing English selection survives the change of default",
+                system: true,
+                stored: "parakeet-tdt-v2",
+                default_language: "en",
+                on_disk: vec![ParakeetTdtV2, ParakeetUnified],
+                want: Current(ParakeetTdtV2),
+            },
+            Case {
                 name: "removed id maps to its replacement, which needs a download",
                 system: true,
                 stored: "parakeet-tdt-v3",
@@ -422,7 +430,7 @@ mod tests {
                 stored: "totally-unknown-model",
                 default_language: "en",
                 on_disk: vec![],
-                want: NeedsDownload(migration("totally-unknown-model", ParakeetTdtV2)),
+                want: NeedsDownload(migration("totally-unknown-model", ParakeetUnified)),
             },
             Case {
                 name: "unknown id with built-in recommendation switches silently",
@@ -872,7 +880,7 @@ mod tests {
                 stored: "greendale-human-being",
                 default_language: "en",
                 want: LoadTarget {
-                    model: ParakeetTdtV2,
+                    model: ParakeetUnified,
                     save_selection: true,
                 },
             },

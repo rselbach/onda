@@ -70,7 +70,7 @@ priv fn route_order(auto: bool, greek: bool) -> [u8; 6] {
         [SYSTEM, ULTRA, ENGLISH, UNIFIED, COHERE, 0]
     } else if greek {
         [COHERE, ENGLISH, ULTRA, JAPANESE, UNIFIED, SYSTEM]
-    } else { [ENGLISH, ULTRA, JAPANESE, UNIFIED, COHERE, SYSTEM] }
+    } else { [UNIFIED, ENGLISH, ULTRA, JAPANESE, COHERE, SYSTEM] }
 }
 
 @export("onda_model_routes")

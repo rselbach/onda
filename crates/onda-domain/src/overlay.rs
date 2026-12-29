@@ -308,7 +308,7 @@ pub enum OverlayContent {
         /// Hint line.
         message: &'static str,
     },
-    /// Up to two lines of preview above a short waveform (OVL-9).
+    /// Up to two lines of preview beside the waveform (OVL-9).
     Preview {
         /// Preview text.
         text: String,

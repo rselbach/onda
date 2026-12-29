@@ -3,32 +3,28 @@
 
 use std::time::Duration;
 
-#[cfg(test)]
 use crate::pre_roll::SAMPLE_RATE;
 use crate::types::MonoTime;
 
-/// Sleep between preview ticks. A tick decodes first and sleeps afterwards,
-/// so the first preview is not delayed a whole tick (ASR-15).
-pub const PREVIEW_INTERVAL: Duration = Duration::from_millis(300);
+/// Samples in one 80 ms Unified encoder frame at 16 kHz.
+pub const UNIFIED_FRAME_SAMPLES: usize = 1_280;
+/// Past frames retained for context across pauses.
+pub const UNIFIED_LEFT_CONTEXT_FRAMES: usize = 20;
+/// New frames decoded at each step.
+pub const UNIFIED_CHUNK_FRAMES: usize = 2;
+/// Future frames used to resolve the end of a chunk.
+pub const UNIFIED_LOOKAHEAD_FRAMES: usize = 2;
 
-/// Fewest captured samples worth a preview decode: 0.5 s (ASR-16).
-pub const PREVIEW_MIN_SAMPLES: usize = 8_000;
+/// Start the stream with one chunk, before the first look-ahead is ready.
+pub const PREVIEW_MIN_SAMPLES: usize = UNIFIED_CHUNK_FRAMES * UNIFIED_FRAME_SAMPLES;
+
+/// Time between preview starts, including decode time (ASR-15).
+pub const PREVIEW_INTERVAL: Duration =
+    Duration::from_millis((PREVIEW_MIN_SAMPLES * 1_000 / SAMPLE_RATE) as u64);
 
 /// How long the final decode waits for an in-flight preview decode before
 /// cancelling it (DICT-13).
 pub const PREVIEW_STOP_WAIT: Duration = Duration::from_secs(5);
-
-/// Parakeet Unified encoder frame: 80 ms of 16 kHz audio (ASR-17).
-pub const UNIFIED_FRAME_SAMPLES: usize = 1_280;
-
-/// Parakeet Unified left context in encoder frames: 5.6 s (ASR-17).
-pub const UNIFIED_LEFT_CONTEXT_FRAMES: usize = 70;
-
-/// Parakeet Unified chunk in encoder frames: 0.56 s (ASR-17).
-pub const UNIFIED_CHUNK_FRAMES: usize = 7;
-
-/// Parakeet Unified look-ahead in encoder frames: 0.56 s (ASR-17).
-pub const UNIFIED_LOOKAHEAD_FRAMES: usize = 7;
 
 /// Whether to start a preview decode on this tick.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -257,13 +253,13 @@ mod tests {
         use TickDecision::*;
         let cases = [
             Case {
-                name: "under 8,000 samples skips",
-                ticks: vec![(7_999, None)],
+                name: "less than one chunk skips",
+                ticks: vec![(PREVIEW_MIN_SAMPLES - 1, None)],
                 want: vec![SkipTooShort],
             },
             Case {
-                name: "8,000 samples decodes",
-                ticks: vec![(8_000, None)],
+                name: "one chunk decodes",
+                ticks: vec![(PREVIEW_MIN_SAMPLES, None)],
                 want: vec![Decode],
             },
             Case {
@@ -707,23 +703,7 @@ mod tests {
 
     #[test]
     fn unified_window_constants_asr_17() {
-        let frame_ms = UNIFIED_FRAME_SAMPLES * 1_000 / SAMPLE_RATE;
-        let cases = [
-            ("frame is 80 ms", frame_ms, 80),
-            (
-                "left context is 5.6 s",
-                UNIFIED_LEFT_CONTEXT_FRAMES * frame_ms,
-                5_600,
-            ),
-            ("chunk is 0.56 s", UNIFIED_CHUNK_FRAMES * frame_ms, 560),
-            (
-                "look-ahead is 0.56 s",
-                UNIFIED_LOOKAHEAD_FRAMES * frame_ms,
-                560,
-            ),
-        ];
-        for (name, got, want) in cases {
-            assert_eq!(got, want, "{name}");
-        }
+        assert_eq!(PREVIEW_MIN_SAMPLES, 2_560);
+        assert_eq!(PREVIEW_INTERVAL, Duration::from_millis(160));
     }
 }

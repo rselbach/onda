@@ -154,9 +154,8 @@ and Cohere Transcribe 2 Nano through transcribe.cpp. Inference on Linux uses
 the CPU. GPU inference is not enabled in this shell.
 
 Parakeet Unified shows your words in the recording overlay while you speak.
-The preview needs at least 4 CPU cores on the CPU backend: it costs a little
-over 2 CPU-seconds for each second of speech, so two cores fall behind the
-speaker. The text trails your voice by 1 to 3 seconds. The typed transcript is
+The preview needs at least 4 CPU cores on the CPU backend. It processes
+160 ms chunks with 160 ms of look-ahead. The typed transcript is
 the same with or without the preview. Parakeet TDT v2, Ultra, Japanese, and
 Cohere Transcribe 2 Nano have no live preview because transcribe.cpp cannot
 stream them.

@@ -1,13 +1,12 @@
 # Recording and download overlays
 
-Floating, non-activating panels at the bottom center of the screen with the
-pointer: 400x104 during a session, 400x72 for model downloads and loads.
+The recording pill grows inside a transparent 420x106 window at the bottom
+center of the screen with the pointer. Downloads use the same window.
 
 ## Sub-features
 
-- `ovl-waveform`: level meter, target app icon, clock, cancel button
-  (OVL-6..8).
-- `ovl-preview`: live preview text above a small waveform (OVL-9).
+- `ovl-waveform`: five coral bars, clock and cancel button (OVL-6..8).
+- `ovl-preview`: two lines roll upward beside the waveform (OVL-9).
 - `ovl-processing`: "Transcribing..." sweep after stop (OVL-10).
 - `ovl-silent-mic`: "No sound from <device>" warning.
 - `ovl-notice`: 4 s red-triangle notice, e.g. "Still Transcribing" (OVL-12..14).
@@ -22,17 +21,20 @@ session (for example right after launch with a fresh binary).
 
 ## Driving it with verify-onda
 
-- Recording and preview: run the hold recipe from
-  [dictation-hotkeys.md](./dictation-hotkeys.md) and take
-  `screenshot RUN_ID overlay-recording --window overlay` 2-4 s into speech.
-  The preview text must match the spoken words so far.
+- Recording and preview: launch with `--model parakeet-unified` and use the
+  hold recipe from [dictation-hotkeys.md](./dictation-hotkeys.md). Allow
+  enough time to speak several sentences about Greendale. Take
+  `screenshot RUN_ID overlay-recording --window overlay` before speech and
+  twice as the text wraps. Check that the newest words are visible without
+  ellipses, the preceding line dims and the bottom edge stays put.
 - Processing: take a second overlay screenshot right after the hotkey is
   released (within about 300 ms; parakeet is fast, so this is timing-luck;
   long dictations of 20 s or more widen the window).
 - Cancel button: during a Toggle session, `verify-onda windows RUN_ID`
-  lists the overlay (layer 3, 400x104) with its global `x`/`y` in points.
-  The circled X sits at about `x+378, y+52`; `verify-onda click RUN_ID X Y`
-  there ends the session with no text and no history entry.
+  lists the overlay (layer 3) with its global `x`/`y` in points. The circled
+  X is at `x+258, y+84` before speech, `x+394, y+84` with one line and
+  `x+394, y+73` with two. Check the current state before using
+  `verify-onda click RUN_ID X Y`. Expect no text or history entry.
 - Focus: after the dictation, `textedit RUN_ID read` proves the text reached
   TextEdit, so the overlay did not take focus.
 - Download overlay: launch with a fresh build (`launch` without `--reuse`
@@ -44,21 +46,12 @@ session (for example right after launch with a fresh binary).
 - The overlay is on screen only during a session or load; `screenshot`
   retries for 3 s and then lists the PID's windows on stderr.
 - It follows the pointer's screen. Leave the pointer on the main display.
-- Fade-in is 0.2 s; a screenshot right at start can be translucent.
+- Only Parakeet Unified provides live previews. CPU inference needs at
+  least four CPUs for preview. Other models keep the compact pill.
 
 ## On Linux
 
-In a run the overlay is the X11 window `Onda Dictation`, 420x106, at the
-bottom center of the display. The same window shows a model download or
-load.
-
-What differs:
-
-- `ovl-preview` needs Parakeet Unified and four CPUs. The other models
-  transcribe only after the recording ends. Speech says which case applies,
-  for example "Live preview works with Parakeet Unified."
-- `ovl-waveform` shows the waveform, the target's icon, the clock, and the
-  cancel button.
+In a run the overlay is the X11 window `Onda Dictation`.
 
 Driving it:
 
@@ -68,11 +61,10 @@ Driving it:
   right after the stop for the transcribing state.
 - Preview: `launch RUN_ID --model parakeet-unified`, `ctl RUN_ID start`,
   `say RUN_ID &`, and a screenshot 7 s into the recording. The overlay
-  shows the words so far above the waveform, and `log RUN_ID` has
+  shows the words so far beside the waveform, and `log RUN_ID` has
   `preview decode` lines with `chars=` above zero.
-- Cancel button: `windows RUN_ID` gives the overlay's `x` and `y`. The
-  button is at `x+368, y+53`, and `click RUN_ID X Y` there ends the session
-  with no text and no history row.
+- Cancel button: use `windows RUN_ID` and the same offsets as on macOS.
+  Verify that `click RUN_ID X Y` ends the session without text or history.
 - Focus: `target RUN_ID read` after a dictation proves the text reached the
   target, so the overlay took no focus.
 - Download overlay: open Speech with a sidebar `click` and click

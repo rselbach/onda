@@ -523,7 +523,7 @@ find_window() {
         fi
         ;;
       overlay)
-        # recording 400x104 or download 400x72, floating level
+        # Recording and downloads share the floating surface.
         if ((layer == 3 && height <= 120)) && [[ "${alpha}" != "0.00" ]]; then
           printf '%s\n' "${id}"
           return

@@ -228,7 +228,7 @@ async fn onb_1_to_10_first_run_from_welcome_to_finish_setup() {
         settings_log(&h, ""),
         vec![
             "settings:Language(Specific(Language(10)))".to_owned(),
-            "settings:SelectedModel(ParakeetTdtV2)".to_owned(),
+            "settings:SelectedModel(ParakeetUnified)".to_owned(),
         ]
     );
     h.app.onboarding_select_language(en());
@@ -238,15 +238,15 @@ async fn onb_1_to_10_first_run_from_welcome_to_finish_setup() {
     // ONB-5: leaving Language starts the recommended download
     h.app.onboarding_continue();
     sleep(1).await;
-    assert_eq!(h.log.with("download:"), vec!["download:parakeet-tdt-v2"]);
+    assert_eq!(h.log.with("download:"), vec!["download:parakeet-unified"]);
     h.app
-        .download_event(download(V2, DownloadUpdateKind::Progress(0.42)));
+        .download_event(download(UNIFIED, DownloadUpdateKind::Progress(0.42)));
     sleep(1).await;
     let view = onboarding(&h);
     assert_eq!(view.step, OnboardingStep::Permissions);
     assert_eq!(
         view.download.map(|d| (d.progress, d.label)),
-        Some((0.42, "Downloading Parakeet TDT v2... 42%".to_owned()))
+        Some((0.42, "Downloading Parakeet Unified... 42%".to_owned()))
     );
     assert_eq!(
         view.hint.as_deref(),
@@ -292,12 +292,15 @@ async fn onb_1_to_10_first_run_from_welcome_to_finish_setup() {
     );
     assert!(onboarding(&h).download.is_some());
 
-    lock(&h.models.downloaded).push(V2);
+    lock(&h.models.downloaded).push(UNIFIED);
     h.app
-        .download_event(download(V2, DownloadUpdateKind::Finished));
+        .download_event(download(UNIFIED, DownloadUpdateKind::Finished));
     sleep(10).await;
     assert_eq!(onboarding(&h).download, None);
-    assert!(h.script.calls().contains(&EngineCall::Load(V2)), "ASR-9");
+    assert!(
+        h.script.calls().contains(&EngineCall::Load(UNIFIED)),
+        "ASR-9"
+    );
 
     h.app.onboarding_continue();
     sleep(1).await;
@@ -650,7 +653,7 @@ async fn onb_2_onboarding_rereads_permissions_every_second() {
 
 fn migrated(s: &mut onda_app::seams::Settings) {
     s.stored_model = "whisper-greendale".to_owned();
-    s.selected_model = V2;
+    s.selected_model = UNIFIED;
     s.language = LanguageSetting::Auto;
 }
 
@@ -671,7 +674,7 @@ async fn dl_14_not_now_declines_and_loads_the_fallback() {
         .expect("the notice");
     assert_eq!(notice.title, "Onda was updated");
     assert!(
-        notice.body.contains("**Parakeet TDT v2**"),
+        notice.body.contains("**Parakeet Unified**"),
         "{}",
         notice.body
     );
@@ -683,8 +686,8 @@ async fn dl_14_not_now_declines_and_loads_the_fallback() {
     assert_eq!(
         settings_log(&h, ""),
         vec![
-            "settings:LastNoticeKey(\"whisper-greendale->parakeet-tdt-v2\")",
-            "settings:DeclinedNoticeKey(\"whisper-greendale->parakeet-tdt-v2\")",
+            "settings:LastNoticeKey(\"whisper-greendale->parakeet-unified\")",
+            "settings:DeclinedNoticeKey(\"whisper-greendale->parakeet-unified\")",
         ]
     );
     assert_eq!(h.count(|e| matches!(e, Event::CloseUpdateNotice)), 1);
@@ -696,8 +699,8 @@ async fn dl_14_not_now_declines_and_loads_the_fallback() {
 async fn dl_14_the_declined_state_persists_across_launches() {
     let h = Harness::unstarted(|s| {
         migrated(s);
-        s.last_notice_key = "whisper-greendale->parakeet-tdt-v2".to_owned();
-        s.declined_notice_key = "whisper-greendale->parakeet-tdt-v2".to_owned();
+        s.last_notice_key = "whisper-greendale->parakeet-unified".to_owned();
+        s.declined_notice_key = "whisper-greendale->parakeet-unified".to_owned();
     });
     *lock(&h.models.downloaded) = vec![ULTRA];
     h.app.ui_ready();
@@ -706,7 +709,7 @@ async fn dl_14_the_declined_state_persists_across_launches() {
     assert_eq!(h.script.calls(), vec![EngineCall::Load(ULTRA)]);
 
     // any download start ends the declined state
-    h.app.download_and_use(UNIFIED);
+    h.app.download_and_use(V2);
     sleep(10).await;
     assert_eq!(
         settings_log(&h, "DeclinedNoticeKey"),
@@ -718,8 +721,8 @@ async fn dl_14_the_declined_state_persists_across_launches() {
 async fn dl_14_declined_without_a_fallback_opens_speech_and_says_not_downloaded() {
     let h = Harness::unstarted(|s| {
         migrated(s);
-        s.declined_notice_key = "whisper-greendale->parakeet-tdt-v2".to_owned();
-        s.last_notice_key = "whisper-greendale->parakeet-tdt-v2".to_owned();
+        s.declined_notice_key = "whisper-greendale->parakeet-unified".to_owned();
+        s.last_notice_key = "whisper-greendale->parakeet-unified".to_owned();
     });
     lock(&h.models.downloaded).clear();
     h.app.ui_ready();
@@ -748,7 +751,7 @@ async fn dl_14_download_and_choose_another() {
         Case {
             name: "download selects the replacement and downloads it",
             choice: NoticeChoice::Download,
-            want_downloads: vec!["download:parakeet-tdt-v2"],
+            want_downloads: vec!["download:parakeet-unified"],
             want_sections: Vec::new(),
             want_selected: true,
         },
@@ -770,7 +773,7 @@ async fn dl_14_download_and_choose_another() {
         assert_eq!(h.log.with("download:"), tc.want_downloads, "{}", tc.name);
         assert_eq!(opened_sections(&h), tc.want_sections, "{}", tc.name);
         assert_eq!(
-            settings_log(&h, "SelectedModel") == vec!["settings:SelectedModel(ParakeetTdtV2)"],
+            settings_log(&h, "SelectedModel") == vec!["settings:SelectedModel(ParakeetUnified)"],
             tc.want_selected,
             "{}",
             tc.name
@@ -1317,8 +1320,8 @@ async fn dl_11_redownload_replaces_the_files_then_loads() {
 async fn dl_11_redownloading_and_deleting_a_fallback_override_model() {
     let h = Harness::unstarted(|s| {
         migrated(s);
-        s.last_notice_key = "whisper-greendale->parakeet-tdt-v2".to_owned();
-        s.declined_notice_key = "whisper-greendale->parakeet-tdt-v2".to_owned();
+        s.last_notice_key = "whisper-greendale->parakeet-unified".to_owned();
+        s.declined_notice_key = "whisper-greendale->parakeet-unified".to_owned();
     });
     *lock(&h.models.downloaded) = vec![ULTRA];
     h.script.fail_load.store(true, Ordering::SeqCst);
@@ -4028,9 +4031,15 @@ async fn app_1_onboarding_switch_during_download_wait_loads_chosen_model() {
 
 #[tokio::test(start_paused = true)]
 async fn app_2_switching_back_to_resident_model_after_failed_download_restores_ready() {
-    let h = Harness::new().await;
+    let h = Harness::unstarted(|s| {
+        s.selected_model = UNIFIED;
+        s.stored_model = UNIFIED.as_str().to_owned();
+    });
+    *lock(&h.models.downloaded) = vec![UNIFIED];
+    h.app.ui_ready();
+    sleep(10).await;
     assert_eq!(h.tray().icon, TrayIcon::Ready);
-    assert_eq!(h.script.calls(), vec![EngineCall::Load(V2)]);
+    assert_eq!(h.script.calls(), vec![EngineCall::Load(UNIFIED)]);
 
     h.app.run_setup_again();
     sleep(1).await;

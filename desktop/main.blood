@@ -47,6 +47,7 @@ priv struct State {
     wizard: Option<Wizard> = .None
     notice: Option<Notice> = .None
     overlay: Option<Overlay> = .None
+    pulse: Pulse = Pulse {}
     meter_supported: bool = true
     download: str = ""
     percent: Option<f64> = .None
@@ -266,10 +267,10 @@ priv fn standard(w: f32, h: f32, min_w: f32, min_h: f32, visible: bool) -> ui.ap
 }
 
 priv fn meter_spec(origin: Option<ui.app.Point>) -> ui.app.WindowSpec {
-    // A non-activating panel can still take keyboard focus on macOS.
-    // Keep the target field key while the transcript is delivered.
+    // A transparent, non-key surface lets the pill grow without moving
+    // the native window or taking focus from the dictation target.
     ui.app.WindowSpec {
-        kind: .FloatingPanel { size: ui.app.Size.new(420.0, 106.0), origin, focus: .NoKey }
+        kind: .OverlayHud { size: ui.app.Size.new(METER_WIDTH, 106.0), origin, level: .Floating }
     }
 }
 
@@ -354,7 +355,10 @@ pub fn run(address: u64) -> i32 {
                 }
                 changed = true
             }
-            if changed { runner.invalidate_all() }
+            if changed {
+                sync_pulse(mut s, runner.window_handle(.Main))
+                runner.invalidate_all()
+            }
             for request in s.pending { exchange(address, std.json.encode(request)) }
             s.pending.clear()
             if s.quit { break }
@@ -369,7 +373,7 @@ pub fn run(address: u64) -> i32 {
                         let m = slot[0u64]
                         let vis = m.visible_rect()
                         if vis.w > 0.0 && vis.h > 0.0 {
-                            let raw_x = vis.x + (vis.w - 420.0) / 2.0
+                            let raw_x = vis.x + (vis.w - METER_WIDTH) / 2.0
                             let x = if raw_x < vis.x { vis.x } else { raw_x }
                             let raw_y = if m.top_left_origin() {
                                 vis.y + vis.h - 106.0 - 32.0
@@ -539,10 +543,14 @@ test "Blood draws a main window and starts and closes the floating meter" {
         assert r.next(mut s, windows, draw, update)
         assert r.window_handle(.Main) != 0
         s.receive(r#"{"kind":"OverlayChanged","data":{"visible":true,"content":{"kind":"Preview","text":"Troy and Abed","levels":[0.05]}}}"#)?
+        sync_pulse(mut s, r.window_handle(.Main))
+        assert s.pulse.text == "Troy and Abed"
         r.invalidate_all()
         assert r.next(mut s, windows, draw, update)
         assert r.window_handle(.Meter) != 0
         s.receive(r#"{"kind":"OverlayChanged","data":{"visible":false,"content":{"kind":"Hidden"}}}"#)?
+        sync_pulse(mut s, r.window_handle(.Main))
+        assert s.pulse.text.is_empty() && s.pulse.starts.is_empty()
         r.invalidate_all()
         assert r.next(mut s, windows, draw, update)
         assert r.window_handle(.Meter) == 0

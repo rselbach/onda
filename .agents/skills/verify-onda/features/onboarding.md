@@ -30,7 +30,7 @@ First launch, or Getting Started > "Run Setup Again".
 
 ## Driving it with verify-onda
 
-1. Use `launch RUN_ID --fresh --model parakeet-tdt-v2` for offline English
+1. Use `launch RUN_ID --fresh --model parakeet-unified` for offline English
    setup or `launch RUN_ID --fresh` to check download progress. Continue
    from Language and verify that Permissions opens directly.
 2. `sleep 2`, `screenshot RUN_ID onboarding-welcome --window onboarding`,
@@ -55,9 +55,9 @@ First launch, or Getting Started > "Run Setup Again".
 - Permissions show as granted: TCC grants belong to the real bundle id.
   The denied and never-asked paths cannot be produced without changing the
   user's grants; do not reset them (`tccutil`) without explicit permission.
-- The Language step changes `selectedModel` to the language's
-  recommendation; a non-English choice may want a model that is not cloned
-  (`--model parakeet-ultra`, `parakeet-ja`, `parakeet-unified`).
+- Picking English should select `parakeet-unified`. To verify the selection
+  independently of the staged model, pick another language first, then
+  English. Check `selectedModel` before continuing.
 - The Hotkey step saves and re-registers immediately; picking a lone
   modifier changes which `verify-onda hotkey` gesture works.
 
@@ -68,7 +68,7 @@ Wayland paste access. Otherwise Language leads directly to Hotkey.
 
 Driving it:
 
-1. `launch RUN_ID --fresh --model parakeet-tdt-v2`. Skip `wait-ready`.
+1. `launch RUN_ID --fresh --model parakeet-unified`. Skip `wait-ready`.
 2. `status RUN_ID` reads `Onda, finish setup to dictate` with the icon
    `dialog-warning-symbolic`, and `menu RUN_ID list` starts with
    `[Finish Setup to Dictate]`.

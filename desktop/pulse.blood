@@ -1,0 +1,240 @@
+namespace onda
+
+// Keep line starts in the preview, never in the text sent to the target.
+// The engine can replace its last few words on any update.
+priv struct Pulse {
+    text: str = ""
+    starts: Vec<u64> = []
+    fresh: u64 = 0
+    revision: u64 = 0
+    warning: bool = false
+}
+
+priv fn sync_pulse(mut s: State, host: u64) needs { ui.WindowHost } {
+    if s.meter_supported && s.overlay is .Some(o) && o.content.levels is .Some(_) {
+        let warning = if o.trailing is .Some(t) && t.clock is .Some(c) { c.warning } else { false }
+        if o.content.text is .Some(text) {
+            s.pulse.reflow(text, warning) { run =>
+                ui.WindowHost.measure_text(host, run, 15.0, ui.FACE_MEDIUM.to_u64(), "")
+            }
+        } else {
+            s.pulse = Pulse { warning }
+        }
+    } else {
+        s.pulse = Pulse {}
+    }
+}
+
+priv const METER_WIDTH: f32 = 420.0
+// Side padding, waveform, three gaps, and the cancel button.
+priv const PULSE_CHROME: f32 = 28.0 + 23.0 + 3.0 * 11.0 + 24.0
+
+priv fn clock_width(warning: bool) -> f32 {
+    if warning { 100.0 } else { 40.0 }
+}
+
+priv fn Pulse.reflow(mut p: Pulse, text: str, warning: bool, measure: |view str| -> f32) {
+    if text == p.text && warning == p.warning { return }
+    // Restart at a word boundary, including the preceding line when a
+    // correction could pull its next word back onto it.
+    let shared: u64 = 0
+    while shared < text.len() && shared < p.text.len() && text.byte(shared) == p.text.byte(shared) {
+        shared += 1
+    }
+    if shared == text.len() || text.byte(shared) != ' ' ||
+        (shared < p.text.len() && p.text.byte(shared) != ' ') {
+        while shared > 0 && text.byte(shared - 1) != ' ' { shared -= 1 }
+        if shared > 0 { shared -= 1 }
+    }
+    p.fresh = shared
+    p.revision += 1
+    if warning != p.warning { p.starts.clear() }
+    p.warning = warning
+    p.text = text.clone()
+    while p.starts.len() > 0 && p.starts[p.starts.len() - 1] >= shared {
+        p.starts.truncate(p.starts.len() - 1)
+    }
+    let start = p.starts.pop() ?? 0
+    // Allow one point of rounding for each separately painted text run.
+    let width = METER_WIDTH - PULSE_CHROME - clock_width(warning) - 2.0
+    while start < text.len() {
+        if text.byte(start) == ' ' || text.byte(start) == '\n' {
+            start += 1
+            continue
+        }
+        p.starts.push(start)
+        let end = start
+        while end < text.len() {
+            let word = end
+            while word < text.len() && text.byte(word) == ' ' { word += 1 }
+            let next = word
+            while next < text.len() && text.byte(next) != ' ' && text.byte(next) != '\n' { next += 1 }
+            if next == word || measure(text[start..next]) > width { break }
+            end = next
+        }
+        // An unspaced run may be wider than the entire viewport.
+        if end == start {
+            end = std.text.next_grapheme(text, start)
+            while end < text.len() && text.byte(end) != ' ' && text.byte(end) != '\n' {
+                let next = std.text.next_grapheme(text, end)
+                if measure(text[start..next]) > width { break }
+                end = next
+            }
+        }
+        start = end
+    }
+}
+
+priv fn pulse_text(mut v: ui.View<Msg>, p: Pulse, height: f32, tint: f32) {
+    let n = p.starts.len()
+    let first = if n > 2 { n - 2 } else { 0 }
+    v.col("lines", ui.Box {
+        h: .Fixed { pt: height }, style: v.style(ui.Style { clip_children: true })
+    }) { mut v =>
+        for i in first..n {
+            let start = p.starts[i]
+            let last = i + 1 == n
+            let end = if last { p.text.len() } else { p.starts[i + 1] }
+            while end > start && (p.text.byte(end - 1) == ' ' || p.text.byte(end - 1) == '\n') {
+                end -= 1
+            }
+            // The row keeps its identity as it moves up through the clip.
+            let st = v.style(ui.Style {
+                animate: true, fade_enter: true, enter_dy: 22.0
+                opacity: if last { 1.0 } else { 0.68 }
+            })
+            v.row_ix(i, ui.Box { h: .Fixed { pt: 22.0 }, align: .Center, style: st }) { mut v =>
+                let split = if tint > 0.0 { std.num.clamp(p.fresh, start, end) } else { end }
+                let base = font(15.0, cream(), ui.FACE_MEDIUM)
+                if split == end {
+                    v.text_box("line", p.text[start..end], .Fill, .Hug, v.style(base))
+                } else {
+                    if split > start {
+                        let lead = p.text[start..split]
+                        let w = v.measure_text(lead, base.font) + 1.0
+                        v.text_box("lead", lead, .Fixed { pt: w }, .Hug, v.style(base))
+                    }
+                    let color = ui.Color.mix_srgb(cream(), coral(), tint)
+                    v.text_box("tail", p.text[split..end], .Fill, .Hug, v.style(ui.Style { color: .Some(color), ..base }))
+                }
+            }
+        }
+    }
+}
+
+priv fn pulse_meter(mut v: ui.View<Msg>, p: Pulse, levels: Vec<f64>, controls: Option<Controls>) {
+    let clock = clock_width(p.warning)
+    let width = v.spring("width", if p.starts.is_empty() { PULSE_CHROME + clock } else { METER_WIDTH }, motion.SETTLE)
+    let height = v.spring("height", if p.starts.len() > 1 { 66.0 } else { 44.0 }, motion.SETTLE)
+    let rev = p.revision.to_f32()
+    let tint = std.num.clamp(rev - v.spring("words", rev, motion.REFLOW), 0.0, 1.0)
+    v.col("dock", ui.Box { h: .Fill, align: .Center, justify: .End }) { mut v =>
+        let st = v.style(ui.Style {
+            border_w: 1.0, border: .Some(ui.Color.srgb(255, 255, 255, 0.13))
+            ..surface(plum(), 22.0)
+        })
+        v.row("pulse", ui.Box {
+            w: .Fixed { pt: width }, h: .Fixed { pt: height }, pad: ui.Insets.xy(14.0, 0.0)
+            gap: 11.0, align: .Center, style: st
+        }) { mut v =>
+            v.row("bars", ui.Box { w: .Hug, gap: 2.0, align: .Center }) { mut v =>
+                let bar = v.style(surface(coral(), 1.5))
+                for i in 0..5 {
+                    let a = amplitude(levels, 45 + i)
+                    v.rect("bar$i", ui.Box { style: bar, ..ui.Box.fixed(3.0, 2.0 + 1.4 * a) })
+                }
+            }
+            pulse_text(mut v, p, height - 22.0, tint)
+            if controls is .Some(t) {
+                if t.clock is .Some(c) {
+                    let ink = if c.warning { coral() } else { muted() }
+                    v.text_box("clock", c.text, .Fixed { pt: clock }, .Hug, v.style(ui.Style {
+                        font: ui.Font.aligned(12.0, ui.FACE_TABULAR_MONO, .Right), color: .Some(ink)
+                    }))
+                }
+                v.button_box("cancel", "×", .Fixed { pt: 24.0 }, .Fixed { pt: 24.0 }, v.style(ui.Style {
+                    radius: 12.0, bg: .Some(ui.Color.srgb(255, 255, 255, 0.08)), hover_bg: .Some(accent())
+                    font: ui.Font.aligned(17.0, ui.FACE_MEDIUM, .Center), color: .Some(cream())
+                }), send("cancel"))
+                v.describe_click_label("Cancel Dictation")
+            }
+        }
+    }
+}
+
+test "Pulse rewraps corrected words, skips level-only updates and accommodates the countdown" {
+    let p = Pulse {}
+    p.reflow("Troy Greendale", false) { run => run.len().to_f32() * 30.0 }
+    assert p.starts == [0, 5]
+    p.reflow("Troy Abed", false) { run => run.len().to_f32() * 30.0 }
+    assert p.starts == [0]
+    assert p.fresh == 4
+    p.reflow("Troy Abed", false) { _run => 999.0 }
+    assert p.revision == 2 && p.starts == [0]
+    p.reflow("Troy Abed", true) { run => run.len().to_f32() * 30.0 }
+    assert p.starts == [0, 5]
+    p.reflow("Troy Barnes", false) { run => run.len().to_f32() * 30.0 }
+    assert p.starts == [0, 5]
+    p.reflow("Troy Bar study", false) { run => run.len().to_f32() * 30.0 }
+    assert p.starts == [0, 9]
+    p.reflow("Troy Bar", false) { run => run.len().to_f32() * 30.0 }
+    assert p.starts == [0]
+    p.reflow("Troy", false) { run => run.len().to_f32() * 30.0 }
+    assert p.starts == [0]
+}
+
+test "Pulse splits oversized words at graphemes and retains hard breaks" {
+    let p = Pulse {}
+    p.reflow("Á👩🏽‍🚀T\nAbed", false) { run => run.len().to_f32() * 65.0 }
+    assert p.starts == [0, "Á".len(), "Á👩🏽‍🚀".len(), "Á👩🏽‍🚀T\n".len()]
+}
+
+test "Pulse rolls the live line into the upper slot without moving its controls" {
+    let w = ui.Scene.open<Msg>(48, METER_WIDTH, 106.0)
+    let sh = ui.FakeShell {}
+    let s = State {}
+    s.pulse.reflow("Troy Abed", false) { run => run.len().to_f32() * 45.0 }
+    let id = ui.key("dock").child("pulse")
+    let lines = id.child("lines")
+    let live = lines.index(1)
+    let y = 0.0
+    let cancel_id = id.child("cancel")
+    let cx = 0.0
+    let cy = 0.0
+    for i in 1..81 {
+        if i == 31 {
+            s.pulse.reflow("Troy Abed study", false) { run => run.len().to_f32() * 45.0 }
+            w.invalidate()
+        }
+        w.input_with(mut s, .Tick { now_ns: i * 16666667 }, meter_scene, meter_action)
+        let _ = w.step_with(s, mut sh, ui.OutlineText {}, meter_scene)
+        if i == 30 {
+            y = if w.rect_of(live) is .Some(r) { r.y } else { 0.0 }
+            assert y > 0.0
+            if w.rect_of(cancel_id) is .Some(r) {
+                cx = r.x + r.w / 2.0
+                cy = r.y + r.h / 2.0
+            }
+        }
+        if i == 36 {
+            let mid = if w.rect_of(live) is .Some(r) { r.y } else { 0.0 }
+            assert mid < y && mid > y - 22.0
+        }
+    }
+    assert w.rect_of(lines.index(0)) is .None
+    assert w.rect_of(lines.index(2)) is .Some(bottom) && bottom.y == y
+    assert w.rect_of(live) is .Some(top) && top.y == y - 22.0
+    w.input_with(mut s, .Down { x: cx, y: cy }, meter_scene, meter_action)
+    w.input_with(mut s, .Up { x: cx, y: cy }, meter_scene, meter_action)
+    assert s.pending == [["cancel", "", ""]]
+}
+
+priv fn meter_scene(s: State, mut v: ui.View<Msg>) {
+    let clock = Timer { text: "0:06", warning: false }
+    pulse_meter(mut v, s.pulse, [0.05], .Some(Controls { clock: .Some(clock) }))
+}
+
+priv fn meter_action(mut s: State, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg> {
+    update(mut s, move msg, mut cmds)
+    cmds
+}

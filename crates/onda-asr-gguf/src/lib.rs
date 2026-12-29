@@ -9,7 +9,15 @@ use std::time::Instant;
 use onda_asr::{AsrError, LoadProgress, ManifestFile, ModelManifest, SpeechEngine};
 use onda_domain::languages::Language;
 use onda_domain::models::{COHERE_TRANSCRIBE_LANGUAGES, Catalog, ModelId};
-use transcribe_cpp::{Backend, Model, ModelOptions, RunOptions, StreamOptions, TimestampKind};
+use onda_domain::pre_roll::SAMPLE_RATE;
+use onda_domain::preview::{
+    UNIFIED_CHUNK_FRAMES, UNIFIED_FRAME_SAMPLES, UNIFIED_LEFT_CONTEXT_FRAMES,
+    UNIFIED_LOOKAHEAD_FRAMES,
+};
+use transcribe_cpp::{
+    Backend, Model, ModelOptions, ParakeetBufferedStreamOptions, RunOptions, StreamExtension,
+    StreamOptions, TimestampKind,
+};
 
 /// Download manifest for a pinned GGUF model, or `None` for non-GGUF engines.
 pub fn manifest(model: ModelId) -> Option<&'static ModelManifest> {
@@ -64,10 +72,7 @@ const COHERE_NANO: [ManifestFile; 1] = [ManifestFile {
     sha256: Some("2afb16bce03e75f2c25aefc3dbc0eaba8734a98a6ddb3bba50147d6b6fcbcd89"),
 }];
 
-// fewest CPUs that run CPU live preview. the stream encodes a 7.68 s window
-// for every 1.04 s of speech, a little over 2 CPU-seconds per second of
-// audio on the arm64 release baseline: two cores took 1.13 s for each window
-// and fell behind the speaker, four took 0.6 s
+// Leave headroom for capture and the UI during sustained CPU inference.
 const PREVIEW_MIN_CPUS: usize = 4;
 
 /// Maximum samples fed to the streaming preview worker per call (1.04 s at 16 kHz).
@@ -266,6 +271,22 @@ struct PreviewStream {
     heard: usize,
 }
 
+// Only Unified streams. The GGUF defaults use the largest available chunk
+// and look-ahead (1.04 s each), delaying even the first partial result.
+fn preview_options() -> StreamOptions {
+    let ms = |frames: usize| Some((frames * UNIFIED_FRAME_SAMPLES * 1_000 / SAMPLE_RATE) as i32);
+    StreamOptions {
+        family: Some(StreamExtension::ParakeetBuffered(
+            ParakeetBufferedStreamOptions {
+                left_ms: ms(UNIFIED_LEFT_CONTEXT_FRAMES),
+                chunk_ms: ms(UNIFIED_CHUNK_FRAMES),
+                right_ms: ms(UNIFIED_LOOKAHEAD_FRAMES),
+            },
+        )),
+        ..Default::default()
+    }
+}
+
 impl PreviewStream {
     fn start(model: &Model) -> Result<PreviewStream, AsrError> {
         let mut session = model.session().map_err(failed)?;
@@ -274,7 +295,7 @@ impl PreviewStream {
         let worker = std::thread::Builder::new()
             .name("onda-preview".into())
             .spawn(move || {
-                let begun = session.stream(&RunOptions::default(), &StreamOptions::default());
+                let begun = session.stream(&RunOptions::default(), &preview_options());
                 let mut stream = match begun {
                     Ok(stream) => stream,
                     Err(error) => {
@@ -470,6 +491,16 @@ mod tests {
     }
 
     #[test]
+    fn unified_stream_uses_two_frames_per_tick_and_two_of_lookahead() {
+        let Some(StreamExtension::ParakeetBuffered(options)) = preview_options().family else {
+            panic!("Unified needs buffered streaming");
+        };
+        assert_eq!(options.left_ms, Some(1_600));
+        assert_eq!(options.chunk_ms, Some(160));
+        assert_eq!(options.right_ms, Some(160));
+    }
+
+    #[test]
     fn an_engine_without_preview_refuses_one() {
         let mut engine = GgufEngine {
             id: ModelId::ParakeetTdtV2,
@@ -565,11 +596,18 @@ mod tests {
         assert!(without_preview.contains("country"), "{without_preview}");
 
         let mut engine = loaded(&fixtures, ModelId::ParakeetUnified, true);
-        // the preview loop's ticks: the whole recording so far, 300 ms apart
-        let ticks = || (8_000..recording.len()).step_by(4_800);
+        let chunk = onda_domain::preview::PREVIEW_MIN_SAMPLES;
+        let ticks = || (chunk..recording.len()).step_by(chunk);
         let previews: Vec<String> = ticks()
             .map(|end| engine.preview(&recording[..end], None).unwrap())
             .collect();
+        assert!(
+            previews
+                .iter()
+                .take(SAMPLE_RATE * 2 / chunk)
+                .any(|s| !s.is_empty()),
+            "expected text before the default two-second buffer fills"
+        );
         let halfway = &previews[previews.len() / 2];
         assert!(halfway.contains("fellow Americans"), "{halfway}");
         assert!(!halfway.contains("country"), "{halfway}");
@@ -582,7 +620,7 @@ mod tests {
         );
 
         // a shorter call is a new recording, with nothing of the last one
-        assert_eq!(engine.preview(&recording[..8_000], None).unwrap(), "");
+        assert_eq!(engine.preview(&recording[..chunk], None).unwrap(), "");
         let again: Vec<String> = ticks()
             .map(|end| engine.preview(&recording[..end], None).unwrap())
             .collect();
@@ -595,19 +633,22 @@ mod tests {
     }
 
     #[test]
-    fn a_preview_call_streams_one_chunk_at_most() {
+    fn a_preview_call_bounds_catch_up_and_restarts_on_shorter_audio() {
         let Some(fixtures) = fixtures() else { return };
         let recording = jfk(&fixtures);
         let mut engine = loaded(&fixtures, ModelId::ParakeetUnified, true);
         // the whole recording at once, as after a long stall
-        engine.preview(&recording, None).unwrap();
+        let first = engine.preview(&recording, None).unwrap();
         assert_eq!(engine.stream.as_ref().unwrap().fed, PREVIEW_FEED_SAMPLES);
         let caught_up = (0..recording.len().div_ceil(PREVIEW_FEED_SAMPLES))
             .map(|_| engine.preview(&recording, None).unwrap())
             .last()
             .unwrap();
         assert_eq!(engine.stream.as_ref().unwrap().fed, recording.len());
-        assert!(caught_up.contains("Ask what you"), "{caught_up}");
+        assert!(
+            caught_up.to_lowercase().contains("ask what you"),
+            "{caught_up}"
+        );
 
         // a new recording longer than what a capped stream took of the last
         engine.reset_preview();
@@ -619,7 +660,7 @@ mod tests {
         let taken = engine.stream.as_ref().unwrap().fed;
         assert_eq!(
             engine.preview(&recording[..taken + 8_000], None).unwrap(),
-            ""
+            first
         );
         assert_eq!(engine.stream.as_ref().unwrap().fed, PREVIEW_FEED_SAMPLES);
     }

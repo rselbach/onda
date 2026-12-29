@@ -3,8 +3,8 @@
 //! `--bench` measures preview latency (ASR-17): it decodes 1, 5, 10, and
 //! 15 s prefixes repeatedly and prints the median and p95. `--stream`
 //! replays a live dictation instead, paced like the session's preview loop
-//! with audio arriving in real time: decode the recording so far, wait
-//! 300 ms, repeat; then the final decode, compared with an offline decode.
+//! with audio arriving in real time, then compares the final decode with
+//! an offline decode.
 
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
@@ -38,7 +38,7 @@ pub struct Args {
     /// Also measure preview-decode latency.
     #[arg(long)]
     bench: bool,
-    /// Also replay live previews every 300 ms, then the final decode.
+    /// Also replay live previews at the recording cadence, then the final decode.
     #[arg(long)]
     stream: bool,
 }
@@ -191,7 +191,7 @@ fn bench(engine: &mut GgufEngine, samples: &[f32], language: Option<Language>) -
 
 // previews paced as the session's loop runs them while audio arrives in
 // real time: each decode takes the recording so far, and the next starts
-// 300 ms after it returns, so slow decodes see larger jumps. The preview
+// one interval later or as soon as a slow decode returns. The preview
 // still running when the audio ends delays the final decode.
 fn stream(
     engine: &mut GgufEngine,
@@ -210,6 +210,7 @@ fn stream(
         if len >= samples.len() {
             break;
         }
+        let next_tick = clock + PREVIEW_INTERVAL.as_secs_f64();
         if len >= PREVIEW_MIN_SAMPLES {
             let started = Instant::now();
             last_preview = engine.preview(&samples[..len], language)?;
@@ -222,7 +223,7 @@ fn stream(
                 break;
             }
         }
-        clock += PREVIEW_INTERVAL.as_secs_f64();
+        clock = clock.max(next_tick);
     }
     let started = Instant::now();
     let text = engine.transcribe(samples, language)?;

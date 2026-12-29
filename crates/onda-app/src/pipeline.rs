@@ -151,6 +151,7 @@ async fn run_preview(
         if *stopped.borrow() {
             break;
         }
+        let next_tick = Instant::now() + PREVIEW_INTERVAL;
         let Some(count) = read_audio(&context.audio, |audio| audio.sample_count()).await else {
             break;
         };
@@ -189,7 +190,7 @@ async fn run_preview(
             }
         }
         tokio::select! {
-            () = tokio::time::sleep(PREVIEW_INTERVAL) => {}
+            () = tokio::time::sleep_until(next_tick) => {}
             _ = stopped.changed() => break,
         }
     }

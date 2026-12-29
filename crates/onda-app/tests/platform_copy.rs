@@ -150,6 +150,7 @@ async fn first_run() -> Harness {
         s.onboarding = OnboardingFlags::default();
     })
     .await;
+    lock(&h.models.downloaded).push(ModelId::ParakeetUnified);
     sleep(800).await;
     let step = |h: &Harness| {
         h.last(|event| match event {
@@ -283,6 +284,7 @@ async fn first_run_with_paste_portal() -> Harness {
         .accessibility
         .store(false, std::sync::atomic::Ordering::SeqCst);
     h.app.ui_ready();
+    lock(&h.models.downloaded).push(ModelId::ParakeetUnified);
     sleep(800).await;
     let step = |h: &Harness| {
         h.last(|event| match event {

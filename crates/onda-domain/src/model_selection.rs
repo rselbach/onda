@@ -615,9 +615,9 @@ mod tests {
         assert_eq!(
             delete_model(
                 &without_system(),
-                ParakeetTdtV2,
+                ParakeetUnified,
                 "system-speech",
-                &[ParakeetTdtV2],
+                &[ParakeetUnified],
                 lang("en"),
                 lang("en"),
             ),

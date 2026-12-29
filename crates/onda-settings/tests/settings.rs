@@ -1154,7 +1154,7 @@ fn computed_defaults_follow_the_os_locale_until_set_lang_2() {
             os: Some("en"),
             catalog: "none",
             want_language: "en",
-            want_model: "parakeet-tdt-v2",
+            want_model: "parakeet-unified",
         },
         Case {
             os: Some("ja"),
