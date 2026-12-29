@@ -139,7 +139,9 @@ pub fn run() -> glib::ExitCode {
                 "--status" => command.print_literal(&format!("{}\n", window.status())),
                 "--background" => {}
                 _ if is_launch => {
-                    if window.core.settings.main_window_open() {
+                    if window.core.settings.main_window_open()
+                        && !window.core.settings.first_run_pending()
+                    {
                         window.present();
                     }
                 }

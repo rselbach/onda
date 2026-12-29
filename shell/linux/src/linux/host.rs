@@ -63,7 +63,7 @@ impl Host {
     }
 
     pub fn present(&self) {
-        self.core.with_app(|app| app.open_app());
+        self.core.with_app(|app| app.present());
     }
 
     pub fn status(&self) -> String {

@@ -467,7 +467,7 @@ define_class!(
             STATE.with_borrow_mut(|slot| {
                 let Some(state) = slot else { return };
                 if !state.guide.restore(state.mtm, enqueue_from_main) {
-                    state.with_app(App::open_app);
+                    state.with_app(App::present);
                 }
             });
             false

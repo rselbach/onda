@@ -43,6 +43,7 @@ pub(crate) enum UiMsg {
     PageDisappeared(MainWindowSection),
     MainWindowAppeared,
     MainWindowClosed,
+    Present,
     ToggleMainWindow,
     OpenSection(MainWindowSection),
     // status menu (UI-6..UI-11, LANG-8..LANG-10, DL-11, UPD-1)
@@ -336,13 +337,8 @@ impl Actor {
                 self.ui.pages.open = false;
                 self.apply_setting(SettingChange::MainWindowOpen(false));
             }
-            UiMsg::ToggleMainWindow => {
-                if self.ui.pages.open {
-                    self.events.emit(Event::CloseMainWindow);
-                } else {
-                    self.open_section(MainWindowSection::GettingStarted);
-                }
-            }
+            UiMsg::Present => self.activate_window(false),
+            UiMsg::ToggleMainWindow => self.activate_window(true),
             UiMsg::OpenSection(page) => self.open_section(page),
             UiMsg::MenuWillOpen => {
                 self.refresh_settings();
@@ -581,6 +577,22 @@ impl Actor {
     /// Opens the main window on `page` (UI-4, UI-11).
     pub(super) fn open_section(&mut self, page: MainWindowSection) {
         self.events.emit(Event::OpenMainWindow(page));
+    }
+
+    fn activate_window(&mut self, toggle: bool) {
+        self.refresh_settings();
+        match blood::onda_window_action(
+            self.ui.pages.open,
+            self.ui.onboarding.is_some(),
+            self.settings.first_run_pending,
+            toggle,
+        ) {
+            0 => self.events.emit(Event::CloseMainWindow),
+            1 => self.open_section(MainWindowSection::GettingStarted),
+            2 => self.events.emit(Event::OpenOnboarding),
+            3 => self.open_onboarding(OnboardingOrigin::Automatic),
+            _ => unreachable!("unknown window action"),
+        }
     }
 
     // --- page visibility (WIN-7, WIN-15, HIS-16, CLN-25, REP-12, HOT-8) ---

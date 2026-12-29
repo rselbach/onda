@@ -475,8 +475,16 @@ impl App {
         self.ui(UiMsg::OpenSection(MainWindowSection::GettingStarted));
     }
 
-    /// Toggles the main window: closes it when open, or opens Getting
-    /// Started when closed.
+    /// Presents Onda when activated or relaunched: raises or opens
+    /// onboarding while setup is open or pending, otherwise opens Getting
+    /// Started.
+    pub fn present(&self) {
+        self.ui(UiMsg::Present);
+    }
+
+    /// Toggles the main window: raises or opens onboarding while setup is
+    /// open or pending, otherwise closes the main window when open or opens
+    /// Getting Started when closed.
     pub fn toggle_main_window(&self) {
         self.ui(UiMsg::ToggleMainWindow);
     }

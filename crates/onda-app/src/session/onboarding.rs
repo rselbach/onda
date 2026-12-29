@@ -17,7 +17,7 @@ use super::{Actor, Msg, Task, UiMsg};
 use crate::effects::Effect;
 use crate::events::Event;
 use crate::seams::SettingChange;
-use crate::views::{OnboardingInputs, OnboardingView, onboarding_view};
+use crate::views::{MainWindowSection, OnboardingInputs, OnboardingView, onboarding_view};
 
 /// The open onboarding window's state.
 pub(super) struct OnboardingState {
@@ -175,6 +175,7 @@ impl Actor {
             self.settings.onboarding.finished(),
         ));
         self.events.emit(Event::CloseOnboarding);
+        self.open_section(MainWindowSection::GettingStarted);
         if !self.in_flight_for(self.desired_model()) {
             self.override_model = None;
             self.start_load(false);

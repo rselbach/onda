@@ -324,9 +324,18 @@ async fn onb_1_to_10_first_run_from_welcome_to_finish_setup() {
         "Click here, dictate, then paste with ⌘V."
     );
 
+    assert!(
+        opened_sections(&h).is_empty(),
+        "main window stays closed while onboarding runs"
+    );
     h.app.onboarding_continue();
     sleep(10).await;
     assert_eq!(h.count(|e| matches!(e, Event::CloseOnboarding)), 1);
+    assert_eq!(
+        opened_sections(&h),
+        vec![MainWindowSection::GettingStarted],
+        "ONB-10: finishing onboarding opens the main window"
+    );
     assert!(settings_log(&h, "Onboarding").contains(
         &"settings:Onboarding(OnboardingFlags { onboarding_completed: true, did_show_first_run_setup: true })"
             .to_owned()
@@ -574,6 +583,10 @@ async fn onb_11_an_abandoned_first_run_stays_pending_and_downloads_nothing() {
     sleep(800).await;
     h.app.onboarding_closed();
     sleep(10).await;
+    assert!(
+        opened_sections(&h).is_empty(),
+        "closing onboarding early does not open the main window"
+    );
     assert!(settings_log(&h, "Onboarding").is_empty(), "still pending");
     assert!(h.log.with("download:").is_empty());
     assert!(h.script.calls().is_empty());
@@ -582,6 +595,61 @@ async fn onb_11_an_abandoned_first_run_stays_pending_and_downloads_nothing() {
         h.tray().accessibility_label,
         "Onda, finish setup to dictate"
     );
+}
+
+#[tokio::test(start_paused = true)]
+async fn present_and_toggle_prefer_onboarding_until_setup_completes() {
+    let h = Harness::on_platform(Platform::linux(), first_run).await;
+
+    // Activating before the 750 ms timer opens onboarding instead of the main window.
+    h.app.present();
+    sleep(10).await;
+    assert_eq!(h.count(|e| matches!(e, Event::OpenOnboarding)), 1);
+    assert!(opened_sections(&h).is_empty());
+
+    // Activating or toggling while onboarding is open raises onboarding without opening main.
+    h.app.present();
+    h.app.toggle_main_window();
+    sleep(10).await;
+    assert_eq!(h.count(|e| matches!(e, Event::OpenOnboarding)), 3);
+    assert!(opened_sections(&h).is_empty());
+
+    // Abandoning keeps first-run pending: toggling reopens onboarding rather than main.
+    h.app.onboarding_closed();
+    sleep(10).await;
+    assert!(opened_sections(&h).is_empty());
+    h.app.toggle_main_window();
+    sleep(10).await;
+    assert_eq!(h.count(|e| matches!(e, Event::OpenOnboarding)), 4);
+    assert!(opened_sections(&h).is_empty());
+
+    // Completing setup closes onboarding and opens Getting Started.
+    for _ in 0..4 {
+        h.app.onboarding_continue();
+        sleep(1).await;
+    }
+    sleep(10).await;
+    assert_eq!(h.count(|e| matches!(e, Event::CloseOnboarding)), 1);
+    assert_eq!(opened_sections(&h), vec![MainWindowSection::GettingStarted]);
+
+    // After onboarding completes, present() and toggle_main_window() target the main window.
+    h.app.main_window_appeared();
+    sleep(1).await;
+    h.app.toggle_main_window();
+    sleep(1).await;
+    assert_eq!(h.count(|e| matches!(e, Event::CloseMainWindow)), 1);
+    h.app.main_window_closed();
+    sleep(1).await;
+    h.app.present();
+    sleep(1).await;
+    assert_eq!(
+        opened_sections(&h),
+        vec![
+            MainWindowSection::GettingStarted,
+            MainWindowSection::GettingStarted,
+        ]
+    );
+    assert_eq!(h.count(|e| matches!(e, Event::OpenOnboarding)), 4);
 }
 
 #[tokio::test(start_paused = true)]

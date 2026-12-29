@@ -44,4 +44,10 @@ unsafe extern "C" {
     pub(super) safe fn onda_page_enter(pages: &mut Pages, key: u8, effects: &mut PageEffects);
     pub(super) safe fn onda_page_leave(pages: &mut Pages, key: u8) -> u8;
     pub(super) safe fn onda_presence(main: bool, setup: bool, notice: bool) -> bool;
+    pub(super) safe fn onda_window_action(
+        main_open: bool,
+        setup_open: bool,
+        first_run_pending: bool,
+        toggle: bool,
+    ) -> u8;
 }
