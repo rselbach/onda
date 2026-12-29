@@ -21,7 +21,7 @@ use wayland_client::backend::protocol::{
 use wayland_client::backend::{Backend, ObjectData, ObjectId, WaylandError};
 use wayland_client::protocol::__interfaces::WL_SEAT_INTERFACE;
 
-use super::{HeldKeys, Taken, xkb_keysym};
+use super::{HeldKeys, Taken, xkb_key_name, xkb_keysym};
 use crate::linux::{Message as ShellMessage, send};
 
 // `xx_hotkey_manager_v1.modifiers` bitflags from xx-hotkey-v1.xml.
@@ -353,7 +353,98 @@ pub(super) fn run(
     let Ok(connection) = Connection::connect_to_env() else {
         return Ok(Outcome::Unsupported);
     };
-    run_on(runtime, connection, shortcut, changes, events, held)
+    match run_on(runtime, connection, shortcut, changes, events, held) {
+        Err(error) => {
+            if let Some(taken) = error.downcast_ref::<Taken>() {
+                let hyprland_desc = hyprland_conflict_description(shortcut);
+                if let Some(detail) = enrich_taken_detail(taken.detail(), hyprland_desc.as_deref())
+                {
+                    return Err(anyhow::Error::new(Taken(Some(detail))));
+                }
+            }
+            Err(error)
+        }
+        ok => ok,
+    }
+}
+
+fn hyprland_modmask(shortcut: &Shortcut) -> u32 {
+    let mut mask = 0u32;
+    for (modifier, bit) in [
+        (Modifier::Shift, 1u32 << 0),
+        (Modifier::Control, 1u32 << 2),
+        (Modifier::Alt, 1u32 << 3),
+        (Modifier::Meta, 1u32 << 6),
+    ] {
+        if shortcut.modifiers().contains(modifier) {
+            mask |= bit;
+        }
+    }
+    mask
+}
+
+#[derive(serde::Deserialize)]
+struct HyprlandBind {
+    modmask: u32,
+    key: String,
+    #[serde(default)]
+    description: String,
+    #[serde(default)]
+    submap: String,
+    #[serde(default)]
+    release: bool,
+}
+
+fn parse_hyprland_conflict(json: &[u8], shortcut: &Shortcut) -> Option<String> {
+    let binds: Vec<HyprlandBind> = serde_json::from_slice(json).ok()?;
+    let want_modmask = hyprland_modmask(shortcut);
+    let want_key = xkb_key_name(shortcut.key().as_str()).ok()?;
+    let mut release_fallback = None;
+    for bind in binds {
+        if !bind.submap.is_empty()
+            || bind.modmask != want_modmask
+            || !bind.key.eq_ignore_ascii_case(&want_key)
+        {
+            continue;
+        }
+        let desc = bind.description.trim();
+        if desc.is_empty() {
+            continue;
+        }
+        if !bind.release {
+            return Some(desc.to_owned());
+        }
+        if release_fallback.is_none() {
+            release_fallback = Some(desc.to_owned());
+        }
+    }
+    release_fallback
+}
+
+fn hyprland_conflict_description(shortcut: &Shortcut) -> Option<String> {
+    let running_hyprland =
+        std::env::var_os("HYPRLAND_INSTANCE_SIGNATURE").is_some_and(|value| !value.is_empty());
+    if !running_hyprland || !crate::linux::process::available("hyprctl") {
+        return None;
+    }
+    let output = crate::linux::process::run_for(
+        "hyprctl",
+        &["binds", "-j"],
+        &[],
+        std::time::Duration::from_secs(1),
+    )
+    .ok()?;
+    parse_hyprland_conflict(&output, shortcut)
+}
+
+fn enrich_taken_detail(compositor: Option<&str>, hyprland_desc: Option<&str>) -> Option<String> {
+    let desc = hyprland_desc
+        .map(str::trim)
+        .filter(|text| !text.is_empty())?;
+    if compositor.is_some_and(|detail| detail.contains(desc)) {
+        return None;
+    }
+    Some(format!("\"{desc}\" already uses it"))
 }
 
 fn run_on(
@@ -990,5 +1081,51 @@ mod tests {
             ShellMessage::Hotkey(HotkeyEvent::Cancel)
         ));
         server.join().unwrap();
+    }
+
+    #[test]
+    fn parses_hyprland_conflict_description_for_matching_chord() {
+        let json = br#"[
+            {"modmask": 72, "key": "SPACE", "description": "Apps", "submap": "", "release": false},
+            {"modmask": 68, "key": "SPACE", "description": "Background switcher", "submap": "", "release": false},
+            {"modmask": 12, "key": "space", "description": "Superwhisper: toggle", "submap": "", "release": false},
+            {"modmask": 12, "key": "space", "description": "Submap only", "submap": "resize", "release": false}
+        ]"#;
+        assert_eq!(
+            parse_hyprland_conflict(json, &Shortcut::CONTROL_ALT_SPACE).as_deref(),
+            Some("Superwhisper: toggle")
+        );
+        assert_eq!(
+            parse_hyprland_conflict(json, &Shortcut::ALT_SUPER_SPACE).as_deref(),
+            Some("Apps")
+        );
+        assert_eq!(
+            parse_hyprland_conflict(json, &Shortcut::CONTROL_SUPER_SPACE).as_deref(),
+            Some("Background switcher")
+        );
+        let unused = Shortcut::new(
+            KeyCode::parse("KeyK").unwrap(),
+            ModifierSet::EMPTY
+                .with(Modifier::Control)
+                .with(Modifier::Alt),
+        )
+        .unwrap();
+        assert_eq!(parse_hyprland_conflict(json, &unused), None);
+    }
+
+    #[test]
+    fn enrich_taken_detail_avoids_duplicating_compositor_description() {
+        assert_eq!(
+            enrich_taken_detail(Some("trigger already bound"), Some("Apps")).as_deref(),
+            Some("\"Apps\" already uses it")
+        );
+        assert_eq!(
+            enrich_taken_detail(
+                Some("the trigger is reserved by a compositor keybind (Apps)"),
+                Some("Apps")
+            ),
+            None
+        );
+        assert_eq!(enrich_taken_detail(None, Some("  ")), None);
     }
 }

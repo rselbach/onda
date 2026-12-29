@@ -204,9 +204,12 @@ priv fn general_page(mut v: ui.View<Msg>, s: State, g: General) {
 }
 
 priv fn shortcut_warning(mut v: ui.View<Msg>, reason: str) {
-    v.row("shortcut_warning", row()) { mut v =>
+    v.col("shortcut_warning", ui.Box { gap: 8.0 }) { mut v =>
         copy(mut v, "reason", reason, accent(), 13.0)
-        button(mut v, "retry", "Retry Shortcut", send("retry_shortcut"))
+        v.row("actions", row()) { mut v =>
+            button(mut v, "retry", "Retry Shortcut", send("retry_shortcut"))
+            button(mut v, "keyboard", "Open Keyboard Settings", send("keyboard"))
+        }
     }
 }
 

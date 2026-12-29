@@ -492,6 +492,8 @@ test "shortcut retry sends no new keys and displays the portal grant" {
     assert s.shortcut_status is .Unavailable(_)
     s.act(send("retry_shortcut"))
     assert s.pending.len() == 1 && s.pending[0][0] == "retry_shortcut"
+    s.act(send("keyboard"))
+    assert s.pending.len() == 2 && s.pending[1][0] == "keyboard"
     s.receive(r#"{"kind":"PortalShortcut","data":"Ctrl+Alt+G"}"#)?
     let .Portal(grant) = s.shortcut_status else {
         assert false

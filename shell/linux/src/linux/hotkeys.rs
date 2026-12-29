@@ -67,9 +67,15 @@ pub const NO_STATUS: i32 = -1;
 #[derive(Debug)]
 struct Taken(Option<String>);
 
+impl Taken {
+    fn detail(&self) -> Option<&str> {
+        self.0.as_deref().filter(|detail| !detail.is_empty())
+    }
+}
+
 impl std::fmt::Display for Taken {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        match self.0.as_deref().filter(|detail| !detail.is_empty()) {
+        match self.detail() {
             Some(detail) => f.write_str(detail),
             None => f.write_str("another application already uses it"),
         }
@@ -276,6 +282,9 @@ impl HotkeySource for Hotkeys {
         GlobeKeyAction::Unknown
     }
     fn open_keyboard_settings(&self) {
+        if open_hyprland_bindings() {
+            return;
+        }
         const TOOLS: &[(&str, &[&str])] = &[
             ("gnome-control-center", &["keyboard"]),
             ("systemsettings", &["kcm_keys"]),
@@ -293,6 +302,61 @@ impl HotkeySource for Hotkeys {
         }
         tracing::warn!("no supported desktop keyboard settings tool was found");
     }
+}
+
+fn config_home() -> Option<std::path::PathBuf> {
+    if let Some(dir) = std::env::var_os("XDG_CONFIG_HOME").filter(|value| !value.is_empty()) {
+        return Some(std::path::PathBuf::from(dir));
+    }
+    std::env::var_os("HOME")
+        .filter(|value| !value.is_empty())
+        .map(|home| std::path::PathBuf::from(home).join(".config"))
+}
+
+fn hyprland_bindings_path(config_home: &std::path::Path) -> Option<std::path::PathBuf> {
+    let hypr = config_home.join("hypr");
+    for file in ["bindings.lua", "hyprland.conf"] {
+        let candidate = hypr.join(file);
+        if candidate.is_file() {
+            return Some(candidate);
+        }
+    }
+    None
+}
+
+fn open_hyprland_bindings() -> bool {
+    use gio::prelude::FileExt as _;
+
+    let running_hyprland =
+        std::env::var_os("HYPRLAND_INSTANCE_SIGNATURE").is_some_and(|value| !value.is_empty());
+    if !running_hyprland {
+        return false;
+    }
+    if let Some(path) = config_home().and_then(|dir| hyprland_bindings_path(&dir)) {
+        if super::process::available("omarchy-launch-editor")
+            && let Some(path_str) = path.to_str()
+        {
+            if let Err(error) = super::process::launch("omarchy-launch-editor", &[path_str]) {
+                tracing::warn!(%error, path = path_str, "could not open Hyprland bindings in editor");
+            } else {
+                return true;
+            }
+        }
+        let uri = gio::File::for_path(&path).uri();
+        if let Err(error) = super::process::open_uri(&uri) {
+            tracing::warn!(%error, %uri, "could not open Hyprland bindings file");
+        } else {
+            return true;
+        }
+    }
+    if super::process::available("omarchy-menu-keybindings") {
+        if let Err(error) = super::process::launch("omarchy-menu-keybindings", &[]) {
+            tracing::warn!(%error, "could not open Omarchy keybindings menu");
+        } else {
+            return true;
+        }
+    }
+    false
 }
 
 /// Resolves a recorder identifier sent by the Blood desktop to a physical W3C
@@ -459,7 +523,7 @@ fn ascii_scalar_to_w3c_code(ch: u32) -> Option<&'static str> {
     Some(code)
 }
 
-fn xkb_key_name(code: &str) -> anyhow::Result<String> {
+pub(super) fn xkb_key_name(code: &str) -> anyhow::Result<String> {
     if let Some(letter) = code.strip_prefix("Key")
         && letter.len() == 1
         && letter.bytes().all(|b| b.is_ascii_uppercase())
@@ -1168,5 +1232,21 @@ mod tests {
                 "portal_style={portal_style}"
             );
         }
+    }
+
+    #[test]
+    fn hyprland_bindings_path_prefers_omarchy_lua_over_conf() {
+        let dir = tempfile::tempdir().unwrap();
+        let hypr = dir.path().join("hypr");
+        std::fs::create_dir_all(&hypr).unwrap();
+        assert_eq!(super::hyprland_bindings_path(dir.path()), None);
+
+        let conf = hypr.join("hyprland.conf");
+        std::fs::write(&conf, "").unwrap();
+        assert_eq!(super::hyprland_bindings_path(dir.path()), Some(conf));
+
+        let lua = hypr.join("bindings.lua");
+        std::fs::write(&lua, "").unwrap();
+        assert_eq!(super::hyprland_bindings_path(dir.path()), Some(lua));
     }
 }
