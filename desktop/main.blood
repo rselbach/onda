@@ -260,7 +260,7 @@ priv fn standard(w: f32, h: f32, min_w: f32, min_h: f32, visible: bool) -> ui.ap
     ui.app.WindowSpec {
         theme: .Light
         kind: .Standard {
-            initial_size: ui.app.Size.new(w, h), min: .Some(ui.app.Size.new(min_w, min_h))
+            initial_size: ui.Size.new(w, h), min: .Some(ui.Size.new(min_w, min_h))
             close: .Ask, visible
         }
     }
@@ -270,7 +270,7 @@ priv fn meter_spec(origin: Option<ui.app.Point>) -> ui.app.WindowSpec {
     // A transparent, non-key surface lets the pill grow without moving
     // the native window or taking focus from the dictation target.
     ui.app.WindowSpec {
-        kind: .OverlayHud { size: ui.app.Size.new(METER_WIDTH, 106.0), origin, level: .Floating }
+        kind: .OverlayHud { size: ui.Size.new(METER_WIDTH, 106.0), origin, level: .Floating }
     }
 }
 
@@ -292,7 +292,7 @@ priv fn windows(s: State, mut sh: ui.app.Shell<Window, Msg>) {
         sh.window_with(.StepGuide, "Typing Access", ui.app.WindowSpec {
             theme: .Light
             kind: .FloatingPanel {
-                size: ui.app.Size.new(272.0, 430.0), origin: s.step_guide_origin, focus: .NoKey
+                size: ui.Size.new(272.0, 430.0), origin: s.step_guide_origin, focus: .NoKey
             }
         })
     }

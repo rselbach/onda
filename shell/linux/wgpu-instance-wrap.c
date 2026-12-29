@@ -1,7 +1,7 @@
 /*
  * Temporary Linux workaround for anomalyco/blood#2324.
  *
- * Blood 0.0.25's pkg/ui/linux/wgpu_linux.c calls wgpuCreateInstance with an
+ * Blood 0.0.26's pkg/ui/linux/wgpu_linux.c calls wgpuCreateInstance with an
  * empty descriptor (no WGPUInstanceExtras), so wgpu-native v29 hides Vulkan
  * drivers reporting conformanceVersion 0.0.0.0 (such as Mesa Borealis /
  * Honeykrisp on Apple Silicon, Freedreno Turnip, PanVK, Intel Haswell, and

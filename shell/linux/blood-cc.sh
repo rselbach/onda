@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Build Blood 0.0.25's Linux UI C sources with dbus-1 and wgpu-native flags,
+# Build Blood 0.0.26's Linux UI C sources with dbus-1 and wgpu-native flags,
 # and wrap wgpuCreateInstance on the shared-library link (blood#2324).
 set -euo pipefail
 

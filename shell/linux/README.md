@@ -6,7 +6,7 @@ autostart. The Blood renderer needs a Vulkan driver and draws the main window,
 setup wizard, floating recording/download overlay, inline multiline prompt
 editor, masked API key entry, shortcut recorder, and alert dialog.
 
-Blood 0.0.25 still keeps Linux AT-SPI disabled (`UI_LINUX_A11Y_ENABLED = 0`),
+Blood 0.0.26 still keeps Linux AT-SPI disabled (`UI_LINUX_A11Y_ENABLED = 0`),
 so screen-reader accessibility trees are not yet published on Linux. The GTK4
 fallback UI has been retired to keep one shared UI path across platforms.
 
@@ -96,7 +96,7 @@ python3 scripts/test-linux-packages.py 3.2.0
 
 ## Build
 
-Install [Blood 0.0.25](https://github.com/anomalyco/blood/releases/tag/v0.0.25)
+Install [Blood 0.0.26](https://github.com/anomalyco/blood/releases/tag/v0.0.26)
 on PATH. Building also requires Rust 1.99+, Clang 19+, a C++ compiler,
 CMake, GLib 2.80+, FreeType, HarfBuzz, Fontconfig, ALSA development files, and
 pkg-config.
