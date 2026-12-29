@@ -162,7 +162,8 @@ an isolated session has no tray host. `menu` reads
 
 `list` indents the rows of a submenu, and `press` takes the labels down to
 the item. `status` prints what `onda --status` answers and the item's
-`IconName`, `Title`, and `ToolTip`.
+icon (`IconPixmap` dimensions when `IconName` is empty, validating non-empty
+non-uniform ARGB32 pixels), `Title`, and `ToolTip`.
 
 A dictation, with the virtual microphone and a paste target:
 

@@ -4,6 +4,7 @@
     tray-host.py watch                 own org.kde.StatusNotifierWatcher
     tray-host.py show                  print the icon, the tooltip, and the menu
     tray-host.py status                print the icon, the title, and the tooltip
+    tray-host.py icon-hash             print a SHA-256 digest of IconPixmap
     tray-host.py menu                  print the menu
     tray-host.py activate              click the tray icon itself
     tray-host.py click LABEL [LABEL]   open the menu, then click the item
@@ -13,6 +14,7 @@ row is in brackets, and a checkable row starts with its mark. `click` takes
 the labels down to the item, without marks or brackets.
 """
 
+import hashlib
 import sys
 import time
 
@@ -88,11 +90,51 @@ def layout(bus, name):
     return menu, list(rows(root))
 
 
+def validate_pixmaps(pixmaps):
+    sizes = []
+    digest = hashlib.sha256()
+    for width, height, raw in pixmaps:
+        w, h = int(width), int(height)
+        data = bytes(raw)
+        if w <= 0 or h <= 0 or len(data) != w * h * 4:
+            sys.exit(f"invalid IconPixmap entry: {w}x{h} ({len(data)} bytes)")
+        pixels = {data[i:i + 4] for i in range(0, len(data), 4)}
+        if not any(pixel[0] > 0 for pixel in pixels):
+            sys.exit(f"IconPixmap {w}x{h} is completely transparent")
+        if len(pixels) <= 1:
+            sys.exit(f"IconPixmap {w}x{h} is a uniform solid fill")
+        sizes.append(f"{w}x{h}")
+        digest.update(f"{w}x{h}:".encode())
+        digest.update(data)
+    return sizes, digest.hexdigest()
+
+
+def describe_icon(properties):
+    name = str(properties.get("IconName", ""))
+    if name:
+        return name
+    pixmaps = properties.get("IconPixmap", [])
+    if not pixmaps:
+        sys.exit("tray item has neither IconName nor IconPixmap")
+    sizes, _ = validate_pixmaps(pixmaps)
+    return "pixmap " + ",".join(sizes)
+
+
+def icon_hash(bus, name):
+    item = bus.get_object(name, "/StatusNotifierItem")
+    properties = item.GetAll(ITEM, dbus_interface=PROPERTIES)
+    pixmaps = properties.get("IconPixmap", [])
+    if not pixmaps:
+        sys.exit("tray item has no IconPixmap")
+    _, digest = validate_pixmaps(pixmaps)
+    print(digest)
+
+
 def status(bus, name, fields):
     item = bus.get_object(name, "/StatusNotifierItem")
     properties = item.GetAll(ITEM, dbus_interface=PROPERTIES)
     values = {
-        "icon": properties["IconName"],
+        "icon": describe_icon(properties),
         "title": properties["Title"],
         "tooltip": properties["ToolTip"][2],
     }
@@ -138,6 +180,8 @@ def main():
         return menu(bus, name)
     if command == "status" and not labels:
         return status(bus, tray(bus), ("icon", "title", "tooltip"))
+    if command == "icon-hash" and not labels:
+        return icon_hash(bus, tray(bus))
     if command == "menu" and not labels:
         return menu(bus, tray(bus))
     if command == "activate" and not labels:

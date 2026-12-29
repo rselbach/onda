@@ -497,7 +497,7 @@ Settings…
 Check for Updates…
 ---
 Quit Onda'
-  wait_until 'the idle tray menu' tray_is "icon audio-input-microphone-symbolic
+  wait_until 'the idle tray menu' tray_is "icon pixmap 32x32,64x64,128x128
 tooltip Onda, ready to dictate
 [Ready to Dictate — Ctrl+Alt+Space]
 Start Dictation
@@ -509,6 +509,8 @@ Language: English
   ---
   Other Language…
 ${menu_tail}"
+  local idle_icon_hash
+  idle_icon_hash="$(tray icon-hash)"
   tray click 'Language: English' 'Portuguese'
   wait_until 'Portuguese' tray_shows '  ✓ Portuguese'
   tray_shows 'Language: Portuguese'
@@ -517,7 +519,7 @@ ${menu_tail}"
   wait_until 'English' tray_shows 'Language: English'
   tray click 'Start Dictation'
   "${binary}" --start
-  wait_until 'the recording tray menu' tray_is "icon media-record-symbolic
+  wait_until 'the recording tray menu' tray_is "icon pixmap 32x32,64x64,128x128
 tooltip Onda, recording
 [Recording…]
 Stop Dictation
@@ -530,6 +532,9 @@ Language: English
   ---
   Other Language…
 ${menu_tail}"
+  local recording_icon_hash
+  recording_icon_hash="$(tray icon-hash)"
+  [[ "${recording_icon_hash}" != "${idle_icon_hash}" ]]
   tray click 'Cancel Dictation'
   wait_ready
   # Onda stays off the accessibility bus; the text fields are on it

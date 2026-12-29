@@ -1,6 +1,8 @@
 //! Optional StatusNotifierItem that renders the core's status menu. The
 //! launcher remains usable without a tray.
 
+use std::sync::LazyLock;
+
 use ksni::blocking::TrayMethods;
 use ksni::menu::{CheckmarkItem, StandardItem, SubMenu};
 use onda_domain::languages::LanguageSetting;
@@ -41,14 +43,111 @@ pub struct Tray {
     pub menu: Option<StatusMenu>,
 }
 
-fn icon_name(icon: TrayIcon) -> &'static str {
+const APP_ICON_32: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/tray-icon-32.argb32"));
+const APP_ICON_64: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/tray-icon-64.argb32"));
+const APP_ICON_128: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/tray-icon-128.argb32"));
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Badge {
+    None,
+    Recording,
+    Transcribing,
+    Preparing,
+    Warning,
+}
+
+fn badge_for(icon: TrayIcon) -> Badge {
     match icon {
-        TrayIcon::Ready => "audio-input-microphone-symbolic",
-        TrayIcon::Recording => "media-record-symbolic",
-        TrayIcon::Transcribing => "content-loading-symbolic",
-        // a themed icon cannot draw the ring; the label carries the percentage
-        TrayIcon::Preparing | TrayIcon::ProgressRing { .. } => "folder-download-symbolic",
-        TrayIcon::Warning => "dialog-warning-symbolic",
+        TrayIcon::Ready => Badge::None,
+        TrayIcon::Recording => Badge::Recording,
+        TrayIcon::Transcribing => Badge::Transcribing,
+        // a small corner badge cannot draw a ring; the title carries the percentage
+        TrayIcon::Preparing | TrayIcon::ProgressRing { .. } => Badge::Preparing,
+        TrayIcon::Warning => Badge::Warning,
+    }
+}
+
+fn badge_fill(badge: Badge) -> Option<[u8; 3]> {
+    match badge {
+        Badge::None => None,
+        Badge::Recording => Some([239, 68, 68]),
+        Badge::Transcribing => Some([56, 189, 248]),
+        Badge::Preparing => Some([37, 99, 235]),
+        Badge::Warning => Some([245, 158, 11]),
+    }
+}
+
+fn composite_over(dst: &mut [u8], src_a: f32, src_rgb: [u8; 3]) {
+    if src_a <= 0.0 {
+        return;
+    }
+    let dst_a = f32::from(dst[0]) / 255.0;
+    let out_a = src_a + dst_a * (1.0 - src_a);
+    if out_a <= 0.0 {
+        return;
+    }
+    for i in 0..3 {
+        let s = f32::from(src_rgb[i]) / 255.0;
+        let d = f32::from(dst[i + 1]) / 255.0;
+        let c = (s * src_a + d * dst_a * (1.0 - src_a)) / out_a;
+        dst[i + 1] = (c * 255.0).round().clamp(0.0, 255.0) as u8;
+    }
+    dst[0] = (out_a * 255.0).round().clamp(0.0, 255.0) as u8;
+}
+
+fn render_icon(size: i32, base: &[u8], badge: Badge) -> ksni::Icon {
+    let mut data = base.to_vec();
+    if let Some(fill) = badge_fill(badge) {
+        let dim = size as f32;
+        let cx = dim * 0.79;
+        let cy = dim * 0.79;
+        let outer_r = dim * 0.18;
+        let inner_r = dim * 0.135;
+        let ring = [15, 23, 42];
+        for y in 0..size {
+            let dy = (y as f32 + 0.5) - cy;
+            for x in 0..size {
+                let dx = (x as f32 + 0.5) - cx;
+                let dist = dx.hypot(dy);
+                if dist >= outer_r + 1.0 {
+                    continue;
+                }
+                let idx = ((y * size + x) * 4) as usize;
+                let outer_cov = (outer_r + 0.5 - dist).clamp(0.0, 1.0);
+                composite_over(&mut data[idx..idx + 4], outer_cov, ring);
+                let inner_cov = (inner_r + 0.5 - dist).clamp(0.0, 1.0);
+                composite_over(&mut data[idx..idx + 4], inner_cov, fill);
+            }
+        }
+    }
+    ksni::Icon {
+        width: size,
+        height: size,
+        data,
+    }
+}
+
+fn build_pixmaps(badge: Badge) -> Vec<ksni::Icon> {
+    [(32, APP_ICON_32), (64, APP_ICON_64), (128, APP_ICON_128)]
+        .into_iter()
+        .map(|(size, bytes)| render_icon(size, bytes, badge))
+        .collect()
+}
+
+fn icon_pixmaps(icon: TrayIcon) -> Vec<ksni::Icon> {
+    static READY: LazyLock<Vec<ksni::Icon>> = LazyLock::new(|| build_pixmaps(Badge::None));
+    static RECORDING: LazyLock<Vec<ksni::Icon>> = LazyLock::new(|| build_pixmaps(Badge::Recording));
+    static TRANSCRIBING: LazyLock<Vec<ksni::Icon>> =
+        LazyLock::new(|| build_pixmaps(Badge::Transcribing));
+    static PREPARING: LazyLock<Vec<ksni::Icon>> = LazyLock::new(|| build_pixmaps(Badge::Preparing));
+    static WARNING: LazyLock<Vec<ksni::Icon>> = LazyLock::new(|| build_pixmaps(Badge::Warning));
+
+    match badge_for(icon) {
+        Badge::None => READY.clone(),
+        Badge::Recording => RECORDING.clone(),
+        Badge::Transcribing => TRANSCRIBING.clone(),
+        Badge::Preparing => PREPARING.clone(),
+        Badge::Warning => WARNING.clone(),
     }
 }
 
@@ -86,7 +185,13 @@ impl ksni::Tray for Tray {
         self.view.accessibility_label.clone()
     }
     fn icon_name(&self) -> String {
-        icon_name(self.view.icon).into()
+        // Leave IconName empty so StatusNotifierItem hosts always render our
+        // embedded ARGB32 IconPixmap rather than trying theme lookups (which
+        // fail on some shells and draw a blank fallback box).
+        String::new()
+    }
+    fn icon_pixmap(&self) -> Vec<ksni::Icon> {
+        icon_pixmaps(self.view.icon)
     }
     fn tool_tip(&self) -> ksni::ToolTip {
         ksni::ToolTip {
@@ -661,7 +766,7 @@ mod tests {
                 (
                     AppStatus::Ready,
                     None,
-                    "audio-input-microphone-symbolic",
+                    Badge::None,
                     "Onda, ready to dictate",
                 ),
             ),
@@ -670,7 +775,7 @@ mod tests {
                 (
                     AppStatus::Recording,
                     None,
-                    "media-record-symbolic",
+                    Badge::Recording,
                     "Onda, recording",
                 ),
             ),
@@ -679,7 +784,7 @@ mod tests {
                 (
                     AppStatus::Transcribing,
                     None,
-                    "content-loading-symbolic",
+                    Badge::Transcribing,
                     "Onda, transcribing",
                 ),
             ),
@@ -688,7 +793,7 @@ mod tests {
                 (
                     AppStatus::Preparing { progress: None },
                     None,
-                    "folder-download-symbolic",
+                    Badge::Preparing,
                     "Onda, preparing speech model",
                 ),
             ),
@@ -699,7 +804,7 @@ mod tests {
                         progress: Some(0.426),
                     },
                     None,
-                    "folder-download-symbolic",
+                    Badge::Preparing,
                     "Onda, preparing speech model, 42 percent",
                 ),
             ),
@@ -708,7 +813,7 @@ mod tests {
                 (
                     AppStatus::Unavailable,
                     None,
-                    "dialog-warning-symbolic",
+                    Badge::Warning,
                     "Onda, model unavailable",
                 ),
             ),
@@ -717,21 +822,205 @@ mod tests {
                 (
                     AppStatus::Ready,
                     Some(MissingPermission::Microphone),
-                    "dialog-warning-symbolic",
+                    Badge::Warning,
                     "Onda, microphone access needed",
                 ),
             ),
         ]);
-        for (name, (status, missing, want_icon, want_label)) in cases {
+        let mut seen_by_badge: Vec<(Badge, Vec<u8>)> = Vec::new();
+        for (name, (status, missing, want_badge, want_label)) in cases {
             let (events, _sent) = async_channel::unbounded();
             let tray = Tray {
                 events,
                 view: tray_view(status, missing, false, PrivacyNaming::Accessibility),
                 menu: None,
             };
-            assert_eq!(ksni::Tray::icon_name(&tray), want_icon, "{name}");
+            assert_eq!(ksni::Tray::icon_name(&tray), "", "{name}");
+            let pixmaps = ksni::Tray::icon_pixmap(&tray);
+            let dims: Vec<(i32, i32)> = pixmaps.iter().map(|p| (p.width, p.height)).collect();
+            assert_eq!(dims, [(32, 32), (64, 64), (128, 128)], "{name}");
+            for pixmap in &pixmaps {
+                assert_eq!(
+                    pixmap.data.len(),
+                    (pixmap.width * pixmap.height * 4) as usize,
+                    "{name}"
+                );
+                // Top-left corner stays transparent (rounded icon, not a solid box).
+                assert_eq!(pixmap.data[0], 0, "{name}");
+                // Center pixel is opaque app artwork.
+                let mid = ((pixmap.height / 2) * pixmap.width + (pixmap.width / 2)) as usize * 4;
+                assert_eq!(pixmap.data[mid], 255, "{name}");
+            }
+            if want_badge == Badge::None {
+                assert_eq!(pixmaps[1].data.as_slice(), APP_ICON_64, "{name}");
+            } else {
+                assert_ne!(pixmaps[1].data.as_slice(), APP_ICON_64, "{name}");
+            }
+            if let Some((_, prev)) = seen_by_badge.iter().find(|(b, _)| *b == want_badge) {
+                assert_eq!(&pixmaps[1].data, prev, "{name}");
+            } else {
+                for (other_badge, other_data) in &seen_by_badge {
+                    assert_ne!(
+                        &pixmaps[1].data, other_data,
+                        "{name}: {want_badge:?} matched {other_badge:?}"
+                    );
+                }
+                seen_by_badge.push((want_badge, pixmaps[1].data.clone()));
+            }
             assert_eq!(ksni::Tray::tool_tip(&tray).title, want_label, "{name}");
             assert_eq!(ksni::Tray::title(&tray), want_label, "{name}");
         }
+    }
+
+    #[test]
+    #[ignore = "needs a private session bus"]
+    fn dbus_publishes_app_icon_pixmaps_with_empty_icon_name() {
+        use std::sync::{Arc, Mutex};
+        use std::time::{Duration, Instant};
+
+        use gio::prelude::*;
+
+        const WATCHER_XML: &str = r#"<node>
+          <interface name="org.kde.StatusNotifierWatcher">
+            <method name="RegisterStatusNotifierItem">
+              <arg name="service" type="s" direction="in"/>
+            </method>
+            <property name="IsStatusNotifierHostRegistered" type="b" access="read"/>
+            <property name="ProtocolVersion" type="i" access="read"/>
+            <property name="RegisteredStatusNotifierItems" type="as" access="read"/>
+          </interface>
+        </node>"#;
+
+        let conn = gio::bus_get_sync(gio::BusType::Session, gio::Cancellable::NONE)
+            .expect("private session bus");
+        let node = gio::DBusNodeInfo::for_xml(WATCHER_XML).expect("watcher XML");
+        let iface = node.interfaces()[0].clone();
+        let registered: Arc<Mutex<Option<String>>> = Arc::new(Mutex::new(None));
+        let registered_cb = Arc::clone(&registered);
+        let reg_id = conn
+            .register_object("/StatusNotifierWatcher", &iface)
+            .method_call(move |_conn, sender, _path, _iface, method, params, inv| {
+                if method == "RegisterStatusNotifierItem" {
+                    let arg: String = params.child_value(0).get().unwrap_or_default();
+                    let service = if arg.starts_with('/') {
+                        sender.map(str::to_owned).unwrap_or(arg)
+                    } else {
+                        arg
+                    };
+                    *registered_cb.lock().unwrap() = Some(service);
+                }
+                inv.return_value(None);
+            })
+            .property(|_conn, _sender, _path, _iface, prop| match prop {
+                "IsStatusNotifierHostRegistered" => true.to_variant(),
+                "ProtocolVersion" => 0i32.to_variant(),
+                _ => Vec::<String>::new().to_variant(),
+            })
+            .build()
+            .expect("register watcher object");
+        let _owner = gio::bus_own_name_on_connection(
+            &conn,
+            "org.kde.StatusNotifierWatcher",
+            gio::BusNameOwnerFlags::NONE,
+            |_, _| {},
+            |_, _| {},
+        );
+
+        let ctx = glib::MainContext::default();
+        let (events, _rx) = async_channel::unbounded();
+        let handle = start(events).expect("tray thread");
+
+        let deadline = Instant::now() + Duration::from_secs(5);
+        let service = loop {
+            while ctx.iteration(false) {}
+            if let Some(svc) = registered.lock().unwrap().clone() {
+                break svc;
+            }
+            assert!(
+                Instant::now() < deadline,
+                "tray did not register with StatusNotifierWatcher"
+            );
+            std::thread::sleep(Duration::from_millis(20));
+        };
+
+        let fetch_icon = || -> (String, Vec<(i32, i32, Vec<u8>)>) {
+            let reply = conn
+                .call_sync(
+                    Some(&service),
+                    "/StatusNotifierItem",
+                    "org.freedesktop.DBus.Properties",
+                    "GetAll",
+                    Some(&("org.kde.StatusNotifierItem",).to_variant()),
+                    Some(glib::VariantTy::new("(a{sv})").unwrap()),
+                    gio::DBusCallFlags::NONE,
+                    5000,
+                    gio::Cancellable::NONE,
+                )
+                .expect("GetAll StatusNotifierItem");
+            let dict = reply.child_value(0);
+            let mut icon_name = String::new();
+            let mut pixmaps = Vec::new();
+            for i in 0..dict.n_children() {
+                let entry = dict.child_value(i);
+                let key: String = entry.child_value(0).get().unwrap();
+                let val = entry.child_value(1).child_value(0);
+                if key == "IconName" {
+                    icon_name = val.get().unwrap();
+                } else if key == "IconPixmap" {
+                    for j in 0..val.n_children() {
+                        let item = val.child_value(j);
+                        let w: i32 = item.child_value(0).get().unwrap();
+                        let h: i32 = item.child_value(1).get().unwrap();
+                        let data: Vec<u8> = item.child_value(2).get().unwrap();
+                        pixmaps.push((w, h, data));
+                    }
+                }
+            }
+            (icon_name, pixmaps)
+        };
+
+        handle.set_view(tray_view(
+            AppStatus::Ready,
+            None,
+            false,
+            PrivacyNaming::Accessibility,
+        ));
+        let ready_pixmaps = loop {
+            let (name, pixmaps) = fetch_icon();
+            assert_eq!(name, "");
+            if pixmaps.len() == 3 && pixmaps[1].2 == APP_ICON_64 {
+                break pixmaps;
+            }
+            assert!(
+                Instant::now() < deadline,
+                "tray did not publish Ready app icon pixmap"
+            );
+            std::thread::sleep(Duration::from_millis(20));
+        };
+        let dims: Vec<(i32, i32)> = ready_pixmaps.iter().map(|(w, h, _)| (*w, *h)).collect();
+        assert_eq!(dims, [(32, 32), (64, 64), (128, 128)]);
+
+        handle.set_view(tray_view(
+            AppStatus::Recording,
+            None,
+            false,
+            PrivacyNaming::Accessibility,
+        ));
+        let recording_deadline = Instant::now() + Duration::from_secs(5);
+        loop {
+            let (name, pixmaps) = fetch_icon();
+            assert_eq!(name, "");
+            if pixmaps.len() == 3 && pixmaps[1].2 != ready_pixmaps[1].2 {
+                break;
+            }
+            assert!(
+                Instant::now() < recording_deadline,
+                "tray did not update IconPixmap on Recording"
+            );
+            std::thread::sleep(Duration::from_millis(20));
+        }
+
+        drop(handle);
+        let _ = conn.unregister_object(reg_id);
     }
 }

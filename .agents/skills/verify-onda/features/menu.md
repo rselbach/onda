@@ -71,12 +71,11 @@ What differs:
 
 - `menu-header` names the Linux shortcut: `Ready to Dictate — Ctrl+Alt+Space`.
 - `menu-tray-label` is the item's `Title` and `ToolTip`, and
-  `onda --status` answers the same text. The icon is a themed name, not a
-  drawing: `audio-input-microphone-symbolic` (ready),
-  `media-record-symbolic` (recording), `content-loading-symbolic`
-  (transcribing), `folder-download-symbolic` (preparing a model), and
-  `dialog-warning-symbolic` (warning). A download's percentage is in the
-  title.
+  `onda --status` answers the same text. The icon is published as embedded
+  ARGB32 `IconPixmap` entries (`32x32`, `64x64`, `128x128`) with an empty
+  `IconName` so tray hosts render Onda's application icon directly without
+  theme lookups (with a corner status badge for recording, transcribing,
+  preparing, and warning). A download's percentage is in the title.
 - `menu-dictation` adds a `Cancel Dictation` row while recording.
 - `menu-language` has no subtitle, so its parent reads
   `Language: <current>`.
