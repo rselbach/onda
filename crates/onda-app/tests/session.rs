@@ -78,6 +78,10 @@ async fn hold_records_provisionally_confirms_at_300_ms_and_types_on_release() {
         TrayIcon::Transcribing,
         "reports at once (DICT-11)"
     );
+    assert!(
+        !h.overlay().visible,
+        "release hides Pulse during the audio tail"
+    );
     assert_eq!(h.log.with("sound:"), vec!["sound:start", "sound:stop"]);
     sleep(500).await;
     assert_eq!(h.typed(), vec!["hello world"]);
@@ -790,6 +794,11 @@ async fn dict_19_cln_9_arch_6_cancel_in_every_phase_drops_the_session() {
                 eventually("the held step", || hold.started()).await;
             }
         }
+        assert_eq!(
+            h.overlay().visible,
+            matches!(phase, Phase::Recording),
+            "{phase:?}"
+        );
         h.app.cancel_dictation();
         eventually("idle", || h.idle()).await;
         hold.release();
@@ -1494,12 +1503,7 @@ async fn cleanup_outcomes() {
             "{}",
             tc.name
         );
-        assert_eq!(
-            h.processing_labels(),
-            vec!["Transcribing...", "Refining..."],
-            "{}: CLN-3",
-            tc.name
-        );
+        assert!(h.processing_labels().is_empty(), "{}", tc.name);
         assert!(h.notifications().is_empty(), "{}", tc.name);
     }
 }
@@ -1523,7 +1527,7 @@ async fn cln_2_missing_key_delivers_raw_silently() {
         entry.post_processing_error_description.as_deref(),
         Some("OpenRouter unavailable")
     );
-    assert_eq!(h.processing_labels(), vec!["Transcribing..."]);
+    assert!(h.processing_labels().is_empty());
 }
 
 #[tokio::test(start_paused = true)]
@@ -1640,10 +1644,7 @@ async fn apple_intelligence_cleans_on_device_without_a_key() {
         "{}",
         requests[0]
     );
-    assert_eq!(
-        h.processing_labels(),
-        vec!["Transcribing...", "Refining..."]
-    );
+    assert!(h.processing_labels().is_empty());
 }
 
 #[tokio::test(start_paused = true)]
@@ -1730,7 +1731,7 @@ async fn apple_intelligence_turned_off_delivers_raw_silently() {
         entry.post_processing_error_description.as_deref(),
         Some("Apple Intelligence unavailable")
     );
-    assert_eq!(h.processing_labels(), vec!["Transcribing..."]);
+    assert!(h.processing_labels().is_empty());
 }
 
 #[tokio::test(start_paused = true)]

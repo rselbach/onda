@@ -84,9 +84,10 @@ priv const HIDDEN: u8 = 0
 priv const CAPTURING: u8 = 1
 priv const TRANSCRIBING: u8 = 2
 priv const REFINING: u8 = 3
+priv const FINISHING: u8 = 4
 
-// Recording or retry opens a fresh panel. A recording that advances to
-// transcription keeps its preview and any warning already on screen.
+// Release closes the recording pill. Remember the session until it ends
+// so a later processing update can't reopen it like a direct retry.
 @export("onda_panel")
 pub fn panel(mut stage: u8, next: u8) -> u8 {
     match next {
@@ -96,11 +97,14 @@ pub fn panel(mut stage: u8, next: u8) -> u8 {
         }
         TRANSCRIBING => {
             if stage >= TRANSCRIBING { return 0 }
-            let fresh = stage == HIDDEN
+            if stage == CAPTURING {
+                stage = FINISHING
+                return 2
+            }
             stage = TRANSCRIBING
-            return if fresh { 1 } else { 2 }
+            return 1
         }
-        REFINING => if stage != HIDDEN { stage = REFINING }
+        REFINING => if stage == TRANSCRIBING { stage = REFINING }
         HIDDEN => stage = HIDDEN
         _ => {}
     }
@@ -119,11 +123,12 @@ pub struct PanelView {
 
 @export("onda_panel_view")
 pub fn panel_view(stage: u8, notice: bool, silent: bool, preview: bool, mut v: PanelView) {
-    v.icon = stage != HIDDEN
+    v.icon = stage != HIDDEN && stage != FINISHING
     v.visible = v.icon || notice
     v.controls = v.icon && !notice
     v.clock = v.controls && stage == CAPTURING
     v.content = if notice { 1 }
+        else if !v.visible { 0 }
         else if stage == TRANSCRIBING { 2 }
         else if stage == REFINING { 3 }
         else if silent { 4 }
@@ -145,12 +150,26 @@ test "a notice covers the controls and survives the end of recording" {
     let stage = HIDDEN
     let view = PanelView {}
     assert panel(mut stage, CAPTURING) == 1
-    assert panel(mut stage, TRANSCRIBING) == 2
     panel_view(stage, true, true, true, mut view)
     assert view.content == 1 && view.icon && !view.controls
+    assert panel(mut stage, TRANSCRIBING) == 2
+    panel_view(stage, true, true, true, mut view)
+    assert view.visible && view.content == 1 && !view.controls
     panel(mut stage, HIDDEN)
     panel_view(stage, true, false, false, mut view)
     assert view.visible && !view.icon
     panel_view(stage, false, false, false, mut view)
+    assert !view.visible
+}
+
+test "release hides the panel through transcription and cleanup" {
+    let stage = CAPTURING
+    let view = PanelView {}
+    assert panel(mut stage, TRANSCRIBING) == 2
+    panel_view(stage, false, false, true, mut view)
+    assert !view.visible && !view.controls && !view.icon
+    panel(mut stage, REFINING)
+    assert panel(mut stage, TRANSCRIBING) == 0
+    panel_view(stage, false, false, true, mut view)
     assert !view.visible
 }

@@ -36,8 +36,8 @@ Post-Processing page. Fresh installs default to `Local Model`.
   immediately when starting the download), "Delete", and real on-device
   cleanup via `onda-cleanup-helper` (`--cleanup-model coot-scribe-0.8b`).
 - `cln-test`: Test button, result and error alert.
-- `cln-overlay`: "Refining..." label and "Used Raw Transcript" notices
-  during dictation.
+- `cln-overlay`: the pill stays closed during cleanup after release.
+  Check that "Used Raw Transcript" notices still appear on fallback.
 
 ## How to get to it (user POV)
 
@@ -112,7 +112,7 @@ Main window > Post-Processing.
 - With no stored key, dictating with post-processing on is safe: CLN-2
   delivers the raw transcript and the entry's `metadata.json` records
   `postProcessingErrorDescription` "OpenRouter unavailable". Do not add a
-  key to reach "Refining...".
+  key to exercise cleanup.
 - The prompt sheet does not take background mouse clicks or `type-text`;
   press its buttons by element (accessibility press) and edit with
   `set-value`. A fresh `get-ax-state` is needed after the sheet opens, or
@@ -152,7 +152,7 @@ Driving it:
 Gotchas:
 
 - Use `sk-greendale-human-being` when a field needs a key. Every request
-  with it is refused, so "Refining..." and a real model list are out of
+  with it is refused, so successful cloud cleanup and a real model list are out of
   reach in a run.
 - `ui tree` never prints a password field. Keep keys out of screenshots
   too.

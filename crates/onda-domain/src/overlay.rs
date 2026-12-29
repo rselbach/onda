@@ -134,7 +134,7 @@ impl Overlay {
 
     /// The session entered Transcribing (OVL-10, OVL-11a).
     ///
-    /// From a shown recording, switches to processing. Otherwise (a retry,
+    /// After recording, hides the panel except for notices. Otherwise (a retry,
     /// or a provisional recording stopped before confirmation) resets and
     /// shows the overlay directly in processing mode with `target_app`.
     pub fn enter_transcribing(&mut self, target_app: Option<String>) -> TranscribingEntry {
@@ -152,8 +152,7 @@ impl Overlay {
         }
     }
 
-    /// Cleanup started: the label becomes "Refining..." (CLN-3). Ignored
-    /// without a session.
+    /// Updates a direct processing panel. A released recording stays hidden.
     pub fn enter_refining(&mut self) {
         crate::blood::onda_panel(&mut self.stage, REFINING);
     }
@@ -701,30 +700,7 @@ mod tests {
                 },
             },
             Case {
-                name: "processing beats silent microphone and keeps the preview",
-                setup: |o| {
-                    o.set_preview("Troy Barnes studies at Greendale Community College");
-                    o.enter_transcribing(None);
-                    o.set_silent(true);
-                },
-                want: OverlayContent::Processing {
-                    label: "Transcribing...",
-                    preview: Some("Troy Barnes studies at Greendale Community College".to_owned()),
-                },
-            },
-            Case {
-                name: "CLN-3 refining label",
-                setup: |o| {
-                    o.enter_transcribing(None);
-                    o.enter_refining();
-                },
-                want: OverlayContent::Processing {
-                    label: "Refining...",
-                    preview: None,
-                },
-            },
-            Case {
-                name: "notice beats processing",
+                name: "a notice after release remains visible",
                 setup: |o| {
                     o.enter_transcribing(None);
                     o.show_notice(notice("Couldn't Refine Transcript"), secs(0.0));
@@ -774,11 +750,11 @@ mod tests {
                 }),
             },
             Case {
-                name: "OVL-10 processing hides the clock",
+                name: "OVL-10 release hides the controls",
                 setup: |o| {
                     o.enter_transcribing(None);
                 },
-                want: Some(TrailingControls { clock: None }),
+                want: None,
             },
             Case {
                 name: "notice hides trailing controls",
@@ -836,62 +812,53 @@ mod tests {
     }
 
     #[test]
-    fn ovl_11a_transcribing_entry() {
-        struct Case {
-            name: &'static str,
-            setup: fn(&mut Overlay),
-            want: TranscribingEntry,
-            want_icon: OverlayIcon,
-        }
-        let cases = [
-            Case {
-                name: "from a shown recording",
-                setup: |o| o.show_recording(Some("edu.greendale.messenger".to_owned()), None),
-                want: TranscribingEntry::FromRecording,
-                want_icon: OverlayIcon::App("edu.greendale.messenger".to_owned()),
-            },
-            Case {
-                name: "retry with no recording",
-                setup: |_| {},
-                want: TranscribingEntry::Direct,
-                want_icon: OverlayIcon::App("edu.greendale.retry".to_owned()),
-            },
-            Case {
-                name: "already processing",
-                setup: |o| {
-                    o.show_recording(None, None);
-                    o.enter_transcribing(None);
-                },
-                want: TranscribingEntry::AlreadyProcessing,
-                want_icon: OverlayIcon::FrontmostApp,
-            },
-            Case {
-                name: "during an idle notice",
-                setup: |o| o.show_notice(notice("Paste Failed"), secs(0.0)),
-                want: TranscribingEntry::Direct,
-                want_icon: OverlayIcon::App("edu.greendale.retry".to_owned()),
-            },
-        ];
-        for tc in cases {
-            let mut overlay = Overlay::new();
-            (tc.setup)(&mut overlay);
-            let got = overlay.enter_transcribing(Some("edu.greendale.retry".to_owned()));
-            assert_eq!(got, tc.want, "{}", tc.name);
-            let view = overlay.view(None);
-            assert!(view.visible, "{}", tc.name);
-            assert!(
-                matches!(
-                    view.content,
-                    OverlayContent::Processing {
-                        label: "Transcribing...",
-                        ..
-                    }
-                ),
-                "{}",
-                tc.name
-            );
-            assert_eq!(view.icon, tc.want_icon, "{}", tc.name);
-        }
+    fn released_recording_stays_hidden_even_if_cleanup_is_slow() {
+        let mut overlay = recording();
+        overlay.set_preview("Troy Barnes studies at Greendale");
+        assert_eq!(
+            overlay.enter_transcribing(None),
+            TranscribingEntry::FromRecording
+        );
+        assert!(!overlay.view(None).visible);
+        assert_eq!(
+            overlay.enter_transcribing(None),
+            TranscribingEntry::AlreadyProcessing
+        );
+        overlay.enter_refining();
+        assert!(!overlay.view(None).visible);
+        overlay.show_notice(notice("Used Raw Transcript"), secs(1.0));
+        assert!(overlay.view(None).visible);
+        overlay.tick(secs(5.0));
+        assert!(!overlay.view(None).visible);
+    }
+
+    #[test]
+    fn ovl_11a_direct_retry_shows_progress() {
+        let mut overlay = Overlay::new();
+        let target = "edu.greendale.retry".to_owned();
+        assert_eq!(
+            overlay.enter_transcribing(Some(target.clone())),
+            TranscribingEntry::Direct
+        );
+        let view = overlay.view(None);
+        assert!(view.visible);
+        assert_eq!(view.icon, OverlayIcon::App(target));
+        assert_eq!(view.trailing, Some(TrailingControls { clock: None }));
+        assert_eq!(
+            view.content,
+            OverlayContent::Processing {
+                label: "Transcribing...",
+                preview: None,
+            }
+        );
+        overlay.enter_refining();
+        assert_eq!(
+            overlay.view(None).content,
+            OverlayContent::Processing {
+                label: "Refining...",
+                preview: None,
+            }
+        );
     }
 
     #[test]

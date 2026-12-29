@@ -1127,13 +1127,12 @@ impl Actor {
     }
 
     fn preview(&mut self, id: SessionId, text: String) {
-        if self.current_id() != Some(id) {
-            return;
-        }
-        if let Phase::Recording(recording) = &mut self.phase {
+        if let Phase::Recording(recording) = &mut self.phase
+            && recording.id == id
+        {
             recording.last_preview = Some(text.clone());
+            self.overlay.set_preview(text);
         }
-        self.overlay.set_preview(text);
     }
 
     fn capturing(&self, capture_id: u64) -> bool {
@@ -1153,9 +1152,6 @@ impl Actor {
                 self.overlay.push_level(level);
                 let silent = recording.silent.observe(level, now);
                 self.overlay.set_silent(silent);
-            }
-            Phase::Transcribing(t) if matches!(t.stage, Stage::Tail { .. }) => {
-                self.overlay.push_level(level);
             }
             Phase::Transcribing(_) | Phase::Idle | Phase::Starting(_) | Phase::Aborting(_) => {}
         }

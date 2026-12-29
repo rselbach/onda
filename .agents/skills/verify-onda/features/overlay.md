@@ -7,7 +7,7 @@ center of the screen with the pointer. Downloads use the same window.
 
 - `ovl-waveform`: five coral bars, clock and cancel button (OVL-6..8).
 - `ovl-preview`: two lines roll upward beside the waveform (OVL-9).
-- `ovl-processing`: "Transcribing..." sweep after stop (OVL-10).
+- `ovl-processing`: the recording pill closes on release (OVL-10).
 - `ovl-silent-mic`: "No sound from <device>" warning.
 - `ovl-notice`: 4 s red-triangle notice, e.g. "Still Transcribing" (OVL-12..14).
 - `ovl-no-focus-steal`: the target app stays frontmost (OVL-3).
@@ -27,9 +27,10 @@ session (for example right after launch with a fresh binary).
   `screenshot RUN_ID overlay-recording --window overlay` before speech and
   twice as the text wraps. Check that the newest words are visible without
   ellipses, the preceding line dims and the bottom edge stays put.
-- Processing: take a second overlay screenshot right after the hotkey is
-  released (within about 300 ms; parakeet is fast, so this is timing-luck;
-  long dictations of 20 s or more widen the window).
+- Processing: check `windows RUN_ID` immediately after release and during
+  on-device cleanup. The pill should disappear while the tray still shows
+  transcription in progress. Confirm delivery with `textedit RUN_ID read`.
+  A notice can still appear, and a manual retry shows its own progress.
 - Cancel button: during a Toggle session, `verify-onda windows RUN_ID`
   lists the overlay (layer 3) with its global `x`/`y` in points. The circled
   X is at `x+258, y+84` before speech, `x+394, y+84` with one line and
@@ -55,10 +56,9 @@ In a run the overlay is the X11 window `Onda Dictation`.
 
 Driving it:
 
-- `wait-window RUN_ID overlay` and `wait-window RUN_ID overlay --gone` mark
-  the start and the end of a session.
-- `screenshot RUN_ID NAME --window overlay` during a recording, and again
-  right after the stop for the transcribing state.
+- Use `wait-window RUN_ID overlay` and `screenshot RUN_ID NAME --window overlay`
+  during recording. After stop, check `wait-window RUN_ID overlay --gone`.
+  Wait for `wait-ready RUN_ID` separately before checking delivery.
 - Preview: `launch RUN_ID --model parakeet-unified`, `ctl RUN_ID start`,
   `say RUN_ID &`, and a screenshot 7 s into the recording. The overlay
   shows the words so far beside the waveform, and `log RUN_ID` has
