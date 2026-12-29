@@ -2,6 +2,15 @@
 // these buffers for one call. A short read leaves the event queued.
 #include <stddef.h>
 #include <stdint.h>
+#include <string.h>
+
+uint64_t onda_crest_png(uint8_t *output, size_t capacity) {
+    static const uint8_t png[] = {
+#embed "crest.png"
+    };
+    if (capacity >= sizeof png) memcpy(output, png, sizeof png);
+    return sizeof png;
+}
 
 typedef uint64_t (*Exchange)(const uint8_t *, size_t, uint8_t *, size_t);
 

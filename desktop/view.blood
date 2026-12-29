@@ -26,8 +26,9 @@ priv fn sidebar(mut v: ui.View<Msg>, s: State) {
         w: .Fixed { pt: 208.0 }, h: .Fill, gap: 4.0
         pad: ui.Insets.xy(16.0, 24.0), style: v.style(surface(plum()))
     }) { mut v =>
-        v.row("brand", ui.Box { gap: 10.0, align: .Center, pad: ui.Insets.xy(12.0, 4.0) }) { mut v =>
-            mark(mut v)
+        v.row("brand", ui.Box { gap: 9.0, align: .Center, pad: ui.Insets.xy(8.0, 1.0) }) { mut v =>
+            if s.brand.icon.is_none() { mark(mut v) }
+            else { v.image("icon", ui.Size.new(40.0, 38.0), s.brand.icon) }
             label(mut v, "Onda", 25.0, white(), ui.FACE_BOLD)
         }
         v.spacer("top", .Fill, .Fixed { pt: 22.0 })
@@ -63,9 +64,9 @@ priv fn home_page(mut v: ui.View<Msg>, s: State, h: Home) {
         _ => h.ready_line ?? "Set up Onda"
     }
     v.row("hero", ui.Box {
-        gap: 12.0, pad: ui.Insets.all(24.0), align: .Center, style: v.style(surface(plum(), 19.0))
+        gap: 12.0, pad: ui.Insets.xy(24.0, 0.0), min_h: 156.0, align: .Center, style: v.style(surface(plum(), 19.0))
     }) { mut v =>
-        v.col("intro", ui.Box { gap: 12.0 }) { mut v =>
+        v.col("intro", ui.Box { gap: 12.0, pad: ui.Insets.xy(0.0, 24.0) }) { mut v =>
             label(mut v, "DICTATION", 11.0, coral(), ui.FACE_SEMIBOLD)
             label(mut v, headline, 27.0, white(), ui.FACE_SEMIBOLD)
             if s.activity == "Recording" || s.activity == "Transcribing" {
@@ -88,7 +89,9 @@ priv fn home_page(mut v: ui.View<Msg>, s: State, h: Home) {
                     stroke(mut c, (i.to_f32() + 0.5) * width / 50.0, 54.0, amplitude(levels, i) * 3.4, 3.0, coral())
                 }
             }
-        } else { wave(mut v, width, 108.0) }
+        } else if s.activity == "Recording" || s.activity == "Transcribing" || s.brand.crest.is_none() {
+            wave(mut v, width, 108.0)
+        } else { surf(mut v, s.brand.crest) }
     }
     if s.shortcut_status is .Unavailable(reason) { shortcut_warning(mut v, reason) }
     v.col("checklist", card(mut v)) { mut v =>

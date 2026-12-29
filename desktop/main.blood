@@ -1,6 +1,7 @@
 namespace onda
 
 extern service Host {
+    fn crest_png(mut output: [u8]) -> u64 = "onda_crest_png"
     fn exchange(address: u64, input: [u8], mut output: [u8]) -> u64 = "onda_exchange"
     fn stage_meter_layer(enable: u32) = "onda_stage_meter_layer"
 }
@@ -33,6 +34,7 @@ priv fn send(action: str, id: str = "", value: str = "") -> Msg {
 }
 
 priv struct State {
+    brand: Brand = Brand {}
     page: str = ""
     home: Option<Home> = .None
     general: Option<General> = .None
@@ -336,6 +338,10 @@ pub fn run(address: u64) -> i32 {
         runner.set_quit_policy(.Explicit)
         runner.set_idle_wait_ms(0)
         if !runner.next(mut s, windows, draw, update) || runner.open_error_count() != 0 { return 2 }
+        // Main stays mounted while hidden, so its images live until runner.close().
+        let _ = runner.with_window(.Main) { mut win =>
+            s.brand = upload_brand(mut win) catch { _ => Brand {} }
+        }
         exchange(address, r#"["start","",""]"#)
         let buffer = Vec.filled<u8>(16384, 0)
         while !s.quit {

@@ -116,6 +116,32 @@ priv fn stroke(mut c: ui.canvas.Ctx, x: f32, y: f32, high: f32, width: f32, colo
         ui.canvas.StrokeStyle { ink: color, width })
 }
 
+priv struct Brand {
+    icon: ui.ImageId = ui.ImageId.none()
+    crest: ui.ImageId = ui.ImageId.none()
+}
+
+priv fn load_crest() -> image.Image needs { Host } fails { image.Error } {
+    let png = Vec.new<u8>()
+    let size = Host.crest_png(mut png.slice_mut(0, 0))
+    png.resize_u8(size, 0)
+    let _ = Host.crest_png(mut png.slice_mut(0, size))
+    image.png_decode(png.view_of(), image.Caps.default(), .Libpng)?
+}
+
+priv fn upload_brand(mut win: ui.Window) -> Brand needs { Host, ui.WindowHost } fails { image.Error } {
+    let art = load_crest()?
+    let icon = image.resample(art, 80, 76, .Lanczos)?
+    // The banner ends partway down the wave, above the base of the icon.
+    let w = art.w.to_u64()
+    let h = w * 138 / 196
+    if h > art.h.to_u64() { fail image.Error.Malformed }
+    Brand {
+        icon: win.upload_image(icon.pixels.view_of(), icon.w.to_u64(), icon.h.to_u64())
+        crest: win.upload_image(art.pixels.items.slice(0, w * h * 4), w, h)
+    }
+}
+
 priv fn mark(mut v: ui.View<Msg>) {
     v.canvas("mark", ui.Size { w: 35.0, h: 32.0 }) { mut c, _time =>
         for i in 0..7 {
@@ -126,18 +152,49 @@ priv fn mark(mut v: ui.View<Msg>) {
 }
 
 // The brand illustration is static. Only the live meter consumes RMS data.
-priv fn wave(mut v: ui.View<Msg>, width: f32, height: f32) {
+priv fn wave(mut v: ui.View<Msg>, width: f32, height: f32, start: f32 = 0.0, lift: f32 = 0.0) {
     v.canvas("wave", ui.Size { w: width, h: height }) { mut c, _time =>
-        let n = (width / 5.0).to_u64()
+        let n = ((width - start) / 5.0).to_u64()
         for i in 0..n {
             let t = i.to_f32() / n.to_f32()
             let envelope = std.f32.sin(3.14159 * t)
             let beat = 0.48 + 0.26 * std.f32.sin(22.0 * t) + 0.19 * std.f32.cos(50.0 * t)
-            let y = height * (0.5 + 0.12 * std.f32.sin(12.56 * t))
+            // Start just above the white brick, then settle onto the centerline.
+            let lead = (1.0 - t) * (1.0 - t)
+            let y = height * (0.5 + 0.12 * std.f32.sin(12.56 * t)) - lift * lead * lead
             let a = envelope * (height * 0.43) * beat
             let color = ui.Color.mix_srgb(coral(), ui.Color.srgb(255, 208, 134, 1.0), t)
-            stroke(mut c, 2.0 + 5.0 * i.to_f32(), y, 1.0 + a, 2.6, color)
+            stroke(mut c, start + 2.0 + 5.0 * i.to_f32(), y, 1.0 + a, 2.6, color)
         }
+    }
+}
+
+priv fn surf(mut v: ui.View<Msg>, crest: ui.ImageId) {
+    // Leave room for the sidebar, page padding and shortcut even at minimum width.
+    let width = std.num.clamp(v.width() - 570.0, 260.0, 406.0)
+    let scale = std.num.clamp(width / 406.0, 0.84, 1.0)
+    v.stack("surf", ui.Box { w: .Fixed { pt: width }, h: .Fill }) { mut v =>
+        v.col("break", ui.Box { h: .Fill, justify: .End }) { mut v =>
+            v.image("crest", ui.Size.new(196.0 * scale, 138.0 * scale), crest)
+        }
+        v.col("signal", ui.Box { h: .Fill, justify: .Center }) { mut v =>
+            wave(mut v, width, 108.0, 170.0 * scale, 90.0 * scale - 78.0)
+        }
+    }
+}
+
+test "the embedded crest has a transparent surround and a solid center" {
+    provide { Host } {
+        let art = load_crest()?
+        let w = art.w.to_u64()
+        let h = art.h.to_u64()
+        assert w >= 196 && h >= w * 138 / 196
+        for y in [0u64, h - 1] {
+            for x in [0u64, w - 1] {
+                assert art.pixels[(y * w + x) * 4 + 3] == 0
+            }
+        }
+        assert art.pixels[((h / 2) * w + w / 2) * 4 + 3] == 255
     }
 }
 
