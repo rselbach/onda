@@ -24,18 +24,45 @@ fn build_desktop() {
         .and_then(std::path::Path::parent)
         .expect("Cargo profile directory");
     let wrapper = root.join("blood-cc.sh");
+    let wrap_src = root.join("wgpu-instance-wrap.c");
+    let wrap_obj = out.join("wgpu-instance-wrap.o");
     for name in ["BLOOD", "CLANG"] {
         println!("cargo:rerun-if-env-changed={name}");
     }
     println!("cargo:rerun-if-changed={}", wrapper.display());
+    println!("cargo:rerun-if-changed={}", wrap_src.display());
     for file in fs::read_dir(&desktop).unwrap().flatten() {
         if file.path().is_file() {
             println!("cargo:rerun-if-changed={}", file.path().display());
         }
     }
+    let clang = env::var_os("CLANG").unwrap_or_else(|| "clang".into());
+    let wrap_status = Command::new(&clang)
+        .args([
+            "-c",
+            "-fPIC",
+            "-O2",
+            "-Wall",
+            "-Wextra",
+            "-Werror",
+            "-I/usr/local/include",
+        ])
+        .arg(&wrap_src)
+        .arg("-o")
+        .arg(&wrap_obj)
+        .status()
+        .expect("compile wgpu instance wrapper");
+    assert!(
+        wrap_status.success(),
+        "compiling {} failed. Run scripts/setup-linux-renderer.sh first",
+        wrap_src.display()
+    );
     let blood = env::var_os("BLOOD").unwrap_or_else(|| "blood".into());
     let mut command = Command::new(&blood);
-    command.current_dir(&desktop).env("BLOOD_CC", &wrapper);
+    command
+        .current_dir(&desktop)
+        .env("BLOOD_CC", &wrapper)
+        .env("ONDA_WGPU_WRAP_OBJ", &wrap_obj);
     command.args(["build", "onda", "--emit", "cdylib"]);
     if env::var("PROFILE").unwrap() == "debug" {
         command.arg("--dev");

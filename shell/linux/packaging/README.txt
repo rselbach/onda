@@ -30,7 +30,7 @@ Archive runtime dependencies on Fedora:
 
 Archive runtime dependencies on Arch Linux:
   sudo pacman -S --needed glib2 alsa-lib gcc-libs fontconfig harfbuzz freetype2 \
-    wayland libxkbcommon dbus libsecret libxcb vulkan-icd-loader \
+    wayland libxkbcommon dbus libsecret libxcb vulkan-icd-loader vulkan-driver \
     wl-clipboard wtype xclip xdg-desktop-portal
 
 Muting other audio while you dictate also needs pactl, from pulseaudio-utils

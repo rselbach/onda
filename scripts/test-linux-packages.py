@@ -32,6 +32,10 @@ def verify(prefix, version, kind="tar.gz"):
     linked = run("ldd", str(desktop), env=env).decode()
     assert "not found" not in linked, linked
     assert str(prefix / "lib/onda/libwgpu_native.so") in linked, linked
+    desktop_syms = run("nm", "-D", str(desktop), env=env).decode()
+    assert "wgpuAdapterGetInfo" in desktop_syms, (
+        "libOndaDesktop.so is missing the wgpuCreateInstance noncompliant-adapter wrapper"
+    )
     helper = prefix / "lib/onda/onda-cleanup-helper"
     assert helper.is_file() and os.access(helper, os.X_OK), helper
     linked = run("ldd", str(helper), env=env).decode()
@@ -72,6 +76,17 @@ def main():
             "--",
             sys.executable,
             str(ROOT / "scripts/test-linux-package-launch.py"),
+            str(archive / "bin/onda"),
+        )
+        run(
+            "xvfb-run",
+            "-a",
+            "dbus-run-session",
+            "--config-file=" + str(ROOT / "shell/linux/tests/dbus-session.conf"),
+            "--",
+            sys.executable,
+            str(ROOT / "scripts/test-linux-package-launch.py"),
+            "--noncompliant-vulkan",
             str(archive / "bin/onda"),
         )
         installed = work / "install with spaces"
@@ -133,6 +148,8 @@ def main():
                 "fontconfig",
                 "harfbuzz",
                 "freetype2",
+                "vulkan-icd-loader",
+                "vulkan-driver",
             ):
                 assert f"depend = {dependency}" in metadata, metadata
             assert "optdepend = gnome-keyring\n" in metadata, metadata

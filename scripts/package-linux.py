@@ -197,6 +197,7 @@ def dependencies(binary, desktop, renderer, helper):
         "libxkbcommon",
         "libxcb",
         "vulkan-icd-loader",
+        "vulkan-driver",
         "wayland",
     ]
     # nFPM does not automatically generate ELF dependency requirements.
