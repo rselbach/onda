@@ -17,12 +17,12 @@ fn build_tray_icons() {
     use std::{env, path::PathBuf, process::Command};
 
     let root = PathBuf::from(env::var_os("CARGO_MANIFEST_DIR").unwrap());
-    let icons = root.join("../../assets/AppIcon.appiconset");
+    let source = root.join("../../assets/AppIcon.appiconset/icon_512x512.png");
     let out = PathBuf::from(env::var_os("OUT_DIR").unwrap());
-    let decoder = r#"
-import struct, sys, zlib
+    let generator = r#"
+import collections, math, struct, sys, zlib
 
-src, dst, want = sys.argv[1], sys.argv[2], int(sys.argv[3])
+src, out_dir = sys.argv[1], sys.argv[2]
 data = open(src, "rb").read()
 if data[:8] != b"\x89PNG\r\n\x1a\n":
     raise SystemExit(f"{src}: not a PNG")
@@ -39,8 +39,8 @@ while pos < len(data):
         idat.extend(chunk)
     elif kind == b"IEND":
         break
-if (width, height) != (want, want) or bit_depth != 8 or color_type != 6 or interlace != 0:
-    raise SystemExit(f"{src}: expected {want}x{want} 8-bit non-interlaced RGBA PNG")
+if (width, height) != (512, 512) or bit_depth != 8 or color_type != 6 or interlace != 0:
+    raise SystemExit(f"{src}: expected 512x512 8-bit non-interlaced RGBA PNG")
 raw = zlib.decompress(idat)
 stride = width * 4
 if len(raw) != height * (stride + 1):
@@ -70,35 +70,149 @@ for y in range(height):
         else:
             raise SystemExit(f"{src}: unsupported PNG filter {filt}")
         rgba[dst_row + x] = pixel
-argb = bytearray(len(rgba))
-argb[0::4] = rgba[3::4]
-argb[1::4] = rgba[0::4]
-argb[2::4] = rgba[1::4]
-argb[3::4] = rgba[2::4]
-open(dst, "wb").write(argb)
+
+def px(x, y):
+    i = (y * width + x) * 4
+    return rgba[i], rgba[i + 1], rgba[i + 2], rgba[i + 3]
+
+# Bilinear model of the rounded-square gradient background from four corner samples.
+tl = px(80, 80)[:3]
+tr = px(430, 80)[:3]
+bl = px(80, 430)[:3]
+br = px(430, 430)[:3]
+
+def bg_at(x, y):
+    tx = (x - 80.0) / 350.0
+    ty = (y - 80.0) / 350.0
+    return (
+        (tl[0] * (1.0 - tx) + tr[0] * tx) * (1.0 - ty) + (bl[0] * (1.0 - tx) + br[0] * tx) * ty,
+        (tl[1] * (1.0 - tx) + tr[1] * tx) * (1.0 - ty) + (bl[1] * (1.0 - tx) + br[1] * tx) * ty,
+        (tl[2] * (1.0 - tx) + tr[2] * tx) * (1.0 - ty) + (bl[2] * (1.0 - tx) + br[2] * tx) * ty,
+    )
+
+def bg_dist(x, y):
+    r, g, b, a = px(x, y)
+    if a < 10:
+        return 0.0
+    br_, bg_, bb_ = bg_at(x, y)
+    return math.sqrt((r - br_) ** 2 + (g - bg_) ** 2 + (b - bb_) ** 2)
+
+# Remove only exterior background via border-connected flood fill so interior artwork stays intact.
+bg_mask = bytearray(width * height)
+queue = collections.deque()
+thresh = 14.0
+for x in range(width):
+    for y in (0, height - 1):
+        if bg_dist(x, y) <= thresh:
+            bg_mask[y * width + x] = 1
+            queue.append((x, y))
+for y in range(1, height - 1):
+    for x in (0, width - 1):
+        if bg_dist(x, y) <= thresh:
+            bg_mask[y * width + x] = 1
+            queue.append((x, y))
+
+while queue:
+    x, y = queue.popleft()
+    for nx, ny in ((x - 1, y), (x + 1, y), (x, y - 1), (x, y + 1)):
+        if 0 <= nx < width and 0 <= ny < height:
+            idx = ny * width + nx
+            if not bg_mask[idx] and bg_dist(nx, ny) <= thresh:
+                bg_mask[idx] = 1
+                queue.append((nx, ny))
+
+cut = bytearray(rgba)
+min_x, min_y, max_x, max_y = width, height, 0, 0
+for y in range(height):
+    for x in range(width):
+        idx = y * width + x
+        off = idx * 4
+        if bg_mask[idx]:
+            cut[off:off + 4] = b"\x00\x00\x00\x00"
+            continue
+        touches_bg = False
+        for nx, ny in ((x - 1, y), (x + 1, y), (x, y - 1), (x, y + 1)):
+            if 0 <= nx < width and 0 <= ny < height and bg_mask[ny * width + nx]:
+                touches_bg = True
+                break
+        if touches_bg:
+            alpha = max(0.0, min(1.0, (bg_dist(x, y) - thresh) / 20.0))
+            if alpha < 0.05:
+                cut[off:off + 4] = b"\x00\x00\x00\x00"
+                continue
+            if alpha < 1.0:
+                br_, bg_, bb_ = bg_at(x, y)
+                for c, bc in enumerate((br_, bg_, bb_)):
+                    fg = (cut[off + c] - bc * (1.0 - alpha)) / alpha
+                    cut[off + c] = max(0, min(255, round(fg)))
+                cut[off + 3] = round(cut[off + 3] * alpha)
+        if cut[off + 3] > 0:
+            if x < min_x: min_x = x
+            if y < min_y: min_y = y
+            if x > max_x: max_x = x
+            if y > max_y: max_y = y
+
+bw = max_x - min_x + 1
+bh = max_y - min_y + 1
+if bw <= 0 or bh <= 0:
+    raise SystemExit(f"{src}: empty subject cutout")
+side = max(bw, bh)
+pad = round(side * 0.04)
+canvas = side + 2 * pad
+ox = pad + (side - bw) // 2
+oy = pad + (side - bh) // 2
+
+for target in (32, 64, 128):
+    argb = bytearray(target * target * 4)
+    scale = canvas / target
+    for ty in range(target):
+        sy0 = ty * scale
+        sy1 = (ty + 1) * scale
+        iy0 = int(math.floor(sy0))
+        iy1 = int(math.ceil(sy1))
+        for tx in range(target):
+            sx0 = tx * scale
+            sx1 = (tx + 1) * scale
+            ix0 = int(math.floor(sx0))
+            ix1 = int(math.ceil(sx1))
+            acc_r = acc_g = acc_b = acc_a = total_w = 0.0
+            for cy in range(iy0, iy1):
+                wy = min(cy + 1.0, sy1) - max(float(cy), sy0)
+                src_y = cy - oy + min_y
+                for cx in range(ix0, ix1):
+                    wx = min(cx + 1.0, sx1) - max(float(cx), sx0)
+                    wt = wx * wy
+                    total_w += wt
+                    src_x = cx - ox + min_x
+                    if min_x <= src_x <= max_x and min_y <= src_y <= max_y:
+                        o = (src_y * width + src_x) * 4
+                        a = cut[o + 3] / 255.0
+                        acc_a += a * wt
+                        acc_r += (cut[o] / 255.0) * a * wt
+                        acc_g += (cut[o + 1] / 255.0) * a * wt
+                        acc_b += (cut[o + 2] / 255.0) * a * wt
+            out_a = acc_a / total_w if total_w > 0.0 else 0.0
+            if out_a > 1e-4:
+                i = (ty * target + tx) * 4
+                argb[i] = max(0, min(255, round(out_a * 255.0)))
+                argb[i + 1] = max(0, min(255, round((acc_r / acc_a) * 255.0)))
+                argb[i + 2] = max(0, min(255, round((acc_g / acc_a) * 255.0)))
+                argb[i + 3] = max(0, min(255, round((acc_b / acc_a) * 255.0)))
+    open(f"{out_dir}/tray-icon-{target}.argb32", "wb").write(argb)
 "#;
 
-    for (file, size) in [
-        ("icon_32x32.png", 32u32),
-        ("icon_32x32@2x.png", 64u32),
-        ("icon_128x128.png", 128u32),
-    ] {
-        let source = icons.join(file);
-        let target = out.join(format!("tray-icon-{size}.argb32"));
-        println!("cargo:rerun-if-changed={}", source.display());
-        let status = Command::new("python3")
-            .args(["-c", decoder])
-            .arg(&source)
-            .arg(&target)
-            .arg(size.to_string())
-            .status()
-            .expect("run python3 to decode app icon PNG");
-        assert!(
-            status.success(),
-            "decoding {} for Linux tray icon failed",
-            source.display()
-        );
-    }
+    println!("cargo:rerun-if-changed={}", source.display());
+    let status = Command::new("python3")
+        .args(["-c", generator])
+        .arg(&source)
+        .arg(&out)
+        .status()
+        .expect("run python3 to generate Linux tray icon pixmaps");
+    assert!(
+        status.success(),
+        "generating Linux tray icon pixmaps from {} failed",
+        source.display()
+    );
 }
 
 fn build_desktop() {
