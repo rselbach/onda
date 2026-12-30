@@ -113,7 +113,7 @@ impl RegistrationFailureNotice {
     pub fn new(shortcut: &Shortcut, status: i32, platform: Platform) -> Self {
         let display = shortcut.display(platform.key_names);
         let reason = match crate::blood::onda_registration_notice(
-            platform.typing_permission.is_some(),
+            shortcut.needs_accessibility(platform),
             shortcut.is_lone_modifier(),
             platform.error_code_term.is_some(),
             status,
@@ -716,6 +716,13 @@ mod tests {
                 shortcut: Shortcut::OPTION_SPACE,
                 trusted: false,
                 platform: macos,
+                want_grant: false,
+            },
+            Case {
+                name: "Right Alt needs no Linux paste consent",
+                shortcut: lone.clone(),
+                trusted: false,
+                platform: Platform::linux_with_paste_permission(),
                 want_grant: false,
             },
             Case {

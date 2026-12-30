@@ -78,7 +78,7 @@ pub fn fn_key_warning(
     platform: Platform,
 ) -> Option<&'static str> {
     warning_from_code(crate::blood::onda_globe_fn_warning(
-        platform.lone_modifier_hotkeys,
+        platform.all_modifier_hotkeys,
         shortcut.lone_modifier() == Some(ModifierKey::Fn),
         action.code(),
     ))

@@ -184,8 +184,10 @@ removes your custom prompt. Onda does not accept a blank prompt.
 ## Desktop integration
 
 - **Recording a shortcut:** click **Record Shortcut** on the Hotkey page, or
-  under **Another shortcut** in the first-run wizard, and press a key with
-  Ctrl, Alt, or Super. Escape cancels. Modifier-only gestures are unavailable.
+  under **Another shortcut** in the first-run wizard. Press and release **Right
+  Alt** alone, or press a key with Ctrl, Alt, or Super. Escape cancels.
+  Right Alt is also a preset in setup. On layouts where the key acts as AltGr,
+  the recorder requires a key that produces `Alt_R`.
   Blood's Linux input backend reports layout-dependent keysyms rather than
   physical evdev keycodes and reserves `Ctrl+Q`, `F11`, and `Ctrl+Super+F`.
   The desktop keeps some combinations for itself, such as many Super
@@ -193,10 +195,18 @@ removes your custom prompt. Onda does not accept a blank prompt.
 - **Wayland shortcuts:** `xx-hotkey-v1` directly when the compositor advertises
   it (such as Hyprland 0.57+), otherwise the GlobalShortcuts portal, with the
   desktop's granted shortcut displayed in the window. The initial preference is
-  Ctrl+Alt+Space.
-- **X11 shortcuts:** native global key grabs. Onda claims the key by its place
-  on the keyboard, so a shortcut stays on the keys you pressed in every
-  keyboard layout.
+  Ctrl+Alt+Space. Portal desktops decide which shortcuts to grant.
+- **Right Alt on Hyprland:** With `xx-hotkey-v1` and Lua IPC, select **Hold**
+  to record while the key is down. Toggle and Automatic also work. While
+  Right Alt is selected, Onda adds a temporary, non-consuming binding.
+  The binding reports press, release and chord events without sending the
+  other key to Onda. No config file changes are needed. If another dictation
+  tool already owns Right Alt, free that binding before selecting it in Onda.
+  With only `xx-hotkey-v1`, Right Alt toggles recording on release.
+- **X11 shortcuts:** Onda observes Right Alt with XInput2 so combinations
+  still reach the focused app. Other shortcuts use native global key grabs.
+  Onda claims the key by its place on the keyboard, so a shortcut stays on
+  the keys you pressed in every keyboard layout.
 - **Paste:** `wl-copy` plus `wtype` when the compositor advertises virtual
   keyboards, otherwise a keyboard-only RemoteDesktop portal session. On
   desktops that need the portal, the setup wizard's **Allow access** step

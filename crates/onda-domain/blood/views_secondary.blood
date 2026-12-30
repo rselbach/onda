@@ -466,6 +466,7 @@ priv struct VS_HotkeyIn {
     default_display: str
     hotkey_footer: str
     activation: str
+    tap_only: bool = false
 }
 
 @derive(std.Json)
@@ -490,9 +491,9 @@ priv fn vs_activation_description(mode: str) -> str {
 
 priv fn vs_build_hotkey(move input: VS_HotkeyIn) -> VS_HotkeyOut {
     let options = Vec.with_capacity<VS_ActivationOption>(3)
-    options.push(VS_ActivationOption { mode: "Hold", title: "Hold" })
+    if !input.tap_only { options.push(VS_ActivationOption { mode: "Hold", title: "Hold" }) }
     options.push(VS_ActivationOption { mode: "Toggle", title: "Toggle" })
-    options.push(VS_ActivationOption { mode: "Automatic", title: "Automatic" })
+    if !input.tap_only { options.push(VS_ActivationOption { mode: "Automatic", title: "Automatic" }) }
     VS_HotkeyOut {
         press_to_talk_label: "Press to talk",
         reset: VS_ButtonView {
@@ -502,8 +503,10 @@ priv fn vs_build_hotkey(move input: VS_HotkeyIn) -> VS_HotkeyOut {
         footer: input.hotkey_footer,
         activation_label: "Activation",
         activation_options: move options,
-        activation_description: vs_activation_description(input.activation),
-        activation: move input.activation,
+        activation_description: if input.tap_only {
+            "Your desktop reports Right Alt on release. Tap once to start recording and again to stop."
+        } else { vs_activation_description(input.activation) },
+        activation: if input.tap_only { "Toggle" } else { move input.activation },
     }
 }
 
@@ -767,6 +770,13 @@ test "vs_hotkey, vs_replacements, vs_notice, and vs_sidebar produce expected cop
     assert hk.reset.enabled && hk.reset.title == "Reset to Ctrl+Alt+Space"
     assert hk.activation_options.len() == 3
     assert hk.activation_description == "Tap once to start recording, tap again to stop."
+
+    let tap = vs_build_hotkey(VS_HotkeyIn {
+        shortcut_equals_default: false, default_display: "Ctrl+Alt+Space",
+        hotkey_footer: "footer", activation: "Hold", tap_only: true,
+    })
+    assert tap.activation == "Toggle" && tap.activation_options.len() == 1
+    assert tap.activation_options[0].mode == tap.activation
 
     let rep = vs_build_replacements(VS_ReplacementsIn { rows: Vec.new<VS_ReplacementRow>(), revision: 7 })
     assert rep.revision == 7

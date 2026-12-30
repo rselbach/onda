@@ -51,7 +51,7 @@ priv const MESSAGE_COULD_NOT_START: u8 = 1
 @repr(C)
 @derive(Copy)
 pub struct Recorder {
-    lone_modifiers: bool = false
+    all_modifiers: bool = false
     recording: bool = false
     armed: u8 = 0
     message: u8 = 0
@@ -66,8 +66,8 @@ priv fn recorder_family(code: u8) -> u8 {
 }
 
 @export("onda_recorder_init")
-pub fn recorder_init(mut r: Recorder, lone_modifiers: bool) {
-    r = Recorder { lone_modifiers: lone_modifiers, recording: false, armed: 0, message: MESSAGE_NONE }
+pub fn recorder_init(mut r: Recorder, all_modifiers: bool) {
+    r = Recorder { all_modifiers: all_modifiers, recording: false, armed: 0, message: MESSAGE_NONE }
 }
 
 @export("onda_recorder_start")
@@ -96,7 +96,13 @@ pub fn recorder_stop(mut r: Recorder) -> bool {
 @export("onda_recorder_flags")
 pub fn recorder_flags(mut r: Recorder, modifier: u8, held: u8, fn_key: bool) -> u8 {
     if !r.recording { return REC_PASS }
-    if !r.lone_modifiers || modifier == 0 { return REC_WAIT }
+    if modifier == 0 { return REC_WAIT }
+    // Right Alt (4) is the only lone modifier on Linux. Joining it with
+    // another modifier disarms it, even if Alt is released last.
+    if !r.all_modifiers && modifier != 4 {
+        r.armed = 0
+        return REC_WAIT
+    }
     let family = recorder_family(modifier)
     let contains = if modifier == 9 { fn_key } else { held & family != 0 }
     if contains {
@@ -295,7 +301,7 @@ test "globe settings map to warnings only for the Fn shortcut" {
 }
 
 test "solo modifier arms on press and commits only on its release" {
-    let r = Recorder { lone_modifiers: true, recording: false, armed: 0, message: 0 }
+    let r = Recorder { all_modifiers: true, recording: false, armed: 0, message: 0 }
     recorder_start(mut r)
     assert r.recording
     assert recorder_flags(mut r, 4, 2, false) == REC_WAIT && r.armed == 4
@@ -306,13 +312,14 @@ test "solo modifier arms on press and commits only on its release" {
 }
 
 test "recorder validation and lifecycle transitions" {
-    let r = Recorder { lone_modifiers: false, recording: false, armed: 0, message: 0 }
+    let r = Recorder { all_modifiers: false, recording: false, armed: 0, message: 0 }
     recorder_failed(mut r)
     assert !r.recording && r.message == MESSAGE_COULD_NOT_START
     assert !recorder_stop(mut r) && r.message == MESSAGE_COULD_NOT_START
     recorder_start(mut r)
     assert r.recording && r.message == MESSAGE_NONE
-    assert recorder_flags(mut r, 4, 2, false) == REC_WAIT && r.armed == 0
+    assert recorder_flags(mut r, 3, 2, false) == REC_WAIT && r.armed == 0
+    assert recorder_flags(mut r, 4, 2, false) == REC_WAIT && r.armed == 4
     assert recorder_key(mut r, false, 2) == REC_REJECT
     assert r.recording && r.message == 3
     assert recorder_key(mut r, false, 0) == 3 && !r.recording && r.message == 0

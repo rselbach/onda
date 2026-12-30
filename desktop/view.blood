@@ -230,15 +230,15 @@ priv fn recorder(mut v: ui.View<Msg>, s: State) {
                 bg: .Some(tint()), border_w: 1.5, border: .Some(accent())
             })
             v.col("shortcut_capture", ui.Box { w: .Fill, style: st }) { mut v =>
-                copy(mut v, "prompt", "Press your shortcut combination (Escape to cancel)", ink(), 13.0)
+                copy(mut v, "prompt", k.help_text, ink(), 13.0)
             }
             v.on_input(|move ev| match ev.kind {
-                .Down { .. } | .Key { .. } | .Text { .. } => .Send(.RecorderInput(move ev))
-                .KeyUp { .. } | .Mods => .Take
+                .Down { .. } | .Key { .. } | .Text { .. } | .Mods | .Blur => .Send(.RecorderInput(move ev))
+                .KeyUp { .. } => .Take
                 _ => .Pass
             })
         }
-        copy(mut v, "help", k.help_text)
+        if !std.os.linux() || !k.recording { copy(mut v, "help", k.help_text) }
         if !k.recording {
             match s.shortcut_status {
                 .Unavailable(reason) => shortcut_warning(mut v, reason)
@@ -256,11 +256,13 @@ priv fn hotkey_page(mut v: ui.View<Msg>, s: State, h: Hotkey) {
         label(mut v, "Press to talk", 17.0, ink(), 2)
         recorder(mut v, s)
         button(mut v, "reset", h.reset.title, send("reset"), .Normal, h.reset.enabled)
-        copy(mut v, "foot", h.footer)
+        if s.shortcut is .Some(k) {
+            if !k.recording || !std.os.linux() { copy(mut v, "foot", h.footer) }
+        }
     }
     v.col("mode", card(mut v)) { mut v =>
         label(mut v, "Activation", 17.0, ink(), 2)
-        choices(mut v, "activation", h.activation_options, h.activation)
+        if h.activation_options.len() > 1 { choices(mut v, "activation", h.activation_options, h.activation) }
         copy(mut v, "explain", h.activation_description)
     }
 }

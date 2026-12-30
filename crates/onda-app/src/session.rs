@@ -440,6 +440,16 @@ pub(crate) struct Actor {
     ui: Ui,
 }
 
+// Compositors that report a lone modifier on release deliver a tap even
+// after a long hold. Never overwrite the user's mode for other shortcuts.
+fn effective_settings(ports: &Ports) -> Arc<Settings> {
+    let mut settings = ports.settings.snapshot();
+    if ports.platform.tap_only(&settings.hotkey) {
+        settings.activation_mode = ActivationMode::Toggle;
+    }
+    Arc::new(settings)
+}
+
 impl Actor {
     pub(crate) fn new(
         ports: Ports,
@@ -471,7 +481,7 @@ impl Actor {
             }),
         );
         let media = ports.media.clone().map(Media::spawn);
-        let settings = Arc::new(ports.settings.snapshot());
+        let settings = effective_settings(&ports);
         Self {
             messages,
             origin: Instant::now(),
@@ -1970,7 +1980,7 @@ impl Actor {
     // --- state reads ---
 
     fn refresh_settings(&mut self) {
-        self.settings = Arc::new(self.ports.settings.snapshot());
+        self.settings = effective_settings(&self.ports);
     }
 
     fn refresh_permissions(&mut self) {
@@ -2022,7 +2032,9 @@ impl Actor {
         self.ports.platform.typing_permission.is_some()
             && accessibility_needed(
                 self.settings.output_mode,
-                self.settings.hotkey.is_lone_modifier(),
+                self.settings
+                    .hotkey
+                    .needs_accessibility(self.ports.platform),
             )
     }
 

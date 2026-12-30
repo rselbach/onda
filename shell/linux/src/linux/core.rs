@@ -54,11 +54,18 @@ pub fn data_dir() -> anyhow::Result<PathBuf> {
 
 impl Core {
     pub fn new(events: async_channel::Sender<Message>) -> anyhow::Result<Self> {
-        let platform = if super::output::needs_portal_keyboard() {
+        let mut platform = if super::output::needs_portal_keyboard() {
             Platform::linux_with_paste_permission()
         } else {
             Platform::linux()
         };
+        platform.right_alt_tap_only = super::process::wayland()
+            && super::process::wayland_globals_match(|globals| {
+                globals
+                    .iter()
+                    .any(|g| g.interface == "xx_hotkey_manager_v1")
+            })
+            && !super::hotkeys::hyprland_hold_available();
         let language = std::env::var("LANG")
             .ok()
             .and_then(|locale| locale.split(['_', '.', '-']).next().map(str::to_owned));

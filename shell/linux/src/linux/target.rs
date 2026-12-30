@@ -3,10 +3,7 @@
 //! Ordinary Wayland compositors without an active-window IPC (such as GNOME
 //! and KDE) have no target; see the README.
 
-use std::io::{Read, Write};
-use std::os::unix::net::UnixStream;
-use std::path::{Path, PathBuf};
-use std::time::Duration;
+use std::path::Path;
 
 use gio_unix::{DesktopAppInfo, prelude::*};
 use onda_app::ports::Target;
@@ -21,9 +18,7 @@ use x11rb::{
     rust_connection::RustConnection,
 };
 
-use super::process;
-
-const HYPRLAND_IPC_TIMEOUT: Duration = Duration::from_millis(200);
+use super::{hyprland, process};
 
 /// Known terminal emulator window classes / desktop IDs used as a fallback
 /// when no `.desktop` entry declares `Categories=...;TerminalEmulator;`.
@@ -97,7 +92,7 @@ struct HyprlandWindow {
 /// compositor exposes no active-window query; an error when a query failed.
 pub fn focused() -> anyhow::Result<Option<Target>> {
     if process::wayland() {
-        let Some(socket) = hyprland_socket_path() else {
+        let Some(socket) = hyprland::socket_path() else {
             return Ok(None);
         };
         return focused_hyprland_at(&socket, &entries());
@@ -136,24 +131,8 @@ fn matches_terminal_fallback(name: &str) -> bool {
         .any(|candidate| candidate.eq_ignore_ascii_case(trimmed))
 }
 
-fn hyprland_socket_path() -> Option<PathBuf> {
-    let sig = std::env::var_os("HYPRLAND_INSTANCE_SIGNATURE").filter(|v| !v.is_empty())?;
-    let runtime_dir = std::env::var_os("XDG_RUNTIME_DIR").filter(|v| !v.is_empty())?;
-    Some(
-        PathBuf::from(runtime_dir)
-            .join("hypr")
-            .join(sig)
-            .join(".socket.sock"),
-    )
-}
-
 fn focused_hyprland_at(socket: &Path, entries: &[Entry]) -> anyhow::Result<Option<Target>> {
-    let mut stream = UnixStream::connect(socket)?;
-    stream.set_read_timeout(Some(HYPRLAND_IPC_TIMEOUT))?;
-    stream.set_write_timeout(Some(HYPRLAND_IPC_TIMEOUT))?;
-    stream.write_all(b"j/activewindow")?;
-    let mut response = Vec::new();
-    stream.read_to_end(&mut response)?;
+    let response = hyprland::request(socket, b"j/activewindow")?;
     let window: HyprlandWindow = serde_json::from_slice(&response)?;
     let Ok(process_id) = u32::try_from(window.pid) else {
         return Ok(None);
@@ -433,6 +412,7 @@ mod tests {
 
     #[test]
     fn hyprland_active_window_parses_json_over_unix_socket() {
+        use std::io::{Read, Write};
         use std::os::unix::net::UnixListener;
 
         let dir = tempfile::tempdir().expect("tempdir");

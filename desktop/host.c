@@ -37,3 +37,35 @@ void onda_stage_meter_layer(uint32_t enable) {
     OndaLayerRequest req = { 3u, 2u, 0, 0, 32, 0, 0, 0u, UINT32_MAX };
     blood_linux_stage_layer(&req, 1);
 }
+
+// Blood 0.0.26 sends aggregate modifier changes, without the side. Its
+// X11 and Wayland windows both resolve each local key press through xkb.
+// Retain only whether it was Alt_R, never the character or other keys.
+#ifdef __linux__
+#include <xkbcommon/xkbcommon.h>
+
+static _Thread_local uint32_t right_alt;
+// Standalone Blood tests link without the Linux host's --wrap flag.
+extern __attribute__((weak)) xkb_keysym_t __real_xkb_state_key_get_one_sym(
+    struct xkb_state *, xkb_keycode_t);
+
+xkb_keysym_t __wrap_xkb_state_key_get_one_sym(struct xkb_state *state,
+                                             xkb_keycode_t key) {
+    xkb_keysym_t sym = __real_xkb_state_key_get_one_sym(state, key);
+    // A following paste can arrive in the same input batch as the Alt
+    // release. Only an Alt press can change which side supplied the edge.
+    if (sym == XKB_KEY_Alt_L || sym == XKB_KEY_Alt_R)
+        right_alt = sym == XKB_KEY_Alt_R;
+    return sym;
+}
+#endif
+
+uint32_t onda_take_right_alt(void) {
+#ifdef __linux__
+    uint32_t pressed = right_alt;
+    right_alt = 0;
+    return pressed;
+#else
+    return 0;
+#endif
+}

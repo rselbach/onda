@@ -9,6 +9,7 @@ use serde::{Deserialize, Serialize, Serializer};
 use super::key_names::KeyNames;
 use crate::blood::shortcut_full as sc;
 use crate::platform::Platform;
+use crate::privacy_naming::PrivacyNaming;
 
 /// A key identified by its W3C `KeyboardEvent.code` name (HOT-1), such as
 /// `Space`, `KeyA`, `F5`, `AltRight`, or `Fn`.
@@ -315,10 +316,13 @@ impl Shortcut {
     }
 
     /// Whether the shortcut needs the Accessibility permission (HOT-7):
-    /// true exactly for lone modifiers, which macOS observes through an
-    /// event tap. A system without the permission needs it for nothing.
+    /// macOS observes modifiers through an event tap. Linux paste consent
+    /// covers text delivery only.
     pub fn needs_accessibility(&self, platform: Platform) -> bool {
-        platform.typing_permission.is_some() && self.is_lone_modifier()
+        platform
+            .typing_permission
+            .is_some_and(|permission| permission != PrivacyNaming::PasteAccess)
+            && self.is_lone_modifier()
     }
 
     /// The display string (HOT-6) in the system's key names: `⌃⌥ Space`
@@ -458,7 +462,6 @@ impl HeldModifiers {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::privacy_naming::PrivacyNaming;
 
     fn key(code: &str) -> KeyCode {
         KeyCode::parse(code).expect("test key code")
@@ -688,7 +691,13 @@ mod tests {
                 combo("KeyD", &[Control, Alt]),
                 false,
             ),
-            ("right option on Linux", linux, right_option, false),
+            ("right alt on Linux", linux, right_option.clone(), false),
+            (
+                "right alt with paste consent",
+                Platform::linux_with_paste_permission(),
+                right_option,
+                false,
+            ),
             (
                 "option space on Linux",
                 linux,

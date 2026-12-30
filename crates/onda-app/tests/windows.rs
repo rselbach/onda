@@ -515,6 +515,7 @@ async fn onb_7_linux_offers_presets_it_can_register() {
                 true,
                 true
             ),
+            (HotkeyPreset::RightOption, vec!["Right Alt"], true, false),
             (
                 HotkeyPreset::AltSuperSpace,
                 vec!["Alt", "Super", "Space"],
@@ -530,7 +531,10 @@ async fn onb_7_linux_offers_presets_it_can_register() {
         ]
     );
     for card in &presets {
-        assert!(!card.preset.shortcut().is_lone_modifier(), "{card:?}");
+        assert!(
+            !card.preset.shortcut().needs_accessibility(linux),
+            "{card:?}"
+        );
         assert!(!card.detail.contains("Typing Access"), "{card:?}");
         assert_eq!(card.warning, None, "{card:?}");
     }
@@ -545,7 +549,7 @@ async fn onb_7_linux_offers_presets_it_can_register() {
         panic!("the hotkey step");
     };
     let selected: Vec<bool> = presets.iter().map(|p| p.selected).collect();
-    assert_eq!(selected, vec![false, true, false]);
+    assert_eq!(selected, vec![false, false, true, false]);
 }
 
 #[tokio::test(start_paused = true)]
@@ -553,7 +557,7 @@ async fn onb_7_a_preset_the_platform_does_not_offer_selects_nothing() {
     let cases = [
         (
             Platform::linux(),
-            [HotkeyPreset::RightOption, HotkeyPreset::Fn],
+            [HotkeyPreset::OptionSpace, HotkeyPreset::Fn],
         ),
         (
             Platform::macos(PrivacyNaming::Accessibility),

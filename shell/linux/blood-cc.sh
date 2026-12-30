@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Build Blood 0.0.26's Linux UI C sources with dbus-1 and wgpu-native flags,
-# and wrap wgpuCreateInstance on the shared-library link (blood#2324).
+# and wrap wgpuCreateInstance (blood#2324) and local key lookup.
 set -euo pipefail
 
 is_shared_link() {
@@ -37,6 +37,7 @@ main() {
     if [[ -n "${ONDA_WGPU_WRAP_OBJ:-}" ]]; then
       link_args+=(
         "-Wl,--wrap=wgpuCreateInstance"
+        "-Wl,--wrap=xkb_state_key_get_one_sym"
         "${ONDA_WGPU_WRAP_OBJ}"
       )
     fi

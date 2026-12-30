@@ -76,7 +76,7 @@ impl KeyNames {
     };
 
     /// A Linux desktop: names joined with `+` (`Ctrl+Alt+Space`). Its copy
-    /// offers no lone modifier, which a Linux desktop cannot register.
+    /// offers Right Alt as the only single-key shortcut.
     pub const LINUX: Self = Self {
         control: ModifierNames::new("Ctrl", "Ctrl", "Right Ctrl"),
         alt: ModifierNames::new("Alt", "Alt", "Right Alt"),
@@ -88,9 +88,8 @@ impl KeyNames {
         backspace: "Backspace",
         paste: "Ctrl+V",
         missing_modifier_message: "Shortcut must include Ctrl, Alt, or Super.",
-        recording_help: "Press a key with Ctrl, Alt, or Super. Escape cancels.",
-        hotkey_footer: "Shortcuts must include Ctrl, Alt, or Super, so Onda does not steal \
-                        every innocent keystroke like a gremlin.",
+        recording_help: "Press a key with Ctrl, Alt, or Super. Right Alt alone also works. Escape cancels.",
+        hotkey_footer: "Use Right Alt alone or combine another key with Ctrl, Alt, or Super.",
     };
 
     /// The names of `modifier`.

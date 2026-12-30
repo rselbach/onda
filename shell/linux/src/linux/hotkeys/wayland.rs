@@ -6,12 +6,14 @@
 //! Compositors without `xx_hotkey_manager_v1` fall back to the GlobalShortcuts
 //! portal in the parent module.
 
+pub(super) mod hold;
+
 use std::ffi::CString;
 use std::io;
 use std::sync::{Arc, Mutex, mpsc};
 
 use onda_app::HotkeyEvent;
-use onda_domain::hotkey::{KeyNames, Modifier, Shortcut};
+use onda_domain::hotkey::{KeyCode, KeyNames, Modifier, Shortcut};
 use rustix::event::{PollFd, PollFlags, poll};
 use tokio::sync::watch;
 use wayland_client::Connection;
@@ -199,6 +201,9 @@ enum Signal {
     Revoked { message: String },
     Triggered,
     Released,
+    RightAlt(bool),
+    Chord,
+    Reloaded,
 }
 
 struct RegistryData {
@@ -324,10 +329,7 @@ impl Drop for BindingGuard {
 }
 
 pub(super) fn trigger(shortcut: &Shortcut) -> anyhow::Result<(u32, u32)> {
-    anyhow::ensure!(
-        !shortcut.is_lone_modifier(),
-        "choose a key with Ctrl, Alt or Super"
-    );
+    super::check_shortcut(shortcut)?;
     let keysym = xkb_keysym(shortcut.key().as_str())?;
     let mut modifiers = 0u32;
     for (modifier, bit) in [
@@ -388,6 +390,8 @@ struct HyprlandBind {
     modmask: u32,
     key: String,
     #[serde(default)]
+    keycode: u32,
+    #[serde(default)]
     description: String,
     #[serde(default)]
     submap: String,
@@ -397,14 +401,32 @@ struct HyprlandBind {
 
 fn parse_hyprland_conflict(json: &[u8], shortcut: &Shortcut) -> Option<String> {
     let binds: Vec<HyprlandBind> = serde_json::from_slice(json).ok()?;
+    conflict(&binds, shortcut)
+}
+
+fn conflict(binds: &[HyprlandBind], shortcut: &Shortcut) -> Option<String> {
     let want_modmask = hyprland_modmask(shortcut);
     let want_key = xkb_key_name(shortcut.key().as_str()).ok()?;
     let mut release_fallback = None;
     for bind in binds {
-        if !bind.submap.is_empty()
-            || bind.modmask != want_modmask
-            || !bind.key.eq_ignore_ascii_case(&want_key)
+        if !bind.submap.is_empty() {
+            continue;
+        }
+        if shortcut.is_lone_modifier()
+            && matches!(bind.modmask, 0 | 8)
+            && (bind.key.eq_ignore_ascii_case("Alt_R") || bind.keycode == 108)
         {
+            let desc = bind.description.trim();
+            return Some(
+                if desc.is_empty() {
+                    "Hyprland binding"
+                } else {
+                    desc
+                }
+                .to_owned(),
+            );
+        }
+        if bind.modmask != want_modmask || !bind.key.eq_ignore_ascii_case(&want_key) {
             continue;
         }
         let desc = bind.description.trim();
@@ -574,9 +596,13 @@ fn run_on(
     )?;
     let _ = connection.flush();
 
-    match next_signal(&connection, &wake_rx, &signal_rx, changes)? {
+    let mut binding = None;
+    match next_signal(&connection, &wake_rx, &signal_rx, changes, None)? {
         None => return Ok(Outcome::Done),
         Some(Signal::Bound) => {
+            if shortcut.is_lone_modifier() && hold::available() {
+                binding = Some(hold::Binding::install(shortcut)?);
+            }
             send(
                 events,
                 ShellMessage::ShortcutStatus(shortcut.display(&KeyNames::LINUX)),
@@ -607,14 +633,54 @@ fn run_on(
                 }
             );
         }
-        Some(Signal::Triggered | Signal::Released) => {
+        Some(_) => {
             anyhow::bail!("unexpected hotkey event before binding succeeded");
         }
     }
 
+    deliver(events, held, binding.is_some(), || {
+        next_signal(&connection, &wake_rx, &signal_rx, changes, binding.as_mut())
+    })
+}
+
+fn deliver(
+    events: &async_channel::Sender<ShellMessage>,
+    held: &HeldKeys,
+    have_edges: bool,
+    mut next: impl FnMut() -> anyhow::Result<Option<Signal>>,
+) -> anyhow::Result<Outcome> {
+    let mut down = false;
     loop {
-        match next_signal(&connection, &wake_rx, &signal_rx, changes) {
-            Ok(None) => return Ok(Outcome::Done),
+        let signal = next();
+        if down
+            && matches!(
+                signal,
+                Err(_)
+                    | Ok(Some(
+                        Signal::Chord | Signal::Reloaded | Signal::Revoked { .. }
+                    ))
+            )
+        {
+            send(
+                events,
+                ShellMessage::Hotkey(HotkeyEvent::KeyDown(KeyCode::UNIDENTIFIED)),
+            );
+            super::right_alt::edge(events, held, false);
+            down = false;
+        }
+        match signal {
+            // A config reload destroys the Lua state. The worker will
+            // re-register the unchanged shortcut and check for conflicts.
+            Ok(None | Some(Signal::Reloaded)) => return Ok(Outcome::Done),
+            Ok(Some(Signal::RightAlt(pressed))) => {
+                if pressed != down {
+                    down = pressed;
+                    super::right_alt::edge(events, held, pressed);
+                }
+            }
+            Ok(Some(Signal::Chord)) => {}
+            // Never deliver a second gesture from the tap on release.
+            Ok(Some(Signal::Triggered | Signal::Released)) if have_edges => {}
             Ok(Some(Signal::Triggered)) => {
                 held.update(true);
                 send(events, ShellMessage::Hotkey(HotkeyEvent::ComboDown));
@@ -650,6 +716,7 @@ fn next_signal(
     wake_rx: &io::PipeReader,
     signals: &mpsc::Receiver<Signal>,
     changes: &watch::Receiver<Option<Shortcut>>,
+    mut binding: Option<&mut hold::Binding>,
 ) -> anyhow::Result<Option<Signal>> {
     loop {
         if let Ok(signal) = signals.try_recv() {
@@ -657,6 +724,11 @@ fn next_signal(
         }
         if changes.has_changed().unwrap_or(true) {
             return Ok(None);
+        }
+        if let Some(binding) = binding.as_deref_mut()
+            && let Some(signal) = binding.next()?
+        {
+            return Ok(Some(signal));
         }
         let flush_error = match connection.flush() {
             Ok(()) => None,
@@ -673,10 +745,13 @@ fn next_signal(
             std::thread::yield_now();
             continue;
         };
-        let mut fds = [
+        let mut fds = vec![
             PollFd::new(connection, PollFlags::IN),
             PollFd::new(wake_rx, PollFlags::IN),
         ];
+        if let Some(binding) = binding.as_ref() {
+            fds.push(PollFd::new(binding.socket(), PollFlags::IN));
+        }
         match poll(&mut fds, None) {
             Ok(_) => {}
             Err(err) if err == rustix::io::Errno::INTR => {
@@ -790,6 +865,7 @@ mod tests {
             got,
             [
                 (0x0020, MOD_CTRL | MOD_ALT),
+                (0xffea, 0),
                 (0x0020, MOD_ALT | MOD_SUPER),
                 (0x0020, MOD_CTRL | MOD_SUPER),
             ]
@@ -1081,6 +1157,51 @@ mod tests {
             ShellMessage::Hotkey(HotkeyEvent::Cancel)
         ));
         server.join().unwrap();
+    }
+
+    #[test]
+    fn hyprland_hold_delivers_one_gesture_even_with_a_wayland_tap() {
+        let (events, rx) = async_channel::unbounded();
+        let held = HeldKeys::default();
+        for end in [Signal::RightAlt(false), Signal::Chord, Signal::Reloaded] {
+            let cancelled = end != Signal::RightAlt(false);
+            let mut signals = [
+                Signal::RightAlt(true),
+                Signal::RightAlt(true),
+                Signal::Triggered,
+                Signal::Released,
+                end,
+            ]
+            .into_iter();
+            deliver(&events, &held, true, || Ok(signals.next())).unwrap();
+            assert!(matches!(rx.try_recv().unwrap(), ShellMessage::Hotkey(
+                HotkeyEvent::ModifierFlags(change)) if change.side_flag_set));
+            if cancelled {
+                assert!(matches!(
+                    rx.try_recv().unwrap(),
+                    ShellMessage::Hotkey(HotkeyEvent::KeyDown(code)) if code == KeyCode::UNIDENTIFIED
+                ));
+            }
+            assert!(matches!(rx.try_recv().unwrap(), ShellMessage::Hotkey(
+                HotkeyEvent::ModifierFlags(change)) if !change.side_flag_set));
+            assert!(rx.is_empty());
+        }
+    }
+
+    #[test]
+    fn hyprland_sided_modifier_conflicts_even_without_a_description() {
+        let shortcut = Shortcut::lone(onda_domain::hotkey::ModifierKey::AltRight);
+        let binds = br#"[
+            {"modmask": 12, "key":"Alt_R", "description":"With Control"},
+            {"modmask": 8, "key":"Alt_L"},
+            {"modmask": 8, "key":"Alt_R", "description":"Start dictation"}
+        ]"#;
+        assert_eq!(
+            parse_hyprland_conflict(binds, &shortcut).as_deref(),
+            Some("Start dictation")
+        );
+        let code = br#"[{"modmask":0, "key":"", "keycode":108}]"#;
+        assert!(parse_hyprland_conflict(code, &shortcut).is_some());
     }
 
     #[test]

@@ -5,7 +5,7 @@
 //! A new fact is a field here, set in [`Platform::macos`] and
 //! [`Platform::linux`].
 
-use crate::hotkey::{HotkeyPreset, KeyNames, Shortcut};
+use crate::hotkey::{HotkeyPreset, KeyNames, ModifierKey, Shortcut};
 use crate::privacy_naming::PrivacyNaming;
 
 /// What the core knows about the system it runs on.
@@ -41,10 +41,11 @@ pub struct Platform {
     /// The dictation shortcut until the user picks one, and what Reset
     /// restores (HOT-2).
     pub default_shortcut: &'static Shortcut,
-    /// A modifier key on its own, such as Right Option or Fn, can be the
-    /// dictation shortcut. Where it cannot, the recorder never commits one
-    /// (HOT-9) and the Fn warning never shows (HOT-35).
-    pub lone_modifier_hotkeys: bool,
+    /// The recorder can accept any single modifier, including Fn. Otherwise
+    /// only Right Alt is supported.
+    pub all_modifier_hotkeys: bool,
+    /// Some desktops report a modifier tap only after its release.
+    pub right_alt_tap_only: bool,
     /// The shortcuts onboarding offers as one click, in display order
     /// (ONB-7).
     pub hotkey_presets: &'static [HotkeyPreset],
@@ -65,7 +66,8 @@ impl Platform {
             microphone_permission: true,
             key_names: &KeyNames::MACOS,
             default_shortcut: &Shortcut::OPTION_SPACE,
-            lone_modifier_hotkeys: true,
+            all_modifier_hotkeys: true,
+            right_alt_tap_only: false,
             hotkey_presets: &HotkeyPreset::MACOS,
         }
     }
@@ -86,7 +88,8 @@ impl Platform {
             microphone_permission: false,
             key_names: &KeyNames::LINUX,
             default_shortcut: &Shortcut::CONTROL_ALT_SPACE,
-            lone_modifier_hotkeys: false,
+            all_modifier_hotkeys: false,
+            right_alt_tap_only: false,
             hotkey_presets: &HotkeyPreset::LINUX,
         }
     }
@@ -98,6 +101,12 @@ impl Platform {
             typing_permission: Some(PrivacyNaming::PasteAccess),
             ..Self::linux()
         }
+    }
+
+    /// A tap has no observable hold duration. Keep the saved activation
+    /// preference for shortcuts that deliver both edges.
+    pub fn tap_only(self, shortcut: &Shortcut) -> bool {
+        self.right_alt_tap_only && shortcut.lone_modifier() == Some(ModifierKey::AltRight)
     }
 
     /// The name copy gives the typing permission. A system without the
@@ -138,7 +147,12 @@ mod tests {
             ),
             (
                 Platform::linux(),
-                vec!["Ctrl+Alt+Space", "Alt+Super+Space", "Ctrl+Super+Space"],
+                vec![
+                    "Ctrl+Alt+Space",
+                    "Right Alt",
+                    "Alt+Super+Space",
+                    "Ctrl+Super+Space",
+                ],
             ),
         ];
         for (platform, want) in cases {
@@ -158,13 +172,12 @@ mod tests {
                 "{}: the default leads",
                 platform.os_name
             );
-            let lone = shortcuts.iter().any(Shortcut::is_lone_modifier);
-            assert_eq!(lone, platform.lone_modifier_hotkeys, "{}", platform.os_name);
+            assert!(shortcuts.contains(&Shortcut::lone(ModifierKey::AltRight)));
         }
     }
 
     #[test]
-    fn copy_offers_a_lone_modifier_only_where_one_registers_hot_10() {
+    fn copy_offers_arbitrary_modifiers_only_where_supported_hot_10() {
         for platform in [
             Platform::macos(PrivacyNaming::Accessibility),
             Platform::linux(),
@@ -179,7 +192,7 @@ mod tests {
                     .iter()
                     .any(|phrase| copy.contains(phrase));
                 assert_eq!(
-                    offers, platform.lone_modifier_hotkeys,
+                    offers, platform.all_modifier_hotkeys,
                     "{}: {copy}",
                     platform.os_name
                 );
@@ -227,6 +240,6 @@ mod tests {
         let paste = Platform::linux_with_paste_permission();
         assert_eq!(paste.typing_permission, Some(PrivacyNaming::PasteAccess));
         assert!(!paste.microphone_permission);
-        assert!(!paste.lone_modifier_hotkeys);
+        assert!(!paste.all_modifier_hotkeys);
     }
 }

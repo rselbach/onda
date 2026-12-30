@@ -81,9 +81,8 @@ impl RecorderMessage {
 #[derive(Debug, Clone, PartialEq, Eq)]
 #[repr(C)]
 pub struct ShortcutRecorder {
-    // the platform registers a modifier on its own; without it a modifier
-    // press only ever leads into a combo.
-    lone_modifiers: bool,
+    // All single modifiers or only Right Alt.
+    all_modifiers: bool,
     recording: bool,
     // modifier pressed while it was the only one held; committed on release.
     armed: u8,
@@ -95,12 +94,12 @@ impl ShortcutRecorder {
     /// `platform` can register.
     pub fn new(platform: Platform) -> Self {
         let mut recorder = Self {
-            lone_modifiers: false,
+            all_modifiers: false,
             recording: false,
             armed: 0,
             message: 0,
         };
-        crate::blood::onda_recorder_init(&mut recorder, platform.lone_modifier_hotkeys);
+        crate::blood::onda_recorder_init(&mut recorder, platform.all_modifier_hotkeys);
         recorder
     }
 
@@ -485,7 +484,7 @@ mod tests {
     }
 
     #[test]
-    fn a_lone_modifier_never_commits_where_none_registers_hot_9() {
+    fn linux_records_only_right_alt_as_a_lone_modifier_hot_9() {
         struct Case {
             name: &'static str,
             steps: Vec<(RecorderEvent, RecorderOutcome)>,
@@ -493,17 +492,21 @@ mod tests {
         }
         let cases = [
             Case {
-                name: "solo right alt press then release keeps recording",
+                name: "solo right alt commits on release",
                 steps: vec![
                     (flags("AltRight", &[Alt], false), Wait),
-                    (flags("AltRight", &[], false), Wait),
+                    (
+                        flags("AltRight", &[], false),
+                        Commit(Shortcut::lone(AltRight)),
+                    ),
                 ],
-                want_recording: true,
+                want_recording: false,
             },
             Case {
-                name: "every modifier key alone keeps recording",
+                name: "every other modifier alone keeps recording",
                 steps: ModifierKey::ALL
                     .into_iter()
+                    .filter(|key| *key != AltRight)
                     .flat_map(|modifier| {
                         let change = |held| RecorderEvent::FlagsChanged {
                             key: modifier.into(),
@@ -530,9 +533,11 @@ mod tests {
                 want_recording: false,
             },
             Case {
-                name: "a lone press, a rejected key, then a combo",
+                name: "another modifier disarms Right Alt before a rejected key and a combo",
                 steps: vec![
                     (flags("AltRight", &[Alt], false), Wait),
+                    (flags("ShiftLeft", &[Alt, Shift], false), Wait),
+                    (flags("ShiftLeft", &[Alt], false), Wait),
                     (flags("AltRight", &[], false), Wait),
                     (
                         down("KeyA", &[]),
@@ -556,7 +561,6 @@ mod tests {
             recorder.start();
             for (i, (event, want)) in tc.steps.into_iter().enumerate() {
                 assert_eq!(recorder.handle(event), want, "{} step {i}", tc.name);
-                assert_eq!(recorder.armed(), None, "{} step {i} armed", tc.name);
             }
             assert_eq!(recorder.is_recording(), tc.want_recording, "{}", tc.name);
         }
@@ -671,7 +675,7 @@ mod tests {
         );
         assert_eq!(
             recorder.help_text(&current, &KeyNames::LINUX),
-            "Press a key with Ctrl, Alt, or Super. Escape cancels."
+            "Press a key with Ctrl, Alt, or Super. Right Alt alone also works. Escape cancels."
         );
         recorder.handle(flags("AltRight", &[Alt], false));
         assert!(recorder.stop(), "stop while recording asks to re-register");

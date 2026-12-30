@@ -129,7 +129,7 @@ async fn hot_6_linux_spells_the_shortcut_everywhere_it_is_named() {
 }
 
 #[tokio::test(start_paused = true)]
-async fn hot_9_linux_never_offers_a_lone_modifier() {
+async fn hot_9_linux_does_not_offer_arbitrary_modifiers_or_fn() {
     const LONE_MODIFIER_COPY: [&str; 6] = [
         "lone modifier",
         "single modifier",

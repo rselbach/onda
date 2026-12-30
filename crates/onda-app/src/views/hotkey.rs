@@ -48,6 +48,7 @@ pub fn hotkey_page(
             "default_display": platform.default_shortcut.display(platform.key_names),
             "hotkey_footer": platform.key_names.hotkey_footer,
             "activation": activation,
+            "tap_only": platform.tap_only(shortcut),
         }),
         1024,
         blood_secondary::onda_vs_hotkey,
@@ -122,7 +123,7 @@ mod tests {
             ),
             (
                 Platform::linux(),
-                "Shortcuts must include Ctrl, Alt, or Super, so Onda does not steal every innocent keystroke like a gremlin.",
+                "Use Right Alt alone or combine another key with Ctrl, Alt, or Super.",
             ),
         ];
         for (platform, want) in cases {

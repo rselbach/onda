@@ -34,7 +34,7 @@ tokio = { version = "1", features = ["rt-multi-thread", "sync", "time", "macros"
 tracing = "0.1"
 tracing-subscriber = { version = "0.3", features = ["env-filter"] }
 uuid = { version = "1", features = ["v4"] }
-x11rb = { version = "0.13", features = ["xfixes", "shape", "xtest", "randr", "res", "xkb"] }
+x11rb = { version = "0.13", features = ["xfixes", "shape", "xtest", "randr", "res", "xkb", "xinput"] }
 wayland-client = "0.31"
 wl-clipboard-rs = "0.9"
 rustix = { version = "1", features = ["process", "event"] }

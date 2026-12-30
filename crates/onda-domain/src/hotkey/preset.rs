@@ -29,11 +29,10 @@ impl HotkeyPreset {
     /// macOS's presets in display order.
     pub const MACOS: [Self; 3] = [Self::OptionSpace, Self::RightOption, Self::Fn];
 
-    /// A Linux desktop's presets in display order. Each is a combo, because
-    /// a Linux desktop registers no lone modifier, and each is one that
-    /// GNOME and KDE leave unassigned.
-    pub const LINUX: [Self; 3] = [
+    /// Linux uses the same physical right-hand key as macOS.
+    pub const LINUX: [Self; 4] = [
         Self::ControlAltSpace,
+        Self::RightOption,
         Self::AltSuperSpace,
         Self::ControlSuperSpace,
     ];
@@ -80,7 +79,9 @@ mod tests {
         let presets: Vec<HotkeyPreset> = every_preset().collect();
         for (i, first) in presets.iter().enumerate() {
             for second in &presets[i + 1..] {
-                assert_ne!(first.shortcut(), second.shortcut(), "{first:?} {second:?}");
+                if first != second {
+                    assert_ne!(first.shortcut(), second.shortcut(), "{first:?} {second:?}");
+                }
             }
         }
     }
@@ -116,7 +117,7 @@ mod tests {
     }
 
     #[test]
-    fn linux_presets_are_space_combos() {
+    fn linux_space_combos() {
         let cases = [
             (
                 HotkeyPreset::ControlAltSpace,
@@ -137,7 +138,6 @@ mod tests {
                 [Modifier::Control, Modifier::Meta],
             ),
         ];
-        assert_eq!(HotkeyPreset::LINUX, cases.map(|(preset, ..)| preset));
         for (preset, want_detail, want_display, want_modifiers) in cases {
             let shortcut = preset.shortcut();
             assert_eq!(preset.detail(&KeyNames::LINUX), want_detail, "{preset:?}");

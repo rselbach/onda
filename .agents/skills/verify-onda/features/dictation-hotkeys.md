@@ -63,8 +63,20 @@ clipboard).
 
 ## On Linux
 
-The default shortcut is Ctrl+Alt+Space in Hold mode. Linux offers no lone
-modifier and no Fn shortcut, so `dict-lone-modifier` has nothing to prove.
+The default shortcut is Ctrl+Alt+Space in Hold mode. For `dict-lone-modifier`,
+focus the Hotkey page and click **Record Shortcut**. Send `key RUN_ID 64`
+(Left Alt) and confirm capture stays open. Send `key RUN_ID 108` (Right Alt)
+and check for `AltRight` with no modifiers in settings. Use the XKB keycodes
+because xdotool can press both Alt keys for `Alt_R`. Hold `108` for two
+seconds and check the recording overlay while held and its dismissal after
+release. A chord must not start dictation.
+
+Xvfb cannot prove the Hyprland path. In a scratch Hyprland session with Lua
+IPC, verify that Right Alt starts recording before release and stops once on
+release. Check that a chord cancels a hold, that reloading the config during
+a hold leaves no recording running, and that the next hold works. Switch to
+a different shortcut and check that Onda's Right Alt binding is gone from
+`hyprctl binds`. Without Lua IPC, verify the tap-only fallback separately.
 
 What differs:
 
@@ -101,8 +113,9 @@ Driving it:
 3. Hold: `hotkey RUN_ID hold 14 &`, `say RUN_ID --after 1`,
    `screenshot RUN_ID overlay-recording --window overlay`, `wait`.
    Toggle: `hotkey RUN_ID tap`, `say RUN_ID`, `hotkey RUN_ID tap`.
-4. `wait-window RUN_ID overlay --gone --timeout 60`, then
-   `target RUN_ID read`. The JFK phrase is there. `history RUN_ID` shows
+4. `wait-window RUN_ID overlay --gone --timeout 60`, then `wait-ready RUN_ID`.
+   The overlay can disappear while transcription is still running.
+   `target RUN_ID read` shows the JFK phrase. `history RUN_ID` shows
    the entry with app `Greendale Dictation Target`.
 5. Escape: `ctl RUN_ID start`, `wait-window RUN_ID overlay`,
    `hotkey RUN_ID escape`, `wait-window RUN_ID overlay --gone`. `status`

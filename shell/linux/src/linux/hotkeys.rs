@@ -3,7 +3,10 @@
 
 mod escape;
 pub mod keys;
+mod right_alt;
 mod wayland;
+
+pub(super) use wayland::hold::available as hyprland_hold_available;
 
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
@@ -11,7 +14,9 @@ use std::time::{Duration, Instant};
 use ashpd::desktop::global_shortcuts::{GlobalShortcuts, NewShortcut};
 use futures_util::StreamExt;
 use onda_app::{HotkeyEvent, ports::HotkeySource};
-use onda_domain::hotkey::{GlobeKeyAction, Modifier, ModifierSet, STATUS_NOT_GRANTED, Shortcut};
+use onda_domain::hotkey::{
+    GlobeKeyAction, Modifier, ModifierKey, ModifierSet, STATUS_NOT_GRANTED, Shortcut,
+};
 use tokio::sync::watch;
 
 use super::{Message, send};
@@ -718,11 +723,16 @@ async fn wait_for_portal(
     }
 }
 
-pub fn trigger(shortcut: &Shortcut) -> anyhow::Result<String> {
+fn check_shortcut(shortcut: &Shortcut) -> anyhow::Result<()> {
     anyhow::ensure!(
-        !shortcut.is_lone_modifier(),
-        "choose a key with Ctrl, Alt or Super"
+        matches!(shortcut.lone_modifier(), None | Some(ModifierKey::AltRight)),
+        "choose Right Alt or a key with Ctrl, Alt or Super"
     );
+    Ok(())
+}
+
+pub fn trigger(shortcut: &Shortcut) -> anyhow::Result<String> {
+    check_shortcut(shortcut)?;
     let key = xkb_key_name(shortcut.key().as_str())?;
     let mut parts = Vec::new();
     for (modifier, name) in [
@@ -862,10 +872,7 @@ fn x11(
     use x11rb::protocol::{ErrorKind, Event};
     use x11rb::wrapper::ConnectionExt as _;
 
-    anyhow::ensure!(
-        !shortcut.is_lone_modifier(),
-        "modifier-only shortcuts are unavailable"
-    );
+    check_shortcut(shortcut)?;
     let key = shortcut.key().as_str();
     // the key is claimed by its place on the keyboard, which is how the
     // shortcut names it, so the layout does not move the shortcut
@@ -888,6 +895,9 @@ fn x11(
     wait_for_release(&connection, keycode, changes)?;
     if changes.has_changed().unwrap_or(true) {
         return Ok(());
+    }
+    if shortcut.is_lone_modifier() {
+        return right_alt::listen(&connection, root, keycode, changes, events, held);
     }
     // a held key then repeats as presses alone, with no release between them
     connection.xkb_use_extension(1, 0)?.reply()?;
@@ -993,7 +1003,30 @@ mod tests {
             .iter()
             .map(|preset| trigger(&preset.shortcut()).expect("a combo the desktop can bind"))
             .collect();
-        assert_eq!(got, ["CTRL+ALT+space", "ALT+LOGO+space", "CTRL+LOGO+space"]);
+        assert_eq!(
+            got,
+            [
+                "CTRL+ALT+space",
+                "Alt_R",
+                "ALT+LOGO+space",
+                "CTRL+LOGO+space"
+            ]
+        );
+    }
+
+    #[test]
+    fn linux_backends_reject_other_lone_modifiers() {
+        use onda_domain::hotkey::ModifierKey;
+        for key in ModifierKey::ALL {
+            let shortcut = Shortcut::lone(key);
+            let supported = key == ModifierKey::AltRight;
+            assert_eq!(trigger(&shortcut).is_ok(), supported, "{key:?}");
+            assert_eq!(
+                super::wayland::trigger(&shortcut).is_ok(),
+                supported,
+                "{key:?}"
+            );
+        }
     }
 
     #[test]

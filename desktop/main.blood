@@ -1,6 +1,7 @@
 namespace onda
 
 extern service Host {
+    fn take_right_alt() -> u32 = "onda_take_right_alt"
     fn crest_png(mut output: [u8]) -> u64 = "onda_crest_png"
     fn exchange(address: u64, input: [u8], mut output: [u8]) -> u64 = "onda_exchange"
     fn stage_meter_layer(enable: u32) = "onda_stage_meter_layer"
@@ -67,6 +68,7 @@ priv struct State {
     key_focused: bool = false
     clip: ClipOp = .None
     focus_pending: Option<FocusTarget> = .None
+    recorder_mods: ui.Mods = ui.Mods {}
     status: str = "Starting up"
     activity: str = ""
     shortcut_status: ShortcutStatus = .Local("")
@@ -143,6 +145,7 @@ priv fn State.receive(mut s: State, bytes: [u8]) fails { std.json.Bad } {
                 .None => false
             }
             if std.os.linux() && next.recording && !was_recording {
+                s.recorder_mods = ui.Mods {}
                 s.focus_pending = .Some(.Recorder)
             }
             s.shortcut = .Some(move next)
@@ -239,7 +242,19 @@ priv fn State.act(mut s: State, move msg: Msg) {
         .PromptInput(ev) => handle_prompt_input(mut s, move ev)
         .KeyInput(ev) => handle_key_input(mut s, move ev)
         .RecorderInput(ev) => {
-            if linux_recorder_command(ev) is .Some((code, mods)) {
+            if ev.kind is .Mods {
+                let none = ui.Mods {}
+                let alt = ui.Mods { opt: true }
+                if s.recorder_mods == none && ev.mods == alt {
+                    s.command("recorder_alt", "down")
+                } else if s.recorder_mods == alt && ev.mods != alt {
+                    s.command("recorder_alt", if ev.mods == none { "up" } else { "cancel" })
+                }
+                s.recorder_mods = ev.mods
+            } else if ev.kind is .Blur {
+                s.recorder_mods = ui.Mods {}
+                s.command("recorder_alt", "cancel")
+            } else if linux_recorder_command(ev) is .Some((code, mods)) {
                 s.command("recorder_key", code, mods)
             }
         }
@@ -365,7 +380,13 @@ pub fn run(address: u64) -> i32 {
                 sync_pulse(mut s, runner.window_handle(.Main))
                 runner.invalidate_all()
             }
-            for request in s.pending { exchange(address, std.json.encode(request)) }
+            // A previous press cannot arm a new capture. Only a local Alt_R
+            // press may start a gesture. The shared recorder owns its release.
+            if s.focus_pending is .Some(.Recorder) { let _ = Host.take_right_alt() }
+            for request in s.pending {
+                if request[0] == "recorder_alt" && request[1] == "down" && Host.take_right_alt() == 0 { continue }
+                exchange(address, std.json.encode(request))
+            }
             s.pending.clear()
             if s.quit { break }
             runner.set_idle_wait_ms(if changed { 0 } else { 50 })
@@ -646,4 +667,27 @@ test "masked API key entry hides text and clears on save, cancel, remove, and pr
     assert s.pending[2][1] == "openrouter"
     assert s.key_draft.is_empty()
     assert !s.editing_key
+}
+
+test "only a clean Alt press can arm a shortcut, even when Alt is released last" {
+    let s = State {}
+    let alt = ui.Mods { opt: true }
+    let both = ui.Mods { opt: true, shift: true }
+    s.act(.RecorderInput(key_ev(.Mods, both)))
+    s.act(.RecorderInput(key_ev(.Mods, alt)))
+    s.act(.RecorderInput(key_ev(.Mods)))
+    for req in s.pending { assert req[1] != "down" }
+    s.pending.clear()
+    s.act(.RecorderInput(key_ev(.Mods, alt)))
+    s.act(.RecorderInput(key_ev(.Mods, both)))
+    s.act(.RecorderInput(key_ev(.Mods, alt)))
+    s.act(.RecorderInput(key_ev(.Mods)))
+    assert s.pending[0][1] == "down" && s.pending[1][1] == "cancel"
+    assert s.pending.len() == 3 && s.pending[2][1] == "up"
+    s.pending.clear()
+    s.act(.RecorderInput(key_ev(.Mods, alt)))
+    s.act(.RecorderInput(key_ev(.Mods)))
+    s.act(.RecorderInput(key_ev(.Key { key: .Char { ch: 'v' }, repeat: false }, ui.Mods { cmd: true })))
+    assert s.pending[0][1] == "down" && s.pending[1][1] == "up"
+    assert s.pending[2][0] == "recorder_key"
 }

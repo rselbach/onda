@@ -433,7 +433,7 @@ pub fn accessibility_row(granted: bool, needed: bool, platform: Platform) -> Per
     } else {
         PermissionFix::OpenAccessibilitySettings
     };
-    let (needs_attention, detail, fix) = if platform.lone_modifier_hotkeys {
+    let (needs_attention, detail, fix) = if platform.all_modifier_hotkeys {
         let lone_key = platform.key_names.alt.right_key;
         match (granted, needed) {
             (true, _) => (

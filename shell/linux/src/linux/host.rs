@@ -5,6 +5,7 @@ use std::rc::Rc;
 
 use gio::prelude::*;
 use onda_app::Event;
+use onda_domain::hotkey::{HeldModifiers, ModifierKey, RecorderEvent};
 
 use super::{Message, core::Core, desktop::Desktop, tray::Command};
 
@@ -97,6 +98,23 @@ impl Host {
                 self.terminal_setting();
             }
             "retry_shortcut" => self.core.hotkeys.retry(),
+            "recorder_alt" => {
+                let (key, held) = match id.as_str() {
+                    "down" => (
+                        ModifierKey::AltRight,
+                        HeldModifiers::only(ModifierKey::AltRight),
+                    ),
+                    "up" => (ModifierKey::AltRight, HeldModifiers::NONE),
+                    "cancel" => (ModifierKey::AltLeft, HeldModifiers::NONE),
+                    _ => return,
+                };
+                self.core.with_app(|app| {
+                    app.recorder_event(RecorderEvent::FlagsChanged {
+                        key: key.into(),
+                        held,
+                    });
+                });
+            }
             "recorder_key" => {
                 if let Some(code) = super::hotkeys::resolve_recorder_key(&id) {
                     self.core.with_app(|app| {

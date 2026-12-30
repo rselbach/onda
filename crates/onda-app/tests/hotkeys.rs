@@ -108,6 +108,61 @@ async fn failing_lone(failures: usize, trusted: bool) -> Harness {
 // lone-modifier gesture and activation modes (HOT-21..HOT-33)
 
 #[tokio::test(start_paused = true)]
+async fn linux_right_alt_holds_until_release_and_discards_chords() {
+    let h = Harness::on_platform(Platform::linux(), |s| {
+        s.hotkey = Shortcut::lone(ModifierKey::AltRight);
+        s.activation_mode = ActivationMode::Hold;
+    })
+    .await;
+    for chord in [true, false] {
+        right_option(&h, true);
+        sleep(600).await;
+        assert!(recording(&h));
+        if chord {
+            h.app
+                .on_hotkey_event(HotkeyEvent::KeyDown(KeyCode::UNIDENTIFIED));
+        }
+        right_option(&h, false);
+        sleep(1_000).await;
+        assert!(!recording(&h));
+        assert_eq!(h.typed().len(), usize::from(!chord));
+    }
+}
+
+#[tokio::test(start_paused = true)]
+async fn right_alt_release_only_toggles_without_changing_the_saved_mode() {
+    let platform = Platform {
+        right_alt_tap_only: true,
+        ..Platform::linux()
+    };
+    let h = Harness::on_platform(platform, |s| {
+        s.hotkey = Shortcut::lone(ModifierKey::AltRight);
+        s.activation_mode = ActivationMode::Hold;
+    })
+    .await;
+    // A modifier tap arrives as two adjacent events on release.
+    for expected in [true, false] {
+        h.app.on_hotkey_event(HotkeyEvent::ComboDown);
+        h.app.on_hotkey_event(HotkeyEvent::ComboUp);
+        sleep(1_000).await;
+        assert_eq!(recording(&h), expected);
+    }
+    assert_eq!(h.typed(), vec!["hello world"]);
+    assert_eq!(
+        lock(&h.settings.settings).activation_mode,
+        ActivationMode::Hold
+    );
+    h.app.reset_hotkey();
+    sleep(10).await;
+    h.app.on_hotkey_event(HotkeyEvent::ComboDown);
+    sleep(1_000).await;
+    assert!(recording(&h));
+    h.app.on_hotkey_event(HotkeyEvent::ComboUp);
+    sleep(1_000).await;
+    assert!(!recording(&h));
+}
+
+#[tokio::test(start_paused = true)]
 async fn hot_25_lone_modifier_hold_records_while_held() {
     let h = lone(ActivationMode::Hold).await;
     assert_eq!(
@@ -827,14 +882,17 @@ async fn hot_34_escape_with_the_shortcuts_own_modifiers_also_cancels() {
 }
 
 #[tokio::test(start_paused = true)]
-async fn hot_9_linux_records_combos_and_never_a_lone_modifier() {
+async fn hot_9_linux_records_combos_and_only_right_alt_alone() {
     let h = Harness::on_platform(Platform::linux(), |s| {
         s.hotkey = Shortcut::CONTROL_ALT_SPACE;
     })
     .await;
     h.app.begin_hotkey_capture();
     sleep(1).await;
-    for modifier in ModifierKey::ALL {
+    for modifier in ModifierKey::ALL
+        .into_iter()
+        .filter(|key| *key != ModifierKey::AltRight)
+    {
         let key = KeyCode::from(modifier);
         let pressed = h.app.recorder_event(RecorderEvent::FlagsChanged {
             key: key.clone(),
@@ -852,7 +910,7 @@ async fn hot_9_linux_records_combos_and_never_a_lone_modifier() {
     assert_eq!(view.display, "Ctrl+Alt+Space");
     assert_eq!(
         view.help_text,
-        "Press a key with Ctrl, Alt, or Super. Escape cancels."
+        "Press a key with Ctrl, Alt, or Super. Right Alt alone also works. Escape cancels."
     );
     assert!(h.log.with("settings:hotkey").is_empty(), "nothing saved");
 
@@ -877,6 +935,28 @@ async fn hot_9_linux_records_combos_and_never_a_lone_modifier() {
     assert_eq!(
         lock(&h.settings.settings).hotkey,
         Shortcut::CONTROL_SUPER_SPACE
+    );
+
+    h.app.begin_hotkey_capture();
+    for held in [
+        HeldModifiers::only(ModifierKey::AltRight),
+        HeldModifiers::NONE,
+    ] {
+        assert!(h.app.recorder_event(RecorderEvent::FlagsChanged {
+            key: ModifierKey::AltRight.into(),
+            held,
+        }));
+    }
+    // A subsequent paste must not replace the committed shortcut.
+    assert!(!h.app.recorder_event(RecorderEvent::KeyDown {
+        key: code("KeyV"),
+        modifiers: mods(&[Modifier::Control]),
+    }));
+    sleep(10).await;
+    assert_eq!(h.hotkey_view().display, "Right Alt");
+    assert_eq!(
+        lock(&h.settings.settings).hotkey,
+        Shortcut::lone(ModifierKey::AltRight)
     );
 }
 

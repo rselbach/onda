@@ -7,6 +7,7 @@ mod desktop;
 mod field;
 mod host;
 mod hotkeys;
+mod hyprland;
 mod media;
 mod output;
 mod portal;
