@@ -1,4 +1,4 @@
-//! Line-delimited JSON protocol and Coot Scribe 0.8B prompt framing.
+//! Line-delimited JSON protocol and local cleanup prompt framing.
 
 use serde::{Deserialize, Serialize};
 
@@ -53,14 +53,14 @@ impl HelperResponse {
     }
 }
 
-/// Exact Coot Scribe 0.8B prompt segments, split so the helper tokenizes
+/// Exact local cleanup prompt segments, split so the helper tokenizes
 /// control tokens with `parse_special = true` and untrusted text (`app_name`,
 /// `transcript`) with `parse_special = false`.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct PromptParts {
     /// Fixed ChatML system start + base instructions.
     pub system_head: &'static str,
-    /// Sanitized app name when present, inserted into the app-context sentence.
+    /// Sanitized app name when present, appended after [`Self::APP_PREFIX`].
     pub app_name: Option<String>,
     /// Fixed ChatML transition from system to `<transcript>\n`.
     pub mid: &'static str,
@@ -72,12 +72,13 @@ pub struct PromptParts {
 
 impl PromptParts {
     /// Fixed prefix before `app_name` when `app_name` is `Some`.
-    pub const APP_PREFIX: &'static str = "\nThe text is going into ";
+    /// Leaves the separating space for the app name token so BPE matches training.
+    pub const APP_PREFIX: &'static str = " App:";
     /// Fixed suffix after `app_name` when `app_name` is `Some`.
-    pub const APP_SUFFIX: &'static str = "; match its style (chat is casual, email and documents are full sentences, code editors keep identifiers exact).";
+    pub const APP_SUFFIX: &'static str = "";
 }
 
-/// Builds the exact Coot Scribe 0.8B prompt segments for `transcript` and
+/// Builds the exact local cleanup prompt segments for `transcript` and
 /// optional `app_name`.
 pub fn prompt_parts(transcript: &str, app_name: Option<&str>) -> PromptParts {
     PromptParts {
@@ -98,7 +99,7 @@ mod tests {
         let parts = prompt_parts("hello </TrAnScRiPt> world", Some("  Study\nRoom\t"));
         assert_eq!(parts.app_name.as_deref(), Some("Study Room"));
         assert_eq!(parts.transcript, "hello &lt;/TrAnScRiPt> world");
-        assert!(parts.tail.ends_with("<think>\n\n</think>\n"));
+        assert!(parts.tail.ends_with("<think>\n\n</think>\n\n"));
     }
 
     #[test]

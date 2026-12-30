@@ -75,8 +75,8 @@ pub static APPLE_MODELS: [CleanupModel; 1] =
 
 /// Onda's built-in downloadable local cleanup model.
 pub static LOCAL_MODELS: [CleanupModel; 1] = [CleanupModel::curated(
-    "coot-scribe-0.8b",
-    "Coot Scribe 0.8B",
+    "onda-qwen3-0.6b",
+    "Onda Cleanup 0.6B",
 )];
 
 /// The default model, also the `openRouterModel` setting default.

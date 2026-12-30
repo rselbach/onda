@@ -5,6 +5,7 @@
 
 use anyhow::{Context, Result, anyhow, bail};
 use onda_adapters::DataPaths;
+use onda_domain::cleanup::CleanupProvider;
 use onda_domain::hotkey::{KeyNames, Shortcut};
 use onda_domain::language_menu::recent_languages;
 use onda_domain::languages::LanguageSetting;
@@ -32,7 +33,7 @@ pub enum Command {
 }
 
 // the keys a verification run needs; anything else is refused
-const KEYS: [Key; 13] = [
+const KEYS: [Key; 14] = [
     Key::SelectedModel,
     Key::SelectedLanguage,
     Key::RecentLanguages,
@@ -46,6 +47,7 @@ const KEYS: [Key; 13] = [
     Key::HistoryEnabled,
     Key::HistoryKeepsAudio,
     Key::PostProcessingEnabled,
+    Key::CleanupProvider,
 ];
 
 pub fn run(command: Command, paths: &DataPaths) -> Result<()> {
@@ -98,6 +100,7 @@ fn get(settings: &Settings, key: Key) -> Result<Value> {
         Key::HistoryEnabled => Value::from(settings.history_enabled()),
         Key::HistoryKeepsAudio => Value::from(settings.history_keeps_audio()),
         Key::PostProcessingEnabled => Value::from(settings.post_processing_enabled()),
+        Key::CleanupProvider => Value::from(settings.cleanup_provider().map(CleanupProvider::id)),
         _ => bail!("unsupported key {key}"),
     };
     Ok(value)
@@ -136,6 +139,7 @@ fn set(settings: &Settings, key: Key, value: &Value) -> Result<()> {
         Key::HistoryEnabled => settings.set_history_enabled(boolean(value)?)?,
         Key::HistoryKeepsAudio => settings.set_history_keeps_audio(boolean(value)?)?,
         Key::PostProcessingEnabled => settings.set_post_processing_enabled(boolean(value)?)?,
+        Key::CleanupProvider => settings.set_cleanup_provider(cleanup_provider(value)?)?,
         _ => bail!("unsupported key {key}"),
     }
     Ok(())
@@ -167,6 +171,20 @@ fn language(value: &Value) -> Result<LanguageSetting> {
 
 fn boolean(value: &Value) -> Result<bool> {
     value.as_bool().context("expected true or false")
+}
+
+fn cleanup_provider(value: &Value) -> Result<CleanupProvider> {
+    let id = value.as_str().context("expected a JSON string")?;
+    match CleanupProvider::from_id(id) {
+        Some(provider) => Ok(provider),
+        None => {
+            let known: Vec<&str> = CleanupProvider::ALL
+                .iter()
+                .map(|provider| provider.id())
+                .collect();
+            bail!("expected one of {}", known.join(", "))
+        }
+    }
 }
 
 #[cfg(test)]
@@ -201,5 +219,19 @@ mod tests {
             OutputMode::Clipboard
         );
         assert!(enum_from_json::<OutputMode>(&Value::from("paste")).is_err());
+    }
+
+    #[test]
+    fn cleanup_provider_key_is_supported_and_validates_ids() {
+        assert_eq!(parse_key("cleanupProvider").unwrap(), Key::CleanupProvider);
+        assert_eq!(
+            cleanup_provider(&Value::from("local")).unwrap(),
+            CleanupProvider::Local
+        );
+        assert_eq!(
+            cleanup_provider(&Value::from("apple-intelligence")).unwrap(),
+            CleanupProvider::AppleIntelligence
+        );
+        assert!(cleanup_provider(&Value::from("greendale")).is_err());
     }
 }

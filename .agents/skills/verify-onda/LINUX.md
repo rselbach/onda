@@ -111,7 +111,7 @@ Options:
   `parakeet-ultra`, `parakeet-ja`, `parakeet-unified`) and selects the first
   one.
 - `--cleanup-model ID` (repeatable) copies a local cleanup model
-  (`coot-scribe-0.8b`) into `<data>/Models/<id>/` without changing
+  (`onda-qwen3-0.6b`) into `<data>/Models/<id>/` without changing
   `selectedModel`. `launch` also copies `onda-cleanup-helper` beside `onda`.
 - `--setting KEY=JSON` (repeatable) writes a key of `settings.json` before
   the start. Keys are the ones the app writes, such as `selectedLanguage`,

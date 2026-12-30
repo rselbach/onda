@@ -4493,7 +4493,7 @@ async fn download_and_use_local_selects_local_over_active_cloud_provider() {
 
     let details = post_processing(&h).details.expect("details");
     assert_eq!(details.provider_name, "Local Model");
-    assert_eq!(details.model_name, "Coot Scribe 0.8B");
+    assert_eq!(details.model_name, "Onda Cleanup 0.6B");
     assert_eq!(details.prompt, None);
     assert_eq!(
         lock(&h.settings.settings).cleanup_provider,

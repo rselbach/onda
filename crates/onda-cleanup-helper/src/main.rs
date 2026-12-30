@@ -61,8 +61,11 @@ fn tokenize_prompt(model: &LlamaModel, parts: &PromptParts) -> (Vec<LlamaToken>,
     tokens.extend(vocab.tokenize(parts.system_head.as_bytes(), false, true));
     if let Some(app) = &parts.app_name {
         tokens.extend(vocab.tokenize(PromptParts::APP_PREFIX.as_bytes(), false, true));
-        tokens.extend(vocab.tokenize(app.as_bytes(), false, false));
-        tokens.extend(vocab.tokenize(PromptParts::APP_SUFFIX.as_bytes(), false, true));
+        let spaced_app = format!(" {app}");
+        tokens.extend(vocab.tokenize(spaced_app.as_bytes(), false, false));
+        if !PromptParts::APP_SUFFIX.is_empty() {
+            tokens.extend(vocab.tokenize(PromptParts::APP_SUFFIX.as_bytes(), false, true));
+        }
     }
     tokens.extend(vocab.tokenize(parts.mid.as_bytes(), false, true));
     let before_transcript = tokens.len();

@@ -11,10 +11,10 @@ priv const VS_LIB_MACOS: u8 = 1
 priv const VS_LIB_LINUX: u8 = 2
 
 priv const VS_TAGLINE: str = "Local speech-to-text. Audio is processed on-device; optional transcript refinement runs locally or through a cloud provider."
-priv const VS_COOT_NAME: str = "Coot Scribe 0.8B"
-priv const VS_COOT_ATTRIBUTION: str = "Coot Scribe 0.8B by Coot AI, fine-tuned from Qwen3.5-0.8B (Apache 2.0); GGUF conversion by Coot AI"
-priv const VS_COOT_LICENSE: str = "MIT"
-priv const VS_COOT_URL: str = "https://huggingface.co/Coot-AI/coot-scribe-0.8b/blob/main/LICENSE"
+priv const VS_CLEANUP_NAME: str = "Onda Cleanup 0.6B"
+priv const VS_CLEANUP_ATTRIBUTION: str = "Onda Cleanup 0.6B, fine-tuned from Qwen3-0.6B (Apache 2.0); GGUF conversion by Onda"
+priv const VS_CLEANUP_LICENSE: str = "Apache 2.0"
+priv const VS_CLEANUP_URL: str = "https://huggingface.co/rselbach/onda-cleanup-qwen3-0.6b/blob/main/LICENSE"
 
 priv const VS_RUN_SETUP_AGAIN: str = "Run Setup Again"
 priv const VS_READY_LINE: str = "Onda is ready"
@@ -115,10 +115,10 @@ priv fn vs_build_about(input: VS_AboutIn) -> VS_AboutOut {
         })
     }
     models.push(VS_AboutModel {
-        name: VS_COOT_NAME,
-        attribution: VS_COOT_ATTRIBUTION,
-        license_name: VS_COOT_LICENSE,
-        license_url: VS_COOT_URL,
+        name: VS_CLEANUP_NAME,
+        attribution: VS_CLEANUP_ATTRIBUTION,
+        license_name: VS_CLEANUP_LICENSE,
+        license_url: VS_CLEANUP_URL,
     })
 
     let libraries = Vec.new<VS_AboutLibrary>()
@@ -673,7 +673,7 @@ pub fn vs_sidebar(mut out: [u8]) -> u64 {
 
 // --- Tests ---
 
-test "vs_about filters libraries by platform and appends Coot Scribe" {
+test "vs_about filters libraries by platform and appends local cleanup model" {
     let mac = vs_build_about(VS_AboutIn {
         version: "1.2.3",
         is_linux: false,
@@ -682,7 +682,7 @@ test "vs_about filters libraries by platform and appends Coot Scribe" {
     assert mac.app_name == "Onda"
     assert mac.version == "Version 1.2.3"
     assert mac.models.len() == 1
-    assert mac.models[0].name == "Coot Scribe 0.8B"
+    assert mac.models[0].name == "Onda Cleanup 0.6B"
     assert mac.libraries.len() == 24
 
     let linux = vs_build_about(VS_AboutIn {

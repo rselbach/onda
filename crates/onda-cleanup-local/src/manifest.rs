@@ -10,18 +10,18 @@ use onda_models::ManagedModelId;
 /// Identifier for a downloadable local cleanup model.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum CleanupModelId {
-    /// `Coot-AI/coot-scribe-0.8b` (`Q4_K_M`, English only, MIT).
-    CootScribe08b,
+    /// Vocab-pruned `Qwen3-0.6B` fine-tuned on Onda's `SYSTEM_PROMPT` (`Q4_K_M`, English only, Apache 2.0).
+    OndaQwen306b,
 }
 
 impl CleanupModelId {
     /// Every downloadable local cleanup model.
-    pub const ALL: [Self; 1] = [Self::CootScribe08b];
+    pub const ALL: [Self; 1] = [Self::OndaQwen306b];
 
     /// Stable folder-name identifier under `<data>/Models/`.
     pub const fn as_str(self) -> &'static str {
         match self {
-            Self::CootScribe08b => "coot-scribe-0.8b",
+            Self::OndaQwen306b => "onda-qwen3-0.6b",
         }
     }
 }
@@ -46,7 +46,7 @@ static MANIFEST: LazyLock<ModelManifest> = LazyLock::new(|| ModelManifest {
 /// Download manifest for `model`.
 pub fn manifest(model: CleanupModelId) -> Option<&'static ModelManifest> {
     match model {
-        CleanupModelId::CootScribe08b => Some(&MANIFEST),
+        CleanupModelId::OndaQwen306b => Some(&MANIFEST),
     }
 }
 
