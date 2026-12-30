@@ -34,7 +34,7 @@ under test before driving. Run `cargo test` and the Swift tests separately.
 - Never enter a real cloud provider API key, press "Test" on a cloud
   provider, or enable cloud post-processing with a key: the Keychain items
   are shared with the user's real install and requests cost money.
-  On-device providers (`Local Model` with `--cleanup-model coot-scribe-0.8b`
+  On-device providers (`Local Model` with `--cleanup-model onda-qwen3-0.6b`
   and Apple Intelligence) use no key and send nothing off-device, so
   pressing "Test with Sample Text" and dictating with them enabled is safe
   and required when proving local cleanup.
@@ -96,13 +96,14 @@ Options:
   `parakeet-ultra`, `parakeet-ja`, `parakeet-unified`) and selects the first
   one; `system-speech` needs no files.
 - `--cleanup-model ID` (repeatable) clones a local cleanup model
-  (`coot-scribe-0.8b`) into `<data>/Models/<id>/` without changing
+  (`onda-qwen3-0.6b`) into `<data>/Models/<id>/` without changing
   `selectedModel`.
 - `--setting KEY=JSON` (repeatable) runs `onda-cli settings set` before
   launch. Keys: `selectedModel`, `selectedLanguage`, `recentLanguages`,
   `historyRetention`, `hotkey`, `hotkeyActivationMode`, `outputMode`,
   `inputDeviceUID`, `soundFeedbackEnabled`, `pauseMediaDuringRecording`,
-  `historyEnabled`, `historyKeepsAudio`, `postProcessingEnabled`. Examples:
+  `historyEnabled`, `historyKeepsAudio`, `postProcessingEnabled`,
+  `cleanupProvider`. Examples:
   `hotkey={"key":"AltRight","modifiers":[]}`, `hotkeyActivationMode="toggle"`,
   `outputMode="clipboard"`, `inputDeviceUID="BuiltInMicrophoneDevice"`.
 
