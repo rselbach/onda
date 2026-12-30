@@ -17,7 +17,7 @@ use super::{
     hotkeys::{HeldKeys, Hotkeys},
     output::Output,
     send,
-    system::{Desktop, Secrets},
+    system::Desktop,
 };
 
 pub struct Core {
@@ -136,10 +136,6 @@ impl Core {
                     login_item: desktop.clone(),
                     updater: Arc::new(updater),
                     files: desktop,
-                    on_device: None,
-                    secrets: Arc::new(Secrets {
-                        application: super::application_id(),
-                    }),
                     history_hooks: Box::new(Hooks(port_events)),
                     event_sink: Arc::new(Sink(sink_events)),
                 })

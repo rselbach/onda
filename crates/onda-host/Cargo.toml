@@ -16,7 +16,6 @@ onda-adapters = { path = "../onda-adapters" }
 onda-app = { path = "../onda-app" }
 onda-asr = { path = "../onda-asr" }
 onda-audio = { path = "../onda-audio" }
-onda-cleanup = { path = "../onda-cleanup" }
 onda-cleanup-local = { path = "../onda-cleanup-local" }
 onda-domain = { path = "../onda-domain" }
 onda-history = { path = "../onda-history" }

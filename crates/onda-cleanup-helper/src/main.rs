@@ -66,10 +66,7 @@ fn decode_base64(input: &str) -> Result<Vec<u8>, String> {
         }
     }
 
-    let bytes: Vec<u8> = input
-        .bytes()
-        .filter(|b| !b.is_ascii_whitespace())
-        .collect();
+    let bytes: Vec<u8> = input.bytes().filter(|b| !b.is_ascii_whitespace()).collect();
     if !bytes.len().is_multiple_of(4) {
         return Err("invalid base64 length in tagger head".to_owned());
     }
@@ -286,7 +283,8 @@ fn run_request(
     for tok_idx in word_tok_indices {
         match tok_idx {
             Some(idx) => {
-                let idx_i32 = i32::try_from(idx).map_err(|_| "embedding index overflow".to_owned())?;
+                let idx_i32 =
+                    i32::try_from(idx).map_err(|_| "embedding index overflow".to_owned())?;
                 let emb = ctx
                     .embeddings_ith(idx_i32)
                     .map_err(|error| format!("missing embedding at {idx}: {error}"))?;

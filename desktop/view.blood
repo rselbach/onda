@@ -319,7 +319,7 @@ priv fn main_window(mut v: ui.View<Msg>, s: State) {
                 if s.speech is .Some(p) { speech_page(mut v, s, p) }
                 if s.rules is .Some(p) { rules_page(mut v, p) }
                 if s.history is .Some(p) { history_page(mut v, s, p) }
-                if s.cleanup is .Some(p) { cleanup_page(mut v, s, p) }
+                if s.cleanup is .Some(p) { cleanup_page(mut v, p) }
                 if s.about is .Some(p) { about_page(mut v, p) }
             }
         }

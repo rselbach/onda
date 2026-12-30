@@ -10,10 +10,8 @@
 //!   Enter is a quick tap (start, then stop); in hold mode the first Enter
 //!   presses and the next one releases. `q` then Enter quits.
 //!
-//! Settings, history, and the OpenRouter client are the real ones, under
-//! `--data-dir`. Flags like `--mode` are saved to that settings file. The
-//! OpenRouter key comes from `ONDA_OPENROUTER_KEY` when set (kept in memory
-//! only), else from the Keychain.
+//! Settings, history, and local post-processing are the real ones, under
+//! `--data-dir`. Flags like `--mode` are saved to that settings file.
 
 use std::future::{Future, pending};
 use std::io::BufRead;
@@ -24,20 +22,18 @@ use std::time::{Duration, Instant};
 
 use anyhow::{Context, Result, bail};
 use onda_adapters::{
-    CloudCleanup, DataPaths, DownloadListener, History, Keychain, Microphone, Models,
-    SettingsAdapter, forward_audio_events, forward_download_events,
+    DataPaths, DownloadListener, History, LocalCleanup, Microphone, Models, SettingsAdapter,
+    forward_audio_events, forward_download_events,
 };
 use onda_app::ports::{
     CopyOutcome, Cue, Delivery, FieldText, Files, HotkeySource, InsertOutcome, LoginItem, Notifier,
     Permissions, Power, PrivacyPane, SoundPlayer, Target, TextOutput, Updater,
 };
-use onda_app::seams::{ModelStore, SecretSource, SettingsSource};
+use onda_app::seams::{ModelStore, SettingsSource};
 use onda_app::views::UpdaterState;
 use onda_app::{App, DictationPressState as PressState, Event, EventSink, HotkeyEvent, Ports};
 use onda_asr_gguf::manifest;
 use onda_audio::{AudioCapture, AudioDeviceEvents, DeviceSelection, PollingDeviceEvents};
-use onda_cleanup::CleanupClient;
-use onda_domain::cleanup::{ApiKey, CleanupProvider};
 use onda_domain::hotkey::{GlobeKeyAction, ModifierSet, Shortcut};
 use onda_domain::messages::{LoginItemRegistryStatus, NotificationAuthorization};
 use onda_domain::models::{Catalog, ModelId};
@@ -47,13 +43,12 @@ use onda_domain::privacy_naming::PrivacyNaming;
 use onda_domain::types::{ActivationMode, MicrophonePermission};
 use onda_history::{HistoryHooks, HistoryStore};
 use onda_models::ModelManager;
-use onda_settings::{KeychainSecretStore, SecretError, SecretStore, Settings};
+use onda_settings::Settings;
 use tokio::runtime::Runtime;
 use tokio::time::{Instant as TokioInstant, sleep_until};
 
 use crate::models::parse_model;
 
-const KEY_VARIABLE: &str = "ONDA_OPENROUTER_KEY";
 const READY_LABEL: &str = "Onda, ready to dictate";
 const LOAD_TIMEOUT: Duration = Duration::from_secs(180);
 const SESSION_TIMEOUT: Duration = Duration::from_secs(120);
@@ -73,7 +68,7 @@ pub struct Args {
     /// Activation mode: hold, toggle, or automatic (saved to settings).
     #[arg(long, value_parser = parse_mode)]
     mode: Option<ActivationMode>,
-    /// Turn OpenRouter cleanup on or off (saved to settings).
+    /// Turn local post-processing on or off (saved to settings).
     #[arg(long)]
     cleanup: Option<bool>,
     /// Mark first-run onboarding complete (saved to settings); until then
@@ -166,7 +161,7 @@ pub fn run(args: &Args, paths: &DataPaths, models_dir: &Path) -> Result<()> {
     >::new(
         paths.models_dir(), onda_cleanup_local::manifest
     )?;
-    let local_cleanup = Arc::new(onda_adapters::LocalCleanup::new(
+    let local_cleanup = Arc::new(LocalCleanup::new(
         local_manager,
         runtime.handle().clone(),
         Arc::new(|_| {}),
@@ -186,13 +181,7 @@ pub fn run(args: &Args, paths: &DataPaths, models_dir: &Path) -> Result<()> {
         models: Arc::new(models),
         catalog,
         history: Arc::new(History::new(Arc::new(history), settings.clone())),
-        cleanup: Arc::new(CloudCleanup::with_local(
-            CleanupClient::new()?,
-            None,
-            Some(local_cleanup),
-            platform.computer_term,
-        )),
-        secrets: secrets(),
+        cleanup: local_cleanup,
         settings: Arc::new(settings_source),
         platform,
         app_version: env!("CARGO_PKG_VERSION").to_owned(),
@@ -249,44 +238,6 @@ fn apply_overrides(args: &Args, settings: &Settings) -> Result<()> {
         settings.set_input_device_uid(device)?;
     }
     Ok(())
-}
-
-struct EnvOpenRouterKey<S> {
-    override_key: String,
-    inner: S,
-}
-
-impl<S: SecretStore> SecretStore for EnvOpenRouterKey<S> {
-    fn read(&self, provider: CleanupProvider) -> Result<Option<ApiKey>, SecretError> {
-        if provider == CleanupProvider::OpenRouter
-            && let Ok(key) = ApiKey::new(&self.override_key)
-        {
-            return Ok(Some(key));
-        }
-        self.inner.read(provider)
-    }
-
-    fn write(&self, provider: CleanupProvider, key: &ApiKey) -> Result<(), SecretError> {
-        self.inner.write(provider, key)
-    }
-
-    fn delete(&self, provider: CleanupProvider) -> Result<(), SecretError> {
-        self.inner.delete(provider)
-    }
-}
-
-fn secrets() -> Arc<dyn SecretSource> {
-    let keychain = KeychainSecretStore::new();
-    let Some(override_key) = std::env::var(KEY_VARIABLE)
-        .ok()
-        .filter(|key| ApiKey::new(key).is_ok())
-    else {
-        return Arc::new(Keychain::new(keychain));
-    };
-    Arc::new(Keychain::new(EnvOpenRouterKey {
-        override_key,
-        inner: keychain,
-    }))
 }
 
 /// History hooks for the terminal: no backup exclusion outside the app.

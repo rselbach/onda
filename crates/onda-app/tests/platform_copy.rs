@@ -9,7 +9,7 @@ use common::{Harness, asr_failure, download, lock, loud, sleep};
 use jiff::Timestamp;
 use onda_app::seams::{DownloadUpdateKind, Settings};
 use onda_app::{Event, MainWindowSection};
-use onda_domain::cleanup::{CleanupNotice, CleanupProvider};
+use onda_domain::cleanup::CleanupNotice;
 use onda_domain::history::NewEntry;
 use onda_domain::hotkey::{ModifierKey, RegistrationFailureNotice, Shortcut};
 use onda_domain::messages::UserMessage;
@@ -71,8 +71,7 @@ fn view(event: &Event) -> Option<&'static str> {
         | Event::OpenMainWindow(_)
         | Event::CloseMainWindow
         | Event::CloseUpdateNotice
-        | Event::AppPresenceChanged { .. }
-        | Event::ActivateApp => None,
+        | Event::AppPresenceChanged { .. } => None,
     }
 }
 
@@ -94,31 +93,12 @@ const VIEWS: [&str; 15] = [
     "about",
 ];
 
-/// The API key field's copy, which its `Debug` leaves out along with the
-/// key.
-fn key_field_copy(event: &Event) -> Option<String> {
-    let Event::PostProcessingChanged(page) = event else {
-        return None;
-    };
-    let key = page.details.as_ref()?.dialog.as_ref()?.key.as_ref()?;
-    Some(
-        [
-            key.label.as_str(),
-            &key.placeholder,
-            &key.note,
-            &key.get_key_title,
-        ]
-        .join(" | "),
-    )
-}
-
-/// Everything `h` showed: each event as its debug text, the key field's
-/// copy, and each notification body.
+/// Everything `h` showed: each event as its debug text and each notification
+/// body.
 fn shown(h: &Harness) -> (BTreeSet<&'static str>, Vec<String>) {
     let events = h.events();
     let views = events.iter().filter_map(view).collect();
     let mut texts: Vec<String> = events.iter().map(|event| format!("{event:?}")).collect();
-    texts.extend(events.iter().filter_map(key_field_copy));
     texts.extend(lock(&h.notifier.bodies).iter().cloned());
     (views, texts)
 }
@@ -198,16 +178,6 @@ async fn main_window() -> Harness {
         h.app.page_appeared(section);
     }
     sleep(10).await;
-    h.app.open_providers_dialog();
-    sleep(10).await;
-    for provider in [
-        CleanupProvider::Fireworks,
-        CleanupProvider::OpenRouter,
-        CleanupProvider::DeepSeek,
-    ] {
-        h.app.select_dialog_provider(provider);
-        sleep(10).await;
-    }
     h.app.download_and_use(ModelId::ParakeetUnified);
     sleep(10).await;
     for kind in [
@@ -229,8 +199,6 @@ async fn main_window() -> Harness {
 fn carried_over_from_a_mac(s: &mut Settings) {
     s.stored_model = "whisper-greendale".to_owned();
     s.cleanup_enabled = true;
-    s.cleanup_provider = Some(CleanupProvider::AppleIntelligence);
-    s.cleanup_model = CleanupProvider::AppleIntelligence.default_model().clone();
 }
 
 async fn settings_from_a_mac() -> Harness {
@@ -240,7 +208,6 @@ async fn settings_from_a_mac() -> Harness {
     h.app.ui_ready();
     sleep(800).await;
     h.app.page_appeared(MainWindowSection::PostProcessing);
-    h.app.open_providers_dialog();
     sleep(10).await;
     h.app.test_cleanup();
     sleep(10).await;
@@ -432,8 +399,7 @@ async fn the_sweep_reaches_the_copy_that_names_the_platform() {
             vec![
                 "Saved only on this computer. Audio keeps the newest 50 recordings, up to 500 MB.",
                 "Show Recording in Folder",
-                "Stored in your desktop keyring.",
-                "The API key is stored in your desktop keyring, not in preferences.",
+                "Post-processing runs locally on this computer with Onda Cleanup 68M (English only); your transcript never leaves it.",
                 "Onda 2.0.0 requires Linux 27.0 or later.",
                 "It may be in use by another application.",
                 "Choose Retry Failed Dictation from the application to try again.",
@@ -443,9 +409,7 @@ async fn the_sweep_reaches_the_copy_that_names_the_platform() {
             "settings from a Mac",
             settings_from_a_mac().await,
             vec![
-                "Post-processing runs on this computer with Apple Intelligence",
-                "Runs on this computer with Apple Intelligence.",
-                "This computer doesn't support Apple Intelligence.",
+                "Post-processing runs locally on this computer with Onda Cleanup 68M (English only); your transcript never leaves it.",
             ],
         ),
     ];
@@ -489,10 +453,7 @@ fn next_message(message: Option<&UserMessage>) -> Option<UserMessage> {
         Some(PasteInterrupted) => ClipboardRestoreFailed,
         Some(ClipboardRestoreFailed) => CopyFailed,
         Some(CopyFailed) => Cleanup {
-            notice: CleanupNotice::CouldNotRefine {
-                provider: CleanupProvider::OpenRouter,
-                error: error(),
-            },
+            notice: CleanupNotice::CouldNotRefine { error: error() },
             output_mode: OutputMode::Type,
         },
         Some(Cleanup {

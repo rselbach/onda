@@ -21,29 +21,28 @@ Packages made locally on newer distributions require those newer libraries.
 Archive runtime dependencies on Ubuntu:
   sudo apt install libglib2.0-0t64 libasound2t64 libstdc++6 \
     libfontconfig1 libharfbuzz0b libfreetype6 libwayland-client0 libxkbcommon0 libdbus-1-3 \
-    libsecret-tools libxcb-randr0 libvulkan1 wl-clipboard wtype xclip xdg-desktop-portal
+    libxcb-randr0 libvulkan1 wl-clipboard wtype xclip xdg-desktop-portal
 
 Archive runtime dependencies on Fedora:
   sudo dnf install glib2 alsa-lib libstdc++ fontconfig harfbuzz freetype \
-    libwayland-client libxkbcommon libxcb dbus-libs libsecret vulkan-loader \
+    libwayland-client libxkbcommon libxcb dbus-libs vulkan-loader \
     wl-clipboard wtype xclip xdg-desktop-portal
 
 Archive runtime dependencies on Arch Linux:
   sudo pacman -S --needed glib2 alsa-lib gcc-libs fontconfig harfbuzz freetype2 \
-    wayland libxkbcommon dbus libsecret libxcb vulkan-icd-loader vulkan-driver \
+    wayland libxkbcommon dbus libxcb vulkan-icd-loader vulkan-driver \
     wl-clipboard wtype xclip xdg-desktop-portal
 
 Muting other audio while you dictate also needs pactl, from pulseaudio-utils
 on Ubuntu and Fedora and from libpulse on Arch Linux.
 
-Use your desktop's portal backend and an unlocked Secret Service keyring
-(such as GNOME Keyring) for global shortcuts, keyboard permission, and API keys.
+Use your desktop's portal backend for global shortcuts and keyboard permission.
 Keep your existing PipeWire or PulseAudio setup; no PulseAudio daemon is needed.
 Audio must be available through ALSA, normally via the desktop's ALSA plugin.
 
 Choose Speech > Download & Use on first launch to download a speech model.
-Models are not included in these packages. Speech recognition runs locally on
-the CPU. Optional post-processing sends transcript text to the chosen provider.
+Models are not included in these packages. Speech recognition and optional
+post-processing run locally on the CPU.
 
 Close Onda before upgrading, then install the newer package or archive and
 restart it. General > Updates checks the signed release feed automatically and

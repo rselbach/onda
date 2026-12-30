@@ -84,8 +84,8 @@ pub fn completion(phase: u8, current: u64, received: u64, expected: u8) -> bool 
 }
 
 @export("onda_should_clean")
-pub fn should_clean(enabled_at_start: bool, enabled_now: bool, same_provider: bool, blank: bool) -> bool {
-    enabled_at_start && enabled_now && same_provider && !blank
+pub fn should_clean(enabled_at_start: bool, enabled_now: bool, blank: bool) -> bool {
+    enabled_at_start && enabled_now && !blank
 }
 
 @export("onda_after_save")
@@ -110,11 +110,12 @@ test "starts cannot consume a stale retry or reopen a busy session" {
     assert control(SAVING, MENU, false, true, true, false) == CANCEL_SESSION
 }
 
-test "a delayed save or a provider switch cannot deliver the wrong words" {
+test "a delayed save or disabling cleanup cannot deliver the wrong words" {
     assert !completion(SAVING, 2, 1, SAVING)
     assert !completion(DELIVERING, 1, 1, SAVING)
     assert completion(SAVING, 2, 2, SAVING)
-    assert !should_clean(true, true, false, false)
-    assert !should_clean(true, false, true, false)
+    assert !should_clean(true, false, false)
+    assert !should_clean(true, true, true)
+    assert should_clean(true, true, false)
     assert delivery(true, false) == 2
 }

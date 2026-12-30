@@ -2,9 +2,8 @@
 
 use super::{Message, output::Output, process, send};
 use gio::prelude::*;
-use onda_app::{ports::*, seams::SecretSource};
+use onda_app::ports::*;
 use onda_domain::{
-    cleanup::CleanupProvider,
     messages::{LoginItemRegistryStatus, NotificationAuthorization},
     types::MicrophonePermission,
 };
@@ -139,73 +138,6 @@ impl LoginItem for Desktop {
         std::fs::write(path, format!("[Desktop Entry]\nType=Application\nName=Onda\nExec=\"{executable}\" --background\nIcon={}\n", super::APP_ID)).map_err(|e| e.to_string())
     }
     fn open_settings(&self) {}
-}
-
-pub struct Secrets {
-    pub application: String,
-}
-
-impl SecretSource for Secrets {
-    fn api_key(&self, provider: CleanupProvider) -> Result<Option<String>, String> {
-        let Some(account) = onda_settings::key_account(provider) else {
-            return Ok(None);
-        };
-        if !process::available("secret-tool") {
-            return Err("Install libsecret's secret-tool to store API keys.".into());
-        }
-        match process::optional(
-            "secret-tool",
-            &[
-                "lookup",
-                "application",
-                &self.application,
-                "account",
-                account,
-            ],
-            &[],
-        ) {
-            Ok(Some(bytes)) => String::from_utf8(bytes)
-                .map(|value| Some(value.trim().to_owned()).filter(|value| !value.is_empty()))
-                .map_err(|_| "The stored API key is not valid UTF-8.".into()),
-            Ok(None) => Ok(None),
-            Err(error) => Err(format!("Could not read the Secret Service: {error}")),
-        }
-    }
-    fn save_api_key(&self, provider: CleanupProvider, value: &str) -> Result<(), String> {
-        let Some(account) = onda_settings::key_account(provider) else {
-            return Ok(());
-        };
-        if !process::available("secret-tool") {
-            return Err("Install libsecret's secret-tool to store API keys.".into());
-        }
-        let args = if value.trim().is_empty() {
-            vec![
-                "clear",
-                "application",
-                &self.application,
-                "account",
-                account,
-            ]
-        } else {
-            vec![
-                "store",
-                "--label=Onda",
-                "application",
-                &self.application,
-                "account",
-                account,
-            ]
-        };
-        process::optional("secret-tool", &args, value.trim().as_bytes())
-            .map_err(|e| e.to_string())
-            .and_then(|result| {
-                if result.is_some() || value.trim().is_empty() {
-                    Ok(())
-                } else {
-                    Err("The desktop keyring did not save the API key.".into())
-                }
-            })
-    }
 }
 
 fn resolve_executable_path(exe: std::path::PathBuf) -> std::path::PathBuf {

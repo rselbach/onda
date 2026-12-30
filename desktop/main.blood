@@ -20,13 +20,7 @@ priv enum Msg {
     Edit (str, str, str)
     Picker(str)
     More(str)
-    PromptInput(ui.InputEvent)
-    KeyInput(ui.InputEvent)
     RecorderInput(ui.InputEvent)
-    StartKeyEdit
-    SaveKey
-    CancelKey
-    RemoveKey
     Focus(FocusTarget)
 }
 
@@ -58,15 +52,6 @@ priv struct State {
     step_guide: Option<StepGuide> = .None
     step_guide_origin: Option<ui.app.Point> = .None
     alert: Option<HostAlert> = .None
-    prompt_draft: str = ""
-    prompt_rev: u64 = 0
-    prompt_caret: u64 = 0
-    prompt_anchor: u64 = 0
-    prompt_focused: bool = false
-    editing_key: bool = false
-    key_draft: str = ""
-    key_focused: bool = false
-    clip: ClipOp = .None
     focus_pending: Option<FocusTarget> = .None
     recorder_mods: ui.Mods = ui.Mods {}
     status: str = "Starting up"
@@ -106,8 +91,6 @@ priv fn State.select(mut s: State, page: str) {
     s.query = ""
     s.expanded = ""
     s.error = ""
-    clear_prompt_draft(mut s)
-    clear_key_draft(mut s)
     s.page = page.clone()
     if page.is_empty() {
         s.command("close")
@@ -157,9 +140,7 @@ priv fn State.receive(mut s: State, bytes: [u8]) fails { std.json.Bad } {
         "ReplacementsChanged" => if s.page == "Replacements" { s.rules = .Some(e.field("data")?.decode<Replacements>()?) }
         "HistoryPageChanged" => if s.page == "History" { s.history = .Some(e.field("data")?.decode<History>()?) }
         "PostProcessingChanged" => if s.page == "PostProcessing" {
-            let cleanup = e.field("data")?.decode<Cleanup>()?
-            sync_prompt_from_cleanup(mut s, cleanup)
-            s.cleanup = .Some(move cleanup)
+            s.cleanup = .Some(e.field("data")?.decode<Cleanup>()?)
         }
         "AboutChanged" => if s.page == "About" { s.about = .Some(e.field("data")?.decode<About>()?) }
         "ShortcutStatus" => s.shortcut_status = .Local(e.field("data")?.as_str()?)
@@ -224,7 +205,6 @@ priv fn State.act(mut s: State, move msg: Msg) {
         .Send(action, id, value) => {
             s.picker = ""
             s.query = ""
-            if action == "provider" || action == "done" { clear_key_draft(mut s) }
             if action == "dismiss_alert" {
                 s.alert = .None
             } else if action == "quit" {
@@ -239,8 +219,6 @@ priv fn State.act(mut s: State, move msg: Msg) {
             "filter" => s.query = move value
             _ => s.command(action, id, value)
         }
-        .PromptInput(ev) => handle_prompt_input(mut s, move ev)
-        .KeyInput(ev) => handle_key_input(mut s, move ev)
         .RecorderInput(ev) => {
             if ev.kind is .Mods {
                 let none = ui.Mods {}
@@ -257,17 +235,6 @@ priv fn State.act(mut s: State, move msg: Msg) {
             } else if linux_recorder_command(ev) is .Some((code, mods)) {
                 s.command("recorder_key", code, mods)
             }
-        }
-        .StartKeyEdit => {
-            s.editing_key = true
-            s.key_draft = ""
-            s.focus_pending = .Some(.ApiKey)
-        }
-        .SaveKey => submit_key_draft(mut s)
-        .CancelKey => clear_key_draft(mut s)
-        .RemoveKey => {
-            s.command("api_key", "", "")
-            clear_key_draft(mut s)
         }
         .Focus(_) => {}
     }
@@ -323,8 +290,6 @@ priv fn update(mut s: State, move msg: Msg, mut cmds: ui.Cmds<Msg>) {
     if msg is .TryIt(id) { cmds.focus(id) }
     if msg is .Focus(target) {
         match target {
-            .Prompt => cmds.focus(prompt_input_id())
-            .ApiKey => cmds.focus(key_input_id())
             .Recorder => {
                 let step = match s.wizard {
                     .Some(w) => if s.setup { w.step.clone() } else { "" }
@@ -418,28 +383,6 @@ pub fn run(address: u64) -> i32 {
             if stage_meter { Host.stage_meter_layer(0) }
             if !ok { break }
             if runner.open_error_count() != 0 { return 2 }
-            let win = runner.window_handle(.Main)
-            let clip = std.mem.replace(mut s.clip, ClipOp.None)
-            match move clip {
-                .None => {}
-                .Copy(text) => {
-                    if win != 0u64 {
-                        let _ = ui.engine.host_clipboard_write(win, text)
-                    }
-                }
-                .PastePrompt => {
-                    if win != 0u64 && ui.engine.host_clipboard_read(win) is .Some(text) {
-                        replace_prompt_selection(mut s, normalize_newlines(text))
-                        runner.invalidate_all()
-                    }
-                }
-                .PasteKey => {
-                    if win != 0u64 && ui.engine.host_clipboard_read(win) is .Some(text) {
-                        s.key_draft.push(sanitize_key_paste(text))
-                        runner.invalidate_all()
-                    }
-                }
-            }
             if s.focus_pending is .Some(target) {
                 s.focus_pending = .None
                 let target_win = if target == .Recorder && s.setup { Window.Setup } else { Window.Main }
@@ -626,47 +569,21 @@ test "step guide renders wrapped steps and closes cleanly" {
     }
 }
 
-test "masked API key entry hides text and clears on save, cancel, remove, and provider switch" {
-    let s = State {}
-    s.editing_key = true
-    handle_key_input(mut s, key_ev(.Text { text: "sk-greendale\n" }))
-    assert s.key_draft == "sk-greendale"
-    assert masked_key(s.key_draft, false) == "••••••••••••"
-    assert masked_key(s.key_draft, true) == "••••••••••••│"
-    // Copy and cut must not leak the secret to the clipboard.
-    handle_key_input(mut s, key_ev(.Key { key: .Char { ch: 'c' }, repeat: false }, ui.Mods { cmd: true }))
-    assert s.clip is .None
-    handle_key_input(mut s, key_ev(.Key { key: .Char { ch: 'x' }, repeat: false }, ui.Mods { cmd: true }))
-    assert s.clip is .None
-    assert s.key_draft == "sk-greendale"
-    handle_key_input(mut s, key_ev(.Key { key: .Enter, repeat: false }))
-    assert s.pending.len() == 1
-    assert s.pending[0][0] == "api_key"
-    assert s.pending[0][2] == "sk-greendale"
-    assert s.key_draft.is_empty()
-    assert !s.editing_key
-
-    s.editing_key = true
-    handle_key_input(mut s, key_ev(.Text { text: "draft" }))
-    handle_key_input(mut s, key_ev(.Key { key: .Escape, repeat: false }))
-    assert s.key_draft.is_empty()
-    assert !s.editing_key
-
-    s.editing_key = true
-    handle_key_input(mut s, key_ev(.Text { text: "draft" }))
-    s.act(.RemoveKey)
-    assert s.pending[1][0] == "api_key"
-    assert s.pending[1][2].is_empty()
-    assert s.key_draft.is_empty()
-    assert !s.editing_key
-
-    s.editing_key = true
-    handle_key_input(mut s, key_ev(.Text { text: "draft" }))
-    s.act(send("provider", "openrouter"))
-    assert s.pending[2][0] == "provider"
-    assert s.pending[2][1] == "openrouter"
-    assert s.key_draft.is_empty()
-    assert !s.editing_key
+test "Post-Processing page renders local-only controls when off and on" {
+    provide { ui.WindowHost, std.sys.Host } {
+        let r = ui.app.Runner.open_headless<Window, Msg>(.Scale1x)
+        defer r.close()
+        r.set_idle_wait_ms(0)
+        r.set_quit_policy(.Explicit)
+        let s = State {}
+        s.select("PostProcessing")
+        s.receive(r#"{"kind":"PostProcessingChanged","data":{"enabled":{"label":"Post-process transcripts","on":false,"enabled":true},"details":null}}"#)?
+        assert r.next(mut s, windows, draw, update)
+        s.receive(r#"{"kind":"PostProcessingChanged","data":{"enabled":{"label":"Post-process transcripts","on":true,"enabled":true},"details":{"local_model":{"name":"Onda Cleanup 68M","detail":"English only · ~41 MB","status":"ready","progress_percent":null,"error":null,"confirming_delete":false},"caption":"Post-processing runs locally on this Mac with Onda Cleanup 68M (English only); your transcript never leaves it.","test_button":{"title":"Test with Sample Text","enabled":true},"test_running":false,"test_result":{"said":"Said: um hello","result":"Result: Hello."},"test_error":null}}}"#)?
+        r.invalidate_all()
+        assert r.next(mut s, windows, draw, update)
+        assert r.open_error_count() == 0
+    }
 }
 
 test "only a clean Alt press can arm a shortcut, even when Alt is released last" {

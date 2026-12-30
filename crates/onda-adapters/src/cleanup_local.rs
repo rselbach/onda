@@ -3,9 +3,9 @@
 
 use std::sync::Arc;
 
-use onda_app::seams::DownloadUpdateKind;
+use onda_app::seams::{BoxFuture, CleanupTransport, DownloadUpdateKind};
 use onda_cleanup_local::{CleanupModelId, LocalCleanupClient, model_file};
-use onda_domain::cleanup::{CleanupError, LocalModelStatus};
+use onda_domain::cleanup::{CleanupError, CleanupRequest, LocalModelStatus};
 use onda_models::{DownloadEvent, DownloadEventKind, DownloadOutcome, ModelManager};
 use tokio::runtime::Handle;
 use tokio::sync::mpsc::UnboundedReceiver;
@@ -92,16 +92,57 @@ impl LocalCleanup {
         transcript: &str,
         app_name: Option<&str>,
     ) -> Result<String, CleanupError> {
-        let id = CleanupModelId::OndaCleanup68m;
+        clean_with(&self.manager, &self.client, transcript, app_name).await
+    }
+}
+
+async fn clean_with(
+    manager: &ModelManager<CleanupModelId>,
+    client: &LocalCleanupClient,
+    transcript: &str,
+    app_name: Option<&str>,
+) -> Result<String, CleanupError> {
+    let id = CleanupModelId::OndaCleanup68m;
+    let verify_manager = manager.clone();
+    let verified = tokio::task::spawn_blocking(move || verify_manager.verify(id, &mut |_| {}))
+        .await
+        .map_err(|error| CleanupError::Transport(error.to_string()))?;
+    if let Err(error) = verified {
+        return Err(CleanupError::Transport(error.to_string()));
+    }
+    let path = model_file(id, &manager.model_dir(id));
+    client.clean(&path, transcript, app_name).await
+}
+
+impl CleanupTransport for LocalCleanup {
+    fn send(&self, request: CleanupRequest) -> BoxFuture<'static, Result<String, CleanupError>> {
         let manager = self.manager.clone();
-        let verified = tokio::task::spawn_blocking(move || manager.verify(id, &mut |_| {}))
+        let client = self.client.clone();
+        Box::pin(async move {
+            clean_with(
+                &manager,
+                &client,
+                &request.transcript,
+                request.app_name.as_deref(),
+            )
             .await
-            .map_err(|error| CleanupError::Transport(error.to_string()))?;
-        if let Err(error) = verified {
-            return Err(CleanupError::Transport(error.to_string()));
-        }
-        let path = model_file(id, &self.manager.model_dir(id));
-        self.client.clean(&path, transcript, app_name).await
+        })
+    }
+
+    fn local_model_status(&self) -> LocalModelStatus {
+        self.status()
+    }
+
+    fn start_local_model_download(&self) {
+        self.start_download();
+    }
+
+    fn cancel_local_model_download(&self) {
+        self.cancel_download();
+    }
+
+    fn delete_local_model(&self) -> Result<(), String> {
+        self.delete()
     }
 }
 

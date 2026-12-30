@@ -5,9 +5,7 @@
 
 use std::collections::{HashMap, VecDeque};
 
-use onda_domain::cleanup::{
-    CleanupError, CleanupModel, CleanupProvider, LocalModelStatus, OnDeviceStatus,
-};
+use onda_domain::cleanup::LocalModelStatus;
 use onda_domain::hotkey::HotkeyPreset;
 use onda_domain::languages::LanguageSetting;
 use onda_domain::messages::{LoginItemError, LoginItemRegistryStatus, LoginItemStatus};
@@ -75,23 +73,8 @@ pub(crate) enum UiMsg {
     RequestDeleteModel(ModelId),
     ConfirmSpeechAlert(u64),
     DismissSpeechAlert(u64),
-    // Post-Processing (CLN-24..CLN-27)
+    // Post-Processing (CLN-26, CLN-27)
     SetCleanupEnabled(bool),
-    SelectCleanupModel {
-        provider: CleanupProvider,
-        slug: String,
-    },
-    OpenProvidersDialog,
-    CloseProvidersDialog,
-    SelectDialogProvider(CleanupProvider),
-    RefreshCleanupModels,
-    ApiKeyEdited(String),
-    ApiKeyCommit,
-    OpenPromptEditor,
-    PromptEdited(String),
-    RestoreDefaultPrompt,
-    CancelPromptEditor,
-    SavePrompt,
     TestCleanup,
     DismissCleanupTestError,
     DownloadLocalModel,
@@ -156,34 +139,15 @@ pub(crate) enum UiMsg {
         generation: u64,
         state: UpdaterState,
     },
-    OnDeviceStatus {
-        generation: u64,
-        status: OnDeviceStatus,
-    },
     LocalModelStatus {
         generation: u64,
         status: LocalModelStatus,
+        auto_download: bool,
     },
     LocalModelDeleted(Result<(), String>),
-    KeyLoaded {
-        generation: u64,
-        result: Result<Option<String>, String>,
-    },
-    KeySaved {
-        generation: u64,
-        seq: u64,
-        provider: CleanupProvider,
-        value: String,
-        result: Result<(), String>,
-    },
     TestFinished {
         generation: u64,
         result: Result<String, String>,
-    },
-    ModelsListed {
-        generation: u64,
-        provider: CleanupProvider,
-        result: Result<Vec<CleanupModel>, CleanupError>,
     },
     HistoryLoaded {
         generation: u64,
@@ -293,7 +257,7 @@ pub(super) struct PageEffects {
     devices: bool,
     updater: bool,
     hotkey: bool,
-    providers: bool,
+    post_processing: bool,
     replacements: bool,
     history: bool,
 }
@@ -417,20 +381,6 @@ impl Actor {
             UiMsg::ConfirmSpeechAlert(id) => self.close_speech_alert(id, true),
             UiMsg::DismissSpeechAlert(id) => self.close_speech_alert(id, false),
             UiMsg::SetCleanupEnabled(on) => self.set_cleanup_enabled(on),
-            UiMsg::SelectCleanupModel { provider, slug } => {
-                self.select_cleanup_model(provider, &slug);
-            }
-            UiMsg::OpenProvidersDialog => self.open_providers_dialog(),
-            UiMsg::CloseProvidersDialog => self.close_providers_dialog(),
-            UiMsg::SelectDialogProvider(provider) => self.select_dialog_provider(provider),
-            UiMsg::RefreshCleanupModels => self.refresh_cleanup_models(),
-            UiMsg::ApiKeyEdited(text) => self.api_key_edited(text),
-            UiMsg::ApiKeyCommit => self.save_api_key(),
-            UiMsg::OpenPromptEditor => self.open_prompt_editor(),
-            UiMsg::PromptEdited(text) => self.prompt_edited(text),
-            UiMsg::RestoreDefaultPrompt => self.restore_default_prompt(),
-            UiMsg::CancelPromptEditor => self.cancel_prompt_editor(),
-            UiMsg::SavePrompt => self.save_prompt(),
             UiMsg::TestCleanup => self.test_cleanup(),
             UiMsg::DismissCleanupTestError => self.ui.cleanup.test_error = None,
             UiMsg::DownloadLocalModel => self.download_local_model(),
@@ -529,27 +479,15 @@ impl Actor {
                     self.ui.general.updater = state;
                 }
             }
-            UiMsg::OnDeviceStatus { generation, status } => {
-                self.on_device_status(generation, status);
-            }
-            UiMsg::LocalModelStatus { generation, status } => {
-                self.local_model_status(generation, status);
+            UiMsg::LocalModelStatus {
+                generation,
+                status,
+                auto_download,
+            } => {
+                self.local_model_status(generation, status, auto_download);
             }
             UiMsg::LocalModelDeleted(result) => self.local_model_deleted(result),
-            UiMsg::KeyLoaded { generation, result } => self.key_loaded(generation, result),
-            UiMsg::KeySaved {
-                generation,
-                seq,
-                provider,
-                value,
-                result,
-            } => self.key_saved(generation, seq, provider, value, result),
             UiMsg::TestFinished { generation, result } => self.test_finished(generation, result),
-            UiMsg::ModelsListed {
-                generation,
-                provider,
-                result,
-            } => self.models_listed(generation, provider, result),
             UiMsg::HistoryLoaded {
                 generation,
                 read,
@@ -620,7 +558,7 @@ impl Actor {
         if effects.hotkey {
             self.hotkey_app_became_active();
         }
-        if effects.providers {
+        if effects.post_processing {
             self.post_processing_appeared();
         }
         if effects.replacements {
@@ -639,10 +577,8 @@ impl Actor {
         self.forget_page(page);
         match action {
             2 => {
-                // Commit the key field, discard the draft, and cancel any test silently.
-                self.close_providers_dialog();
-                self.cancel_prompt_editor();
-                self.ui.cleanup.prompt_status = None;
+                // Dismiss delete confirmation and cancel any test silently.
+                self.ui.cleanup.local_confirm_delete = false;
                 self.cancel_cleanup_test();
             }
             3 => self.flush_replacements(),

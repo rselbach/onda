@@ -14,232 +14,46 @@ priv fn vm_alert(title: str, message: Option<str>) -> Option<VM_Alert> {
     .Some(VM_Alert { title: title.clone(), message: text.clone() })
 }
 
-// Post-processing
-@derive(std.Json)
-priv struct VM_Notice { kind: str, text: str }
+// Post-processing (local-only on-device model)
 @derive(std.Json)
 priv struct VM_Result { said: str, result: str }
 @derive(std.Json)
-priv struct VM_Draft { text: str, revision: u64, save_error: Option<str> }
-@derive(std.Json)
-priv struct VM_Pane {
-    provider: str, lists: bool, offered: Vec<str>, curated: Vec<ModelKey>, listed: Vec<ModelKey>
-    status: Option<str>, loading: bool, notice: Option<VM_Notice>
-}
-@derive(std.Json)
 priv struct VM_Post {
-    enabled: bool, provider: str, model: ModelKey, listed_name: Option<str>, dialog: Option<VM_Pane>
-    computer: str, store: str, local_name: str, local_status: str, progress: Option<f64>
-    local_error: Option<str>, confirm: bool, prompt: str, custom: bool, draft: Option<VM_Draft>
-    default_draft: bool, prompt_status: Option<str>, running: bool, result: Option<VM_Result>, error: Option<str>
+    enabled: bool, computer: str, local_name: str, local_status: str, progress: Option<f64>
+    local_error: Option<str>, confirm: bool, running: bool, result: Option<VM_Result>
+    error: Option<str>
 }
-
-priv fn vm_provider(id: str) -> str {
-    match id {
-        "local" => "Local Model"
-        "apple-intelligence" => "Apple Intelligence"
-        "openrouter" => "OpenRouter"
-        "fireworks" => "Fireworks AI"
-        "deepseek" => "DeepSeek"
-        _ => "Unknown provider"
-    }
-}
-
-// The caption under the model picker (CLN-26).
-priv fn vm_caption(p: VM_Post) -> str {
-    let cloud = match p.provider {
-        "local" => return "Post-processing runs locally on this ${p.computer} with Onda Cleanup 68M (English only); your transcript never leaves it. Falls back to the raw transcript if the model isn't downloaded or fails."
-        "apple-intelligence" => return "Post-processing runs on this ${p.computer} with Apple Intelligence; your transcript never leaves it. Falls back to the raw transcript if the model is unavailable or the request fails."
-        "openrouter" => "OpenRouter and the selected model provider for processing. Onda asks OpenRouter to use only providers that don't retain your transcript."
-        "fireworks" => "Fireworks AI for processing. Fireworks says it doesn't retain prompts or outputs from its serverless models."
-        "deepseek" => "DeepSeek for processing."
-        _ => return "Onda doesn't recognize the saved provider. Choose a model to resume post-processing."
-    }
-    "Cloud post-processing sends your transcript to $cloud The API key is stored in your ${p.store}, not in preferences. Falls back to the raw transcript if the request fails."
-}
-
-// The line under the provider's name in the sheet: where the transcript goes.
-priv fn vm_privacy(id: str, computer: str) -> str {
-    match id {
-        "local" => "Runs locally on this $computer with Onda Cleanup 68M (English only · ~40MB). Your transcript never leaves it."
-        "apple-intelligence" => "Runs on this $computer with Apple Intelligence. Your transcript never leaves it."
-        "openrouter" => "Your transcript goes to OpenRouter and the model's provider. Onda asks for providers that don't retain it."
-        "fireworks" => "Your transcript goes to Fireworks AI, which says it doesn't retain prompts or outputs."
-        "deepseek" => "Your transcript goes to DeepSeek for processing."
-        _ => ""
-    }
-}
-
 @derive(std.Json)
 priv struct VM_Local {
-    name: str, detail: str = "English only · ~40MB", status: str
+    name: str, detail: str = "English only · ~41 MB", status: str
     progress_percent: Option<u8>, error: Option<str>, confirming_delete: bool
 }
-
-priv fn vm_local(id: str, p: VM_Post) -> Option<VM_Local> {
-    if id != "local" { return .None }
-    let percent: Option<u8> = .None
-    if p.local_status == "downloading" {
-        let value = p.progress ?? 0.0
-        percent = .Some(std.f64.floor(std.num.clamp(value, 0.0, 1.0) * 100.0 + 0.5).to_u8())
-    }
-    .Some(VM_Local { name: p.local_name.clone(), status: p.local_status.clone(),
-        progress_percent: percent, error: p.local_error.clone(), confirming_delete: p.confirm })
-}
-
-@derive(std.Json)
-priv struct VM_Model { slug: str, name: str, short_id: Option<str> }
-@derive(std.Json)
-priv struct VM_Group { title: str, models: Vec<VM_Model> }
-@derive(std.Json)
-priv struct VM_Provider { id: str, name: str, system_symbol: Option<str>, in_use: bool }
-@derive(std.Json)
-priv struct VM_Dialog {
-    title: str = "Choose Model", providers: Vec<VM_Provider>, selected_provider: str
-    provider_name: str, privacy_note: str, local_model: Option<VM_Local>, status_message: Option<str>
-    model_groups: Vec<VM_Group>, selected_model: Option<str>
-    search_placeholder: str = "Search or enter a model ID", use_id_caption: str = "Use as model ID"
-    refresh_models: Option<VM_Button>, models_loading: bool, loading_title: str = "Loading models…"
-    models_notice: Option<VM_Notice>, in_use_label: str = "In use", in_use_model: str
-    in_use_provider: str, done_title: str = "Done"
-}
-
-priv fn vm_model(d: VM_Pane, m: ModelKey) -> VM_Model {
-    let prefix = "accounts/fireworks/models/"
-    let short = if d.provider == "fireworks" && m.slug.starts_with(prefix) {
-        m.slug[prefix.len()..m.slug.len()].clone()
-    } else { m.slug.clone() }
-    let row = VM_Model { slug: m.slug.clone(), name: m.name.clone(), short_id: .None }
-    if short != m.name && d.lists { row.short_id = .Some(move short) }
-    row
-}
-
-priv fn vm_groups(d: VM_Pane, model: ModelKey, selected: bool) -> Vec<VM_Group> {
-    let groups = Vec.new<VM_Group>()
-    let curated = Set.new<str>()
-    let recommended = Vec.new<VM_Model>()
-    for m in d.curated {
-        let _ = curated.insert(m.slug.clone())
-        recommended.push(vm_model(d, m))
-    }
-    if !recommended.is_empty() {
-        groups.push(VM_Group { title: "Recommended", models: move recommended })
-    }
-    // A typed ID stays visible until the provider lists it.
-    let custom = selected && !curated.contains(model.slug)
-    let rest = Vec.new<VM_Model>()
-    for m in d.listed {
-        if m.slug == model.slug { custom = false }
-        if !curated.contains(m.slug) { rest.push(vm_model(d, m)) }
-    }
-    if custom {
-        groups.push(VM_Group { title: "Custom", models: [vm_model(d, model)] })
-    }
-    if !rest.is_empty() { groups.push(VM_Group { title: "All models", models: move rest }) }
-    groups
-}
-
-priv fn vm_dialog(p: VM_Post, name: str) -> Option<VM_Dialog> {
-    let .Some(d) = p.dialog else { return .None }
-    let providers = Vec.new<VM_Provider>()
-    for id in d.offered {
-        providers.push(VM_Provider { id: id.clone(), name: vm_provider(id), in_use: id == p.provider,
-            system_symbol: if id == "apple-intelligence" { .Some("apple.intelligence") } else { .None } })
-    }
-    let selected = d.provider == p.provider
-    .Some(VM_Dialog {
-        providers: move providers, selected_provider: d.provider.clone(), provider_name: vm_provider(d.provider)
-        privacy_note: vm_privacy(d.provider, p.computer), local_model: vm_local(d.provider, p)
-        status_message: d.status.clone(), model_groups: vm_groups(d, p.model, selected)
-        selected_model: if selected { .Some(p.model.slug.clone()) } else { .None }
-        refresh_models: if d.lists {
-            .Some(VM_Button { title: "Refresh Models", enabled: !d.loading })
-        } else { .None }
-        models_loading: d.loading, models_notice: d.notice.clone()
-        in_use_model: if p.provider.is_empty() { "None" } else { name.clone() }
-        in_use_provider: vm_provider(p.provider)
-    })
-}
-
-@derive(std.Json)
-priv struct VM_Editor {
-    title: str = "Post-processing prompt"
-    intro: str = "Control how Onda cleans up your dictation. Your prompt replaces the default instructions for every post-processing model."
-    label: str = "Prompt instructions", badge: str, text: str, revision: u64, status: str
-    status_is_error: bool, character_count: str, help_title: str = "What the model receives"
-    help: str = r#"Onda sends your instructions with the dictated text inside <transcript> tags. It may also include a "Dictating into:" line naming the app. Tell the model to return only the text you want to insert."#
-    restore: VM_Button, cancel_title: str = "Cancel", save: VM_Button
-}
-@derive(std.Json)
-priv struct VM_Prompt {
-    title: str = "Prompt", name: str, subtitle: str = "Instructions for cleaning up your dictation"
-    preview: str, caption: str = "Used for all post-processing models."
-    status: Option<str>, editor: Option<VM_Editor>
-}
-
-priv fn vm_count(text: str) -> str {
-    let count: u64 = 0
-    for _ in text.chars() { count += 1 }
-    if count == 1 { return "1 character" }
-    let digits = "$count"
-    let grouped = ""
-    for i in 0..digits.len() {
-        if i > 0 && (digits.len() - i) % 3 == 0 { grouped.push(",") }
-        grouped.push(digits[i..i+1])
-    }
-    "$grouped characters"
-}
-
-priv fn vm_editor(p: VM_Post) -> Option<VM_Editor> {
-    let .Some(d) = p.draft else { return .None }
-    let blank = d.text.trim().is_empty()
-    let changed = d.text != p.prompt
-    let status = if blank { "Enter a prompt or restore the default." }
-        else if d.save_error is .Some(error) { error.clone() }
-        else if changed { "Unsaved changes" } else { "No changes" }
-    .Some(VM_Editor {
-        badge: if p.default_draft { "Onda default" } else { "Custom" }
-        text: d.text.clone(), revision: d.revision, status: move status
-        status_is_error: blank || d.save_error.is_some(), character_count: vm_count(d.text)
-        restore: VM_Button { title: "Restore Default", enabled: !p.default_draft }
-        save: VM_Button { title: "Save", enabled: !blank && changed }
-    })
-}
-
-// The preview limit counts Unicode scalars, unlike the tray's grapheme limit.
-priv fn vm_preview(prompt: str) -> str {
-    let line = std.text.join(prompt.split_whitespace(), " ")
-    let count: u64 = 0
-    for (i, _) in line.char_indices() {
-        if count == 400 { return "${line[0..i]}…" }
-        count += 1
-    }
-    line
-}
-
 @derive(std.Json)
 priv struct VM_Details {
-    model_label: str = "Model", provider_name: str, model_name: str, dialog: Option<VM_Dialog>
-    caption: str, local_model: Option<VM_Local>, prompt: Option<VM_Prompt>, test_button: VM_Button
+    local_model: VM_Local, caption: str, test_button: VM_Button
     test_running: bool, test_result: Option<VM_Result>, test_error: Option<VM_Alert>
 }
 @derive(std.Json)
 priv struct VM_PostPage { enabled: VM_Toggle, details: Option<VM_Details> }
 
+priv fn vm_local(p: VM_Post) -> VM_Local {
+    let percent: Option<u8> = .None
+    if p.local_status == "downloading" {
+        let value = p.progress ?? 0.0
+        percent = .Some(std.f64.floor(std.num.clamp(value, 0.0, 1.0) * 100.0 + 0.5).to_u8())
+    }
+    VM_Local {
+        name: p.local_name.clone(), status: p.local_status.clone(),
+        progress_percent: percent, error: p.local_error.clone(), confirming_delete: p.confirm
+    }
+}
+
 priv fn vm_details(p: VM_Post) -> Option<VM_Details> {
     if !p.enabled { return .None }
-    let name = p.listed_name.clone() ?? p.model.name.clone()
-    let local = p.provider == "local"
-    let known = !p.provider.is_empty()
-    let can_test = known && !p.running && (!local || p.local_status == "ready")
+    let can_test = !p.running && p.local_status == "ready"
+    let caption = "Post-processing runs locally on this ${p.computer} with ${p.local_name} (English only); your transcript never leaves it. Falls back to the raw transcript if the model isn't downloaded or fails."
     .Some(VM_Details {
-        provider_name: vm_provider(p.provider), dialog: vm_dialog(p, name)
-        model_name: if known { move name } else { "Choose a model" }
-        caption: vm_caption(p), local_model: vm_local(p.provider, p)
-        prompt: if local { .None } else { .Some(VM_Prompt {
-            name: if p.custom { "Custom prompt" } else { "Onda default" }
-            preview: vm_preview(p.prompt), status: p.prompt_status.clone(), editor: vm_editor(p)
-        }) }
+        local_model: vm_local(p), caption: move caption
         test_button: VM_Button { title: "Test with Sample Text", enabled: can_test }
         test_running: p.running, test_result: p.result.clone(), test_error: vm_alert("Test Failed", p.error)
     })
@@ -253,13 +67,18 @@ pub fn vm_post_processing(json_in: [u8], mut out: [u8]) -> u64 {
     }), mut out)
 }
 
-test "prompt previews collapse whitespace and count scalar values" {
-    assert vm_preview("  Troy\n  Barnes  ") == "Troy Barnes"
-    let line = ""
-    for _ in 0..400 { line.push("🌐") }
-    assert vm_preview(line) == line
-    assert vm_preview("${line}!") == "${line}…"
-    assert vm_count("🌐") == "1 character"
+test "local post-processing hides details when off and gates test on readiness" {
+    let p = VM_Post {
+        enabled: true, computer: "Mac", local_name: "Onda Cleanup 68M", local_status: "downloading",
+        progress: .Some(0.42), local_error: .None, confirm: false, running: false,
+        result: .None, error: .None
+    }
+    let .Some(d) = vm_details(p) else { assert false; return }
+    assert !d.test_button.enabled && d.local_model.progress_percent == .Some(42u8)
+    assert d.caption.contains("on this Mac with Onda Cleanup 68M")
+    let ready = VM_Post { local_status: "ready", progress: .None, ..p }
+    let .Some(dr) = vm_details(ready) else { assert false; return }
+    assert dr.test_button.enabled
 }
 
 // General. Natural ordering and the first OS default come from the host.

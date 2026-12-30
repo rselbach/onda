@@ -28,7 +28,7 @@ unsafe extern "C" {
         received: u64,
         expected: u8,
     ) -> bool;
-    pub(super) safe fn onda_should_clean(start: bool, now: bool, same: bool, blank: bool) -> bool;
+    pub(super) safe fn onda_should_clean(start: bool, now: bool, blank: bool) -> bool;
     pub(super) safe fn onda_after_save(empty: bool, cleaned: bool) -> u8;
     pub(super) safe fn onda_history_changed(reads: &mut Reads);
     pub(super) safe fn onda_history_read(reads: &mut Reads, recent: bool) -> u64;

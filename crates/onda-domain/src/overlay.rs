@@ -35,7 +35,7 @@ pub struct Notice {
 pub enum ProcessingStage {
     /// Running ASR.
     Transcribing,
-    /// Running OpenRouter cleanup.
+    /// Running local post-processing.
     Refining,
 }
 

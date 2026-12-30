@@ -6,8 +6,8 @@ use onda_domain::platform::Platform;
 use super::blood_secondary;
 
 /// The one-line description under the version (WIN-21).
-pub const ABOUT_TAGLINE: &str = "Local speech-to-text. Audio is processed on-device; optional \
-                                 transcript refinement runs locally or through a cloud provider.";
+pub const ABOUT_TAGLINE: &str = "Local speech-to-text. Audio and optional transcript refinement \
+                                 are processed on-device.";
 
 /// A catalog model's credit (WIN-21).
 #[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
@@ -88,8 +88,8 @@ mod tests {
         assert_eq!(page.version, "Version 1.2.3");
         assert_eq!(
             page.tagline,
-            "Local speech-to-text. Audio is processed on-device; optional transcript \
-             refinement runs locally or through a cloud provider."
+            "Local speech-to-text. Audio and optional transcript refinement are processed \
+             on-device."
         );
         // MOD-1: every conversion is credited
         for model in &page.models {
@@ -118,14 +118,12 @@ mod tests {
             ("cpal", "Apache-2.0"),
             ("ed25519-dalek", "BSD-3-Clause"),
             ("jiff", "MIT or Unlicense"),
-            ("keyring", "MIT or Apache-2.0"),
             ("llama.cpp", "MIT"),
             ("mediaremote-adapter", "BSD-3-Clause"),
             ("objc2", "MIT"),
             ("reqwest", "MIT or Apache-2.0"),
             ("rtrb", "MIT or Apache-2.0"),
             ("rustls", "Apache-2.0, ISC, or MIT"),
-            ("security-framework", "MIT or Apache-2.0"),
             ("serde", "MIT or Apache-2.0"),
             ("serde_json", "MIT or Apache-2.0"),
             ("sha2", "MIT or Apache-2.0"),

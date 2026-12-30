@@ -18,7 +18,6 @@ pub struct Preferences {
     main_window_open: bool = true
     activation: u8 = 0
     retention: u8 = 0
-    provider: u8 = 0
 }
 
 priv fn flag(c: std.json.Cursor, key: str, fallback: bool = false) -> bool {
@@ -26,7 +25,7 @@ priv fn flag(c: std.json.Cursor, key: str, fallback: bool = false) -> bool {
 }
 
 // A missing key takes its default. A present but invalid value never
-// authorizes saving transcripts, age pruning, or a cloud request.
+// authorizes saving transcripts or age pruning.
 priv fn setting(c: std.json.Cursor, key: str, fallback: str = "") -> str {
     try {
         if c.get_field(key)? is .Some(value) { return value.as_str()? }
@@ -62,37 +61,18 @@ pub fn preferences(bytes: [u8], readable: bool, mut p: Preferences) {
         "month" => 2
         _ => 0
     }
-    let has_cleanup = try {
-        if c.get_field("postProcessingEnabled")? is .Some(v) {
-            let _ = v.as_bool()?
-            true
-        } else {
-            false
-        }
-    } catch { std.json.Bad { .. } => false }
-    let default_provider = if has_cleanup { "openrouter" } else { "local" }
-    p.provider = match setting(c, "cleanupProvider", default_provider) {
-        "openrouter" => 1
-        "fireworks" => 2
-        "deepseek" => 3
-        "apple-intelligence" => 4
-        "local" => 5
-        _ => 0
-    }
 }
 
-test "unreadable settings cannot opt into history, prune it or select a provider" {
+test "unreadable settings cannot opt into history or prune it" {
     let p = Preferences {}
     preferences("{}", true, mut p)
-    assert p.save && p.retention == 2 && p.provider == 5 && p.main_window_open
+    assert p.save && p.retention == 2 && !p.cleanup && p.main_window_open
     preferences(r#"{"mainWindowOpen":false}"#, true, mut p)
     assert !p.main_window_open
-    preferences(r#"{"postProcessingEnabled":true}"#, true, mut p)
-    assert p.provider == 1
-    preferences(r#"{"cleanupProvider":"local","postProcessingEnabled":true}"#, true, mut p)
-    assert p.provider == 5
-    preferences(r#"{"historyEnabled":null,"historyRetention":false,"cleanupProvider":null}"#, true, mut p)
-    assert !p.save && p.retention == 0 && p.provider == 0
-    preferences(r#"{"historyEnabled":true,"historyRetention":"week","cleanupProvider":"fireworks"}"#, false, mut p)
-    assert !p.save && p.retention == 0 && p.provider == 0
+    preferences(r#"{"postProcessingEnabled":true,"cleanupProvider":"openrouter"}"#, true, mut p)
+    assert p.cleanup
+    preferences(r#"{"historyEnabled":null,"historyRetention":false}"#, true, mut p)
+    assert !p.save && p.retention == 0
+    preferences(r#"{"historyEnabled":true,"historyRetention":"week"}"#, false, mut p)
+    assert !p.save && p.retention == 0
 }

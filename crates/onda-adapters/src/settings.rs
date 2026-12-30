@@ -49,7 +49,6 @@ impl SettingsSource for SettingsAdapter {
         self.settings.read(|settings| {
             let language = settings.selected_language(os_language);
             let stored_model = settings.selected_model(&self.catalog, os_language);
-            let cleanup_provider = settings.cleanup_provider();
             let selected_model = resolved_model(
                 &self.catalog,
                 &stored_model,
@@ -64,9 +63,6 @@ impl SettingsSource for SettingsAdapter {
                 recent_languages: recent_languages(language, &stored_recent_languages),
                 selected_model,
                 cleanup_enabled: settings.post_processing_enabled(),
-                cleanup_provider,
-                cleanup_model: settings.cleanup_model(cleanup_provider.unwrap_or_default()),
-                cleanup_prompt: settings.cleanup_prompt(),
                 replacement_rules: settings.replacement_rules(),
                 history_enabled: settings.history_enabled(),
                 keep_audio: settings.history_keeps_audio(),
@@ -94,7 +90,7 @@ impl SettingsSource for SettingsAdapter {
         let (handoff, admitted) = oneshot::channel();
         let settings = self.settings.clone();
         tokio::task::spawn_blocking(move || {
-            let _ = settings.with_cleanup_admission(request.provider(), || {
+            let _ = settings.with_cleanup_admission(|| {
                 let _ = handoff.send(request);
             });
         });
@@ -129,10 +125,6 @@ impl SettingsSource for SettingsAdapter {
             SettingChange::HistoryRetention(retention) => settings.set_history_retention(retention),
             SettingChange::ReplacementRules(rules) => settings.set_replacement_rules(&rules),
             SettingChange::CleanupEnabled(on) => settings.set_post_processing_enabled(on),
-            SettingChange::CleanupModel(provider, model) => {
-                settings.select_cleanup_model(provider, &model)
-            }
-            SettingChange::CleanupPrompt(prompt) => settings.set_cleanup_prompt(&prompt),
             SettingChange::Onboarding(flags) => settings
                 .set_onboarding_flags(flags.onboarding_completed, flags.did_show_first_run_setup),
             SettingChange::LastNoticeKey(key) => settings.set_last_model_migration_notice_key(&key),
@@ -178,7 +170,6 @@ mod tests {
     use std::time::Duration;
 
     use super::*;
-    use onda_domain::cleanup::{CleanupPrompt, CleanupProvider, build_request};
     use onda_domain::routing::default_model;
     use tokio::io::{AsyncReadExt, AsyncWriteExt};
     use tokio::net::{TcpListener, TcpStream};
@@ -187,9 +178,6 @@ mod tests {
     fn cleanup_settings() -> (tempfile::TempDir, SettingsAdapter) {
         let dir = tempfile::tempdir().expect("settings directory");
         let settings = Arc::new(Settings::open(dir.path().join("settings.json")));
-        settings
-            .set_cleanup_provider(CleanupProvider::OpenRouter)
-            .expect("select openrouter");
         settings
             .set_post_processing_enabled(true)
             .expect("enable cleanup");
@@ -210,15 +198,10 @@ mod tests {
     }
 
     fn cleanup_request() -> CleanupRequest {
-        let provider = CleanupProvider::OpenRouter;
-        build_request(
-            provider,
-            None,
-            provider.default_model(),
-            &CleanupPrompt::default(),
-            "cool cool cool",
-            None,
-        )
+        CleanupRequest {
+            transcript: "cool cool cool".to_owned(),
+            app_name: None,
+        }
     }
 
     #[tokio::test]
@@ -385,22 +368,10 @@ mod tests {
         let (_dir, adapter) = cleanup_settings();
         adapter
             .settings
-            .select_cleanup_model(
-                CleanupProvider::DeepSeek,
-                CleanupProvider::DeepSeek.default_model(),
-            )
-            .expect("select cleanup model");
-        adapter
-            .settings
             .set_onboarding_flags(true, true)
             .expect("set onboarding");
         let snapshot = adapter.snapshot();
         assert!(snapshot.cleanup_enabled);
-        assert_eq!(snapshot.cleanup_provider, Some(CleanupProvider::DeepSeek));
-        assert_eq!(
-            snapshot.cleanup_model,
-            CleanupProvider::DeepSeek.default_model().clone()
-        );
         assert!(!snapshot.first_run_pending);
     }
 }

@@ -2,7 +2,7 @@
 
 A Linux run is the real `onda` binary inside a private desktop session that
 `verify-onda` builds and tears down. The session has its own D-Bus session
-bus, Xvfb display, keyring, PipeWire server with a virtual microphone,
+bus, Xvfb display, PipeWire server with a virtual microphone,
 accessibility bus, tray watcher, and scratch home and data directories. A
 proxy refuses every network request. The run keeps screenshots, logs,
 accessible trees, and a TSV of actions as evidence.
@@ -49,16 +49,13 @@ The helper is safe by construction. These hold without any care from you:
   first. The run's bus starts no desktop service.
 - **Your data.** `HOME`, every `XDG_*` directory, and `ONDA_DATA_DIR` point
   under `/tmp/onda-verify-runs/<run-id>/`.
-- **The real keyring.** `org.freedesktop.secrets` on the run's bus is a
-  keyring daemon that the run started, with an empty store in the scratch
-  home.
 - **Real audio devices.** The run's PipeWire loads no hardware monitor, and
   the only ALSA device is the virtual microphone. Onda's log shows
   `Invalid CTL hw:0` when it looks for hardware.
-- **The network.** Model downloads, update checks, model listings, and
-  cleanup requests all fail at the proxy, and `requests.log` names each one.
-  Onda downloads a missing model at launch after setup or when leaving
-  Language during setup. The proxy blocks both requests.
+- **The network.** Model downloads and update checks all fail at the proxy,
+  and `requests.log` names each one. Onda downloads a missing model at launch
+  after setup or when leaving Language during setup. The proxy blocks both
+  requests.
 - **Browsers and file managers.** "Open" actions land in `opened.log`.
 
 `doctor` proves these from the running process, not from what `launch` meant
@@ -72,9 +69,6 @@ to pass.
 - Runs do not collide. Each has its own display, bus, and audio server, so
   several agents can verify at once. Each run holds a 370 MB copy of the
   binary in `/tmp`, which is memory, so clean up when you finish.
-- Never type a real API key. The key would land in the scratch keyring and
-  the request would be refused, so a real key proves nothing. Use
-  `sk-greendale-human-being`.
 - The helper copies models from `~/.cache/onda-dev-models` and uses reflinks where available. Never
   edit or delete a file there. The helper never downloads a model.
 - Use Community fixtures for anything you type: `Troy Barnes studies at
@@ -139,7 +133,7 @@ It is read-only. It checks that the recorded PID runs this run's binary and
 that the binary still has its launch hash. It reads Onda's environment from
 `/proc` and compares the display, the bus, the runtime, home, and data
 directories, the audio server, and the proxy with the run's own. It checks
-that the bus, the keyring, the tray watcher, and the accessibility bus all
+that the bus, the tray watcher, and the accessibility bus all
 belong to processes of this run, that the default sink is the virtual
 one with no hardware sink loaded, and that `onda.log` has no
 `command after shutdown` warnings while Onda is live. Then it prints the status, the count of
@@ -228,7 +222,6 @@ EVIDENCE="$("${VERIFY}" evidence-dir "${RUN_ID}")"
   org.mpris.MediaPlayer2.Player PlaybackStatus
 "${VERIFY}" exec "${RUN_ID}" -- pactl get-sink-mute onda-speakers
 "${VERIFY}" exec "${RUN_ID}" -- xclip -selection clipboard -out
-"${VERIFY}" exec "${RUN_ID}" -- secret-tool search --all account openRouterApiKey
 ```
 
 The virtual microphone is the sink `onda-test`, and media plays to the
@@ -252,7 +245,7 @@ Everything lands in `/tmp/onda-verify-evidence/<run-id>/` (also printed by
   transcript) from `<data>/History/*/metadata.json` and saves `history.tsv`.
 - `requests.log` holds every request the proxy refused. `opened.log` holds
   every URL or file Onda asked the desktop to open.
-- `session/` holds the logs of the display, the keyring, the audio server,
+- `session/` holds the logs of the display, the audio server,
   and the other session services.
 - `record RUN_ID FEATURE ACTION RESULT` appends to `actions.tsv`.
 
@@ -349,6 +342,6 @@ accessibility helper behind `screenshot` and `ui`. The session reuses the
 fixtures in `shell/linux/tests`: `tray-host.py`, `refusing-proxy.py`,
 `paste-target.c`, `mpris-player.py`, and `dbus-session.conf`. The helper
 needs `dbus-run-session`, `Xvfb`, `xdotool`, `xprop`, `gdbus`,
-`gnome-keyring-daemon`, PipeWire with WirePlumber and `pipewire-pulse`,
+PipeWire with WirePlumber and `pipewire-pulse`,
 `pactl`, `paplay`, `at-spi-bus-launcher`, and Python 3 with `dbus`, `gi`,
 `Atspi`, and `PIL`. `launch` names any that are missing.

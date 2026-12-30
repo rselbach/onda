@@ -1,8 +1,7 @@
-//! FFI for languages, locale copy, and cleanup provider model rules.
+//! FFI for languages and locale copy.
 use std::sync::OnceLock;
 
 use super::render;
-use crate::cleanup::CleanupModel;
 
 unsafe extern "C" {
     fn onda_lp_render(
@@ -88,73 +87,4 @@ pub(crate) fn lp_system_locale(language: &str, os_locale: &str) -> String {
 
 pub(crate) fn lp_unsupported_locale(name: &str) -> String {
     render_op(2, name.as_bytes(), &[]).unwrap_or_default()
-}
-
-#[derive(serde::Deserialize)]
-struct LpModel {
-    slug: String,
-    name: String,
-    curated: u8,
-}
-
-#[derive(serde::Deserialize)]
-struct LpModels {
-    models: Vec<LpModel>,
-    next: Option<String>,
-}
-
-fn decode_model(model: LpModel, curated: &[CleanupModel]) -> CleanupModel {
-    curated
-        .get(usize::from(model.curated).wrapping_sub(1))
-        .cloned()
-        .unwrap_or_else(|| CleanupModel::listed(model.slug, model.name))
-}
-
-fn decode_models(models: Vec<LpModel>, curated: &[CleanupModel]) -> Vec<CleanupModel> {
-    models
-        .into_iter()
-        .map(|model| decode_model(model, curated))
-        .collect()
-}
-
-pub(crate) fn lp_parse_models(
-    provider: &str,
-    json: &serde_json::Value,
-    curated: &[CleanupModel],
-) -> Option<(Vec<CleanupModel>, Option<String>)> {
-    let input = serde_json::to_vec(json).ok()?;
-    let text = render_op(5, provider.as_bytes(), &input)?;
-    let page: LpModels = serde_json::from_str(&text).ok()?;
-    Some((decode_models(page.models, curated), page.next))
-}
-
-pub(crate) fn lp_resolve_model(
-    provider: &str,
-    stored: &str,
-    curated: &[CleanupModel],
-) -> CleanupModel {
-    render_op(4, provider.as_bytes(), stored.as_bytes())
-        .and_then(|text| serde_json::from_str::<LpModel>(&text).ok())
-        .map(|model| decode_model(model, curated))
-        .unwrap_or_else(|| curated[0].clone())
-}
-
-pub(crate) fn lp_fireworks_models_url(page_token: Option<&str>) -> String {
-    let token = page_token.unwrap_or_default();
-    let flag = [u8::from(page_token.is_some())];
-    render_op(3, &flag, token.as_bytes()).unwrap_or_default()
-}
-
-pub(crate) fn lp_provider_from_id(id: &str) -> Option<usize> {
-    query(4, id.as_bytes(), &[], 0)
-        .checked_sub(1)
-        .map(|index| index as usize)
-}
-
-pub(crate) fn lp_short_start(provider: &str, slug: &str) -> usize {
-    query(5, provider.as_bytes(), slug.as_bytes(), 0) as usize
-}
-
-pub(crate) fn lp_on_device_message(status: u8, computer_term: &str) -> Option<String> {
-    render_op(6, &[status], computer_term.as_bytes())
 }

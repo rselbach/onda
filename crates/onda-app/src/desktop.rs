@@ -1,9 +1,7 @@
 //! Private in-process interface shared by the desktop hosts. No files or
-//! sockets carry transcripts. Credential entry is masked in-process and never
-//! logged or serialized back from the core.
+//! sockets carry transcripts.
 use crate::{App, Event};
 use onda_domain::{
-    cleanup::CleanupProvider,
     hotkey::{KeyCode, Modifier, ModifierSet, RecorderEvent},
     languages::LanguageSetting,
     models::ModelId,
@@ -16,10 +14,7 @@ impl Event {
     pub fn desktop_snapshot(&self) -> Option<Vec<u8>> {
         if matches!(
             self,
-            Self::MenuChanged(_)
-                | Self::HistoryChanged
-                | Self::AppPresenceChanged { .. }
-                | Self::ActivateApp
+            Self::MenuChanged(_) | Self::HistoryChanged | Self::AppPresenceChanged { .. }
         ) {
             return None;
         }
@@ -56,7 +51,6 @@ impl App {
         let model = || ModelId::parse(id);
         let entry = || Uuid::parse_str(id).ok();
         let language = || LanguageSetting::parse(id);
-        let provider = || CleanupProvider::from_id(id);
         let flag = || id.parse::<bool>().ok();
         match action {
             "open" => self.main_window_appeared(),
@@ -91,20 +85,6 @@ impl App {
             "dismiss_model" => self.dismiss_speech_alert(id.parse().ok()?),
             "retry_model" => self.retry_model_load(),
             "cleanup" => self.set_cleanup_enabled(flag()?),
-            "providers" => self.open_providers_dialog(),
-            "done" => self.close_providers_dialog(),
-            "provider" => self.select_dialog_provider(provider()?),
-            "model" => self.select_cleanup_model(provider()?, value),
-            "refresh" => self.refresh_cleanup_models(),
-            "edit_prompt" => self.open_prompt_editor(),
-            "prompt" => self.prompt_edited(value),
-            "restore_prompt" => self.restore_default_prompt(),
-            "cancel_prompt" => self.cancel_prompt_editor(),
-            "save_prompt" => self.save_prompt(),
-            "api_key" => {
-                self.api_key_edited(value);
-                self.api_key_commit();
-            }
             "recorder_key" => {
                 let _ = self.recorder_event(parse_recorder_key(id, value)?);
             }

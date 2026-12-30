@@ -777,28 +777,26 @@ mod tests {
                 name: "refine failed while typing",
                 message: UserMessage::Cleanup {
                     notice: CleanupNotice::CouldNotRefine {
-                        provider: crate::cleanup::CleanupProvider::OpenRouter,
                         error: "timed out".to_owned(),
                     },
                     output_mode: OutputMode::Type,
                 },
                 term: "menu bar icon",
                 want_title: "Couldn't Refine Transcript",
-                want_body: "OpenRouter cleanup failed (timed out). Typed the raw transcript instead.",
+                want_body: "Local cleanup failed (timed out). Typed the raw transcript instead.",
                 want_class: MessageClass::Feedback,
             },
             Case {
                 name: "refine failed in clipboard mode",
                 message: UserMessage::Cleanup {
                     notice: CleanupNotice::CouldNotRefine {
-                        provider: crate::cleanup::CleanupProvider::OpenRouter,
                         error: "timed out".to_owned(),
                     },
                     output_mode: OutputMode::Clipboard,
                 },
                 term: "menu bar icon",
                 want_title: "Couldn't Refine Transcript",
-                want_body: "OpenRouter cleanup failed (timed out). Copied the raw transcript to the clipboard instead.",
+                want_body: "Local cleanup failed (timed out). Copied the raw transcript to the clipboard instead.",
                 want_class: MessageClass::Feedback,
             },
             Case {
@@ -1005,7 +1003,6 @@ mod tests {
                 name: "cleanup failed",
                 message: UserMessage::Cleanup {
                     notice: CleanupNotice::CouldNotRefine {
-                        provider: crate::cleanup::CleanupProvider::OpenRouter,
                         error: "boom".to_owned(),
                     },
                     output_mode: OutputMode::Type,

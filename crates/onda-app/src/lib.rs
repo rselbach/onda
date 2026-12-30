@@ -34,7 +34,6 @@ use tokio::time::Instant;
 
 use events::EventBus;
 pub use events::{Event, EventSink};
-use onda_domain::cleanup::CleanupProvider;
 use onda_domain::hotkey::HotkeyPreset;
 use onda_domain::languages::LanguageSetting;
 use onda_domain::migration::NoticeChoice;
@@ -48,7 +47,7 @@ use ports::{
 };
 use seams::{
     AudioSignal, AudioSource, CleanupTransport, DownloadUpdate, HistorySink, ModelStore,
-    SecretSource, SettingsSource,
+    SettingsSource,
 };
 use session::{Actor, Msg, UiMsg};
 use uuid::Uuid;
@@ -91,10 +90,8 @@ pub struct Ports {
     pub catalog: Catalog,
     /// Transcript history.
     pub history: Arc<dyn HistorySink>,
-    /// OpenRouter requests.
+    /// Local post-processing.
     pub cleanup: Arc<dyn CleanupTransport>,
-    /// The OpenRouter key.
-    pub secrets: Arc<dyn SecretSource>,
     /// Settings.
     pub settings: Arc<dyn SettingsSource>,
     /// The facts about the system the shell runs on.
@@ -629,69 +626,6 @@ impl App {
         self.ui(UiMsg::SetCleanupEnabled(on));
     }
 
-    /// The "Model" row: opens the model sheet, which loads the API key
-    /// (CLN-25) and the provider's model list.
-    pub fn open_providers_dialog(&self) {
-        self.ui(UiMsg::OpenProvidersDialog);
-    }
-
-    /// "Done" in the model sheet; saves the key field (CLN-25).
-    pub fn close_providers_dialog(&self) {
-        self.ui(UiMsg::CloseProvidersDialog);
-    }
-
-    /// A provider in the sheet's sidebar.
-    pub fn select_dialog_provider(&self, provider: CleanupProvider) {
-        self.ui(UiMsg::SelectDialogProvider(provider));
-    }
-
-    /// A model row or the use-by-ID field in the model sheet: `provider`
-    /// and the model become the ones in use (CLN-26).
-    pub fn select_cleanup_model(&self, provider: CleanupProvider, slug: impl Into<String>) {
-        self.ui(UiMsg::SelectCleanupModel {
-            provider,
-            slug: slug.into(),
-        });
-    }
-
-    /// "Refresh Models" in the sheet.
-    pub fn refresh_cleanup_models(&self) {
-        self.ui(UiMsg::RefreshCleanupModels);
-    }
-
-    /// The API key field changed; typing during the load cancels it
-    /// (CLN-25).
-    pub fn api_key_edited(&self, text: impl Into<String>) {
-        self.ui(UiMsg::ApiKeyEdited(text.into()));
-    }
-
-    /// Return or end of editing in the API key field (CLN-25).
-    pub fn api_key_commit(&self) {
-        self.ui(UiMsg::ApiKeyCommit);
-    }
-
-    /// The "Prompt" row: opens the prompt sheet with the prompt in use as
-    /// its draft.
-    pub fn open_prompt_editor(&self) {
-        self.ui(UiMsg::OpenPromptEditor);
-    }
-
-    /// The prompt sheet's text changed. Nothing is saved.
-    pub fn prompt_edited(&self, text: impl Into<String>) {
-        self.ui(UiMsg::PromptEdited(text.into()));
-    }
-
-    /// "Restore Default" in the prompt sheet: Onda's prompt becomes the
-    /// draft, unsaved until "Save".
-    pub fn restore_default_prompt(&self) {
-        self.ui(UiMsg::RestoreDefaultPrompt);
-    }
-
-    /// "Cancel" or Escape in the prompt sheet: discards the draft.
-    pub fn cancel_prompt_editor(&self) {
-        self.ui(UiMsg::CancelPromptEditor);
-    }
-
     /// Starts downloading Onda's local cleanup model.
     pub fn download_local_model(&self) {
         self.ui(UiMsg::DownloadLocalModel);
@@ -720,13 +654,6 @@ impl App {
     /// Delivers a download lifecycle event for the local cleanup model.
     pub fn local_download_event(&self, kind: seams::DownloadUpdateKind) {
         self.ui(UiMsg::LocalDownloadEvent(kind));
-    }
-
-    /// "Save" in the prompt sheet: the draft becomes the prompt for every
-    /// provider and model; Onda's own text removes the override. A blank
-    /// draft is refused.
-    pub fn save_prompt(&self) {
-        self.ui(UiMsg::SavePrompt);
     }
 
     /// "Test with Sample Text" (CLN-27).

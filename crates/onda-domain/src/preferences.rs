@@ -1,8 +1,5 @@
 //! Typed settings snapshot interpreted by the shared Blood core.
-use crate::{
-    cleanup::CleanupProvider,
-    types::{ActivationMode, HistoryRetention, OutputMode},
-};
+use crate::types::{ActivationMode, HistoryRetention, OutputMode};
 
 /// Immutable until the store replaces the cached document.
 #[repr(C)]
@@ -31,7 +28,6 @@ pub struct Preferences {
     pub main_window_open: bool,
     activation: u8,
     retention: u8,
-    provider: u8,
 }
 
 impl Preferences {
@@ -61,17 +57,6 @@ impl Preferences {
             1 => HistoryRetention::Week,
             2 => HistoryRetention::Month,
             _ => HistoryRetention::Forever,
-        }
-    }
-    /// An invalid or unreadable provider authorizes no requests.
-    pub fn provider(self) -> Option<CleanupProvider> {
-        match self.provider {
-            1 => Some(CleanupProvider::OpenRouter),
-            2 => Some(CleanupProvider::Fireworks),
-            3 => Some(CleanupProvider::DeepSeek),
-            4 => Some(CleanupProvider::AppleIntelligence),
-            5 => Some(CleanupProvider::Local),
-            _ => None,
         }
     }
 }

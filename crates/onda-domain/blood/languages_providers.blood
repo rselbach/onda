@@ -1,7 +1,6 @@
 namespace dictation
 
 priv const LP_LANGUAGE_COUNT: u64 = 39
-priv const LP_FIREWORKS_PREFIX: str = "accounts/fireworks/models/"
 priv const LP_POPULAR: [u8; 11] = [10, 33, 13, 14, 27, 19, 20, 21, 5, 16, 0]
 
 priv struct LP_Language {
@@ -136,211 +135,6 @@ priv fn lp_unsupported_locale_text(name: str) -> str {
     "System Speech can't transcribe ${name} on this Mac"
 }
 
-priv fn lp_model_record(slug: str, name: str, curated: u8) -> str {
-    let record = r#"{"slug":"#
-    record.push(std.json.encode(slug))
-    record.push(r#","name":"#)
-    record.push(std.json.encode(name))
-    record.push(r#","curated":"#)
-    record.push_u64(curated.to_u64())
-    record.push("}")
-    record
-}
-
-priv fn lp_deepseek_resolve(stored: str) -> str {
-    let slug = stored.trim()
-    if slug.is_empty() || slug == "deepseek-flash" {
-        return lp_model_record("deepseek-flash", "DeepSeek Flash", 1)
-    }
-    if slug == "deepseek-v4-pro" {
-        return lp_model_record("deepseek-v4-pro", "DeepSeek V4 Pro", 2)
-    }
-    lp_model_record(slug, slug, 0)
-}
-
-priv fn lp_fireworks_resolve(stored: str) -> str {
-    let slug = stored.trim()
-    if slug.is_empty() || slug == "accounts/fireworks/models/deepseek-v4p1-flash" {
-        return lp_model_record("accounts/fireworks/models/deepseek-v4p1-flash",
-                               "DeepSeek V4.1 Flash", 1)
-    }
-    if slug.starts_with(LP_FIREWORKS_PREFIX) {
-        let short = slug[LP_FIREWORKS_PREFIX.len()..slug.len()]
-        return lp_model_record(slug, short, 0)
-    }
-    lp_model_record(slug, slug, 0)
-}
-
-priv fn lp_resolve_model_text(provider: str, stored: str) -> str {
-    match provider {
-        "deepseek" => lp_deepseek_resolve(stored)
-        "fireworks" => lp_fireworks_resolve(stored)
-        _ => ""
-    }
-}
-
-priv fn lp_percent_encode(raw: str) -> str {
-    let out = std.bytes.Bytes.new()
-    let hex = "0123456789ABCDEF"
-    for i in 0..raw.len() {
-        let b = raw.byte(i)
-        if (b >= 65 && b <= 90) || (b >= 97 && b <= 122) || (b >= 48 && b <= 57) ||
-            b == 45 || b == 46 || b == 95 || b == 126 {
-            out.push_byte(b)
-        } else {
-            out.push_byte(37)
-            let hi = b >> 4
-            let lo = b & 15
-            out.push_byte(hex.byte(hi.to_u64()))
-            out.push_byte(hex.byte(lo.to_u64()))
-        }
-    }
-    out.to_str() ?? ""
-}
-
-priv fn lp_fireworks_url(has_token: bool, token: str) -> str {
-    let url = "https://api.fireworks.ai/v1/accounts/fireworks/models?pageSize=200&filter=supports_serverless%3Dtrue"
-    if has_token {
-        url.push("&pageToken=")
-        url.push(lp_percent_encode(token))
-    }
-    url
-}
-
-priv fn lp_models_url_text(has_token: bool, token: str) -> str {
-    lp_fireworks_url(has_token, token)
-}
-
-priv fn lp_models_json(models: Vec<str>, has_next: bool, next: str) -> str {
-    let out = r#"{"models":["#
-    let first = true
-    for model in models {
-        if !first { out.push(",") }
-        first = false
-        out.push(model)
-    }
-    out.push(r#"],"next":"#)
-    if has_next { out.push(std.json.encode(next)) } else { out.push("null") }
-    out.push("}")
-    out
-}
-
-priv fn lp_deepseek_parse(json: [u8]) -> str {
-    let doc = std.json.Doc.parse_bytes(json) ?? return ""
-    let root = doc.root()
-    if !root.is_object() { return "" }
-    let data = match root.get("data") {
-        .Some(node) => node
-        .None => return ""
-    }
-    if !data.is_array() { return "" }
-    let models = Vec.new<str>()
-    let elems = data.elems()
-    while elems.next(data) is .Some(entry) {
-        if !entry.is_object() { continue }
-        let id_node = match entry.get("id") {
-            .Some(node) => node
-            .None => continue
-        }
-        let raw_id = id_node.as_str() ?? continue
-        let id = raw_id.trim()
-        if id.is_empty() { continue }
-        let name = match entry.get("name") {
-            .Some(node) => (node.as_str() ?? "").trim()
-            .None => ""
-        }
-        let record = if name.is_empty() {
-            lp_deepseek_resolve(id)
-        } else {
-            lp_model_record(id, name, 0)
-        }
-        models.push(record)
-    }
-    lp_models_json(models, false, "")
-}
-
-priv fn lp_fireworks_parse(json: [u8]) -> str {
-    let doc = std.json.Doc.parse_bytes(json) ?? return ""
-    let root = doc.root()
-    if !root.is_object() { return "" }
-    let models = Vec.new<str>()
-    let models_node = root.get("models")
-    if models_node is .Some(node) {
-        if !node.is_array() { return "" }
-        let elems = node.elems()
-        while elems.next(node) is .Some(entry) {
-            if !entry.is_object() { continue }
-            let serverless = match entry.get("supportsServerless") {
-                .Some(value) => value.as_bool() ?? false
-                .None => false
-            }
-            if !serverless { continue }
-            let config = match entry.get("conversationConfig") {
-                .Some(value) => value.is_object()
-                .None => false
-            }
-            if !config { continue }
-            let name_node = match entry.get("name") {
-                .Some(value) => value
-                .None => continue
-            }
-            let raw_id = name_node.as_str() ?? continue
-            let id = raw_id.trim()
-            if id.is_empty() { continue }
-            let display = match entry.get("displayName") {
-                .Some(value) => (value.as_str() ?? "").trim()
-                .None => ""
-            }
-            let name = if display.is_empty() {
-                if id.starts_with(LP_FIREWORKS_PREFIX) {
-                    id[LP_FIREWORKS_PREFIX.len()..id.len()].clone()
-                } else { id.clone() }
-            } else { display.clone() }
-            models.push(lp_model_record(id, name, 0))
-        }
-    }
-    let next = match root.get("nextPageToken") {
-        .Some(value) => value.as_str() ?? ""
-        .None => ""
-    }
-    let has_next = !next.is_empty()
-    lp_models_json(models, has_next, next)
-}
-
-priv fn lp_models_text(provider: str, json: [u8]) -> str {
-    match provider {
-        "deepseek" => lp_deepseek_parse(json)
-        "fireworks" => lp_fireworks_parse(json)
-        _ => ""
-    }
-}
-
-priv fn lp_provider_from_id_text(id: str) -> u8 {
-    match id {
-        "local" => 1
-        "openrouter" => 2
-        "fireworks" => 3
-        "deepseek" => 4
-        "apple-intelligence" => 5
-        _ => 0
-    }
-}
-
-priv fn lp_short_start_text(provider: str, slug: str) -> u64 {
-    if provider == "fireworks" && slug.starts_with(LP_FIREWORKS_PREFIX) {
-        LP_FIREWORKS_PREFIX.len()
-    } else { 0 }
-}
-
-priv fn lp_on_device_message_text(status: u8, term: str) -> str {
-    match status {
-        1 => "This ${term} doesn't support Apple Intelligence."
-        2 => "Turn on Apple Intelligence in System Settings to use it for post-processing."
-        3 => "Apple Intelligence is still getting ready. Try again in a few minutes."
-        _ => ""
-    }
-}
-
 @export("onda_lp_render")
 pub fn lp_render(op: u8, a: [u8], b: [u8], mut out: [u8]) -> u64 {
     let text = match op {
@@ -357,25 +151,6 @@ pub fn lp_render(op: u8, a: [u8], b: [u8], mut out: [u8]) -> u64 {
             let name = std.text.from_utf8_slice(a) ?? return 0
             lp_unsupported_locale_text(name)
         }
-        3 => {
-            if a.len() < 1 { return 0 }
-            let token = std.text.from_utf8_slice(b) ?? return 0
-            lp_models_url_text(a[0] != 0, token)
-        }
-        4 => {
-            let provider = std.text.from_utf8_slice(a) ?? return 0
-            let stored = std.text.from_utf8_slice(b) ?? return 0
-            lp_resolve_model_text(provider, stored)
-        }
-        5 => {
-            let provider = std.text.from_utf8_slice(a) ?? return 0
-            lp_models_text(provider, b)
-        }
-        6 => {
-            if a.len() < 1 { return 0 }
-            let term = std.text.from_utf8_slice(b) ?? return 0
-            lp_on_device_message_text(a[0], term)
-        }
         _ => return 0
     }
     if text.is_empty() { return 0 }
@@ -383,7 +158,7 @@ pub fn lp_render(op: u8, a: [u8], b: [u8], mut out: [u8]) -> u64 {
 }
 
 @export("onda_lp_query")
-pub fn lp_query(op: u8, a: [u8], b: [u8], index: u8) -> u64 {
+pub fn lp_query(op: u8, a: [u8], _b: [u8], index: u8) -> u64 {
     match op {
         0 => lp_language_count().to_u64()
         1 => {
@@ -394,15 +169,6 @@ pub fn lp_query(op: u8, a: [u8], b: [u8], index: u8) -> u64 {
         3 => {
             let query = std.text.from_utf8_slice(a) ?? return 0
             if lp_language_matches_text(index, query) { 1 } else { 0 }
-        }
-        4 => {
-            let id = std.text.from_utf8_slice(a) ?? return 0
-            lp_provider_from_id_text(id).to_u64()
-        }
-        5 => {
-            let provider = std.text.from_utf8_slice(a) ?? return 0
-            let slug = std.text.from_utf8_slice(b) ?? return 0
-            lp_short_start_text(provider, slug)
         }
         _ => 0
     }
@@ -439,47 +205,4 @@ test "system locale and unsupported copy" {
     assert (std.text.from_utf8_slice(out[0..n - 1]) ?? "") == "en-US"
     assert lp_query(1, "en", "", 0) == 11
     assert lp_query(3, "castilian", "", 33) == 1
-}
-
-test "deepseek and fireworks resolve curated and custom slugs" {
-    let record = lp_resolve_model_text("deepseek", " deepseek-v4-pro ")
-    assert record.contains(r#""slug":"deepseek-v4-pro""#) && record.contains(r#""curated":2"#)
-    let fallback = lp_resolve_model_text("deepseek", "")
-    assert fallback.contains(r#""curated":1"#)
-    let custom = lp_resolve_model_text("deepseek", " greendale-model ")
-    assert custom.contains(r#""slug":"greendale-model""#) && custom.contains(r#""curated":0"#)
-    let fireworks = lp_resolve_model_text("fireworks", "accounts/fireworks/models/kimi-k3")
-    assert fireworks.contains(r#""name":"kimi-k3""#) && fireworks.contains(r#""curated":0"#)
-}
-
-test "fireworks URL encodes tokens and listing keeps serverless chat models" {
-    assert lp_models_url_text(true, "abc+/=") ==
-        "https://api.fireworks.ai/v1/accounts/fireworks/models?pageSize=200&filter=supports_serverless%3Dtrue&pageToken=abc%2B%2F%3D"
-    let json = std.bytes.of_str(r#"{"models":[{"name":"accounts/fireworks/models/kimi-k3","supportsServerless":true,"conversationConfig":{}},{"name":"accounts/fireworks/models/nomic-embed","supportsServerless":true}],"nextPageToken":"page-2"}"#)
-    let page = lp_models_text("fireworks", json)
-    assert page.contains(r#""slug":"accounts/fireworks/models/kimi-k3""#)
-    assert page.contains(r#""name":"kimi-k3""#) && page.contains(r#""next":"page-2""#)
-    let bad = std.bytes.of_str("[]")
-    assert lp_models_text("fireworks", bad).is_empty()
-    let deepseek = std.bytes.of_str(r#"{"data":[{"id":"deepseek-flash"},{"id":"troy-model","name":"  "},{"id":" "}]}"#)
-    let models = lp_models_text("deepseek", deepseek)
-    assert models.contains(r#""name":"DeepSeek Flash""#)
-    assert models.contains(r#""slug":"troy-model","name":"troy-model""#)
-}
-
-test "provider ids, short slugs and on-device copy" {
-    assert lp_provider_from_id_text("fireworks") == 3
-    assert lp_provider_from_id_text("apple-intelligence") == 5
-    assert lp_provider_from_id_text("greendale") == 0
-    assert lp_short_start_text("fireworks", "accounts/fireworks/models/kimi-k3") ==
-        LP_FIREWORKS_PREFIX.len()
-    assert lp_short_start_text("openrouter", "accounts/fireworks/models/kimi-k3") == 0
-    assert lp_on_device_message_text(1, "Linux") ==
-        "This Linux doesn't support Apple Intelligence."
-    assert lp_on_device_message_text(0, "Mac").is_empty()
-    let out: [u8; 128] = [0u8; 128]
-    let status: [u8; 1] = [1u8]
-    let n = lp_render(6, status, "Linux", mut out)
-    assert (std.text.from_utf8_slice(out[0..n - 1]) ?? "") ==
-        "This Linux doesn't support Apple Intelligence."
 }

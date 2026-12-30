@@ -106,18 +106,42 @@ mod tests {
 
     #[test]
     fn render_tagged_runs_blood_itn_and_formatting() {
-        let words = ["um", "meet", "at", "five", "thirty", "in", "room", "four", "oh", "four"];
+        let words = [
+            "um", "meet", "at", "five", "thirty", "in", "room", "four", "oh", "four",
+        ];
         let tags = [
-            WordTagRow { op: 1, ..Default::default() }, // DELETE "um"
-            WordTagRow { case_id: 1, ..Default::default() }, // CAP "meet"
+            WordTagRow {
+                op: 1,
+                ..Default::default()
+            }, // DELETE "um"
+            WordTagRow {
+                case_id: 1,
+                ..Default::default()
+            }, // CAP "meet"
             WordTagRow::default(), // "at"
-            WordTagRow { itn: 3, ..Default::default() }, // B-TIME "five"
-            WordTagRow { itn: 4, ..Default::default() }, // I-TIME "thirty"
+            WordTagRow {
+                itn: 3,
+                ..Default::default()
+            }, // B-TIME "five"
+            WordTagRow {
+                itn: 4,
+                ..Default::default()
+            }, // I-TIME "thirty"
             WordTagRow::default(), // "in"
             WordTagRow::default(), // "room"
-            WordTagRow { itn: 11, ..Default::default() }, // B-DIGITS "four"
-            WordTagRow { itn: 12, ..Default::default() }, // I-DIGITS "oh"
-            WordTagRow { itn: 12, punct_after: 1, ..Default::default() }, // I-DIGITS "four" + "."
+            WordTagRow {
+                itn: 11,
+                ..Default::default()
+            }, // B-DIGITS "four"
+            WordTagRow {
+                itn: 12,
+                ..Default::default()
+            }, // I-DIGITS "oh"
+            WordTagRow {
+                itn: 12,
+                punct_after: 1,
+                ..Default::default()
+            }, // I-DIGITS "four" + "."
         ];
         assert_eq!(
             render_tagged(&words, &tags).as_deref(),

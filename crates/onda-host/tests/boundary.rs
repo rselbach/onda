@@ -9,7 +9,6 @@ const PORTABLE_CRATES: &[&str] = &[
     "crates/onda-adapters",
     "crates/onda-asr",
     "crates/onda-audio",
-    "crates/onda-cleanup",
     "crates/onda-history",
     "crates/onda-models",
 ];

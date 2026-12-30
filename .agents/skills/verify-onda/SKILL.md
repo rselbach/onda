@@ -31,13 +31,10 @@ under test before driving. Run `cargo test` and the Swift tests separately.
   stop it. Hotkeys, microphone, TCC grants, and the pasteboard are global.
 - Never read or write `~/Library/Application Support/Onda`. Every run uses
   `/tmp/onda-verify-runs/<run-id>/data`.
-- Never enter a real cloud provider API key, press "Test" on a cloud
-  provider, or enable cloud post-processing with a key: the Keychain items
-  are shared with the user's real install and requests cost money.
-  On-device providers (`Local Model` with `--cleanup-model onda-cleanup-68m`
-  and Apple Intelligence) use no key and send nothing off-device, so
-  pressing "Test with Sample Text" and dictating with them enabled is safe
-  and required when proving local cleanup.
+- Post-processing runs locally with `Onda Cleanup 68M` (`--cleanup-model
+  onda-cleanup-68m`). It uses no API key and sends nothing off-device, so
+  pressing "Test with Sample Text" and dictating with post-processing enabled
+  is safe and required when proving local cleanup.
 - Leave Launch at Login, automatic updates, and "Check for Updates…" alone
   unless they are the feature under test.
 - Close test documents unsaved (`textedit close`; `cleanup` does it too).
@@ -55,10 +52,10 @@ Accessibility grants (System Settings calls Accessibility "System & App
 Protection Override" on macOS 27.3+ and "Device Control and Data Access"
 on macOS 27.0–27.2) belong to `com.rselbach.onda` and its
 Developer ID designated requirement; a unique id per run would lose them. Consequences:
-the `com.rselbach.onda` defaults domain (main window frame), Keychain
-items, TCC, and login items are shared with the user's real Onda. The
-updater keeps its state in the run's data directory and makes no
-background checks whenever `ONDA_DATA_DIR` is set.
+the `com.rselbach.onda` defaults domain (main window frame), TCC, and login
+items are shared with the user's real Onda. The updater keeps its state in
+the run's data directory and makes no background checks whenever
+`ONDA_DATA_DIR` is set.
 
 ## Launch
 
@@ -102,8 +99,7 @@ Options:
   launch. Keys: `selectedModel`, `selectedLanguage`, `recentLanguages`,
   `historyRetention`, `hotkey`, `hotkeyActivationMode`, `outputMode`,
   `inputDeviceUID`, `soundFeedbackEnabled`, `pauseMediaDuringRecording`,
-  `historyEnabled`, `historyKeepsAudio`, `postProcessingEnabled`,
-  `cleanupProvider`. Examples:
+  `historyEnabled`, `historyKeepsAudio`, `postProcessingEnabled`. Examples:
   `hotkey={"key":"AltRight","modifiers":[]}`, `hotkeyActivationMode="toggle"`,
   `outputMode="clipboard"`, `inputDeviceUID="BuiltInMicrophoneDevice"`.
 

@@ -409,50 +409,7 @@ pub(crate) fn history_menu(original: bool, recorded: bool, items: &mut [u8]) -> 
 }
 
 unsafe extern "C" {
-    pub(crate) safe fn onda_key_edit(loading: bool, known: bool, same: bool, empty: bool) -> u8;
-    pub(crate) safe fn onda_cleanup_start(
-        enabled: bool,
-        empty: bool,
-        needs_key: bool,
-        available: bool,
-    ) -> u8;
-    pub(crate) safe fn onda_cleanup_reply(
-        custom: bool,
-        retry: bool,
-        empty: bool,
-        passed: bool,
-    ) -> u8;
-    fn onda_cleanup_message(
-        text: *const u8,
-        n: usize,
-        app: *const u8,
-        a: usize,
-        out: *mut u8,
-        len: usize,
-    ) -> u64;
-    fn onda_cleanup_unwrap(text: *const u8, n: usize, out: *mut u8, len: usize) -> u64;
-}
-
-pub(crate) fn cleanup_message(text: &str, app: &str) -> String {
-    // SAFETY: independent UTF-8 inputs and a writable slice, all borrowed.
-    render(text.len() + app.len() + 64, |out| unsafe {
-        onda_cleanup_message(
-            text.as_ptr(),
-            text.len(),
-            app.as_ptr(),
-            app.len(),
-            out.as_mut_ptr(),
-            out.len(),
-        )
-    })
-    .unwrap_or_default()
-}
-
-pub(crate) fn cleanup_unwrap(text: &str) -> String {
-    // SAFETY: UTF-8 input and distinct output are live for each call.
-    transform(text, |out| unsafe {
-        onda_cleanup_unwrap(text.as_ptr(), text.len(), out.as_mut_ptr(), out.len())
-    })
+    pub(crate) safe fn onda_cleanup_start(enabled: bool, empty: bool) -> bool;
 }
 
 unsafe extern "C" {
@@ -539,50 +496,6 @@ unsafe extern "C" {
     ) -> u8;
 }
 
-unsafe extern "C" {
-    fn onda_chat_body(
-        provider: *const u8,
-        p: usize,
-        model: *const u8,
-        m: usize,
-        effort: *const u8,
-        e: usize,
-        instructions: *const u8,
-        i: usize,
-        prompt: *const u8,
-        n: usize,
-        out: *mut u8,
-        len: usize,
-    ) -> u64;
-}
-
-pub(crate) fn chat_body(
-    provider: &str,
-    model: &str,
-    effort: &str,
-    instructions: &str,
-    prompt: &str,
-) -> Option<String> {
-    let capacity = model.len() + instructions.len() + prompt.len() + 256;
-    // SAFETY: UTF-8 inputs are borrowed for this call and never overlap the output.
-    render(capacity, |out| unsafe {
-        onda_chat_body(
-            provider.as_ptr(),
-            provider.len(),
-            model.as_ptr(),
-            model.len(),
-            effort.as_ptr(),
-            effort.len(),
-            instructions.as_ptr(),
-            instructions.len(),
-            prompt.as_ptr(),
-            prompt.len(),
-            out.as_mut_ptr(),
-            out.len(),
-        )
-    })
-}
-
 #[repr(C)]
 #[derive(Default)]
 pub(crate) struct PanelView {
@@ -629,13 +542,6 @@ unsafe extern "C" {
 }
 
 unsafe extern "C" {
-    fn onda_prompt_kind(text: *const u8, n: usize, default: *const u8, d: usize) -> u8;
-    fn onda_catalog_slug(raw: *const u8, n: usize, out: *mut u8, len: usize) -> u64;
-    fn onda_catalog_resolve(stored: *const u8, n: usize, out: *mut u8, len: usize) -> u64;
-    fn onda_listing_kind(provider: *const u8, n: usize) -> u8;
-    fn onda_listing_auth(key: *const u8, n: usize, out: *mut u8, len: usize) -> u64;
-    pub(crate) safe fn onda_listing_ok(status: u16) -> bool;
-    fn onda_models_finish(json: *const u8, n: usize, out: *mut u64, len: usize) -> u64;
     fn onda_settings_caption(
         enabled: bool,
         keeps_audio: bool,
@@ -649,43 +555,6 @@ unsafe extern "C" {
     pub(crate) safe fn onda_recent_limit(enabled: bool, limit: u64) -> u64;
     fn onda_recent_text(transcript: *const u8, n: usize, out: *mut u8, len: usize) -> u64;
     fn onda_recent_app_span(app: *const u8, n: usize, span: *mut u64, len: usize) -> bool;
-}
-
-pub(crate) fn prompt_kind(text: &str, default: &str) -> u8 {
-    // SAFETY: Both UTF-8 strings are live and read only for this call.
-    unsafe { onda_prompt_kind(text.as_ptr(), text.len(), default.as_ptr(), default.len()) }
-}
-
-pub(crate) fn catalog_slug(raw: &str) -> Option<String> {
-    // SAFETY: The input is borrowed and the output has separate storage.
-    render(raw.len() + 1, |out| unsafe {
-        onda_catalog_slug(raw.as_ptr(), raw.len(), out.as_mut_ptr(), out.len())
-    })
-}
-
-pub(crate) fn catalog_resolve(stored: &str) -> Option<String> {
-    // SAFETY: The input is borrowed and the output has separate storage.
-    render(stored.len() + 1, |out| unsafe {
-        onda_catalog_resolve(stored.as_ptr(), stored.len(), out.as_mut_ptr(), out.len())
-    })
-}
-
-pub(crate) fn listing_kind(provider: &str) -> u8 {
-    // SAFETY: The provider id is borrowed for this call only.
-    unsafe { onda_listing_kind(provider.as_ptr(), provider.len()) }
-}
-
-pub(crate) fn listing_auth(key: &str) -> String {
-    // SAFETY: The key is borrowed and the output has separate storage.
-    render(key.len() + 8, |out| unsafe {
-        onda_listing_auth(key.as_ptr(), key.len(), out.as_mut_ptr(), out.len())
-    })
-    .unwrap_or_default()
-}
-
-pub(crate) fn models_finish(json: &[u8], order: &mut [u64]) -> u64 {
-    // SAFETY: Both buffers are borrowed for this synchronous call.
-    unsafe { onda_models_finish(json.as_ptr(), json.len(), order.as_mut_ptr(), order.len()) }
 }
 
 pub(crate) fn settings_caption(

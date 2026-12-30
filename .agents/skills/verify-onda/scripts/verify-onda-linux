@@ -2,7 +2,7 @@
 #
 # Launches, drives, and tears down one Onda verification run on Linux. A run
 # is the real `onda` binary inside a private desktop session: its own D-Bus
-# session bus, Xvfb display, keyring, PipeWire server with a virtual
+# session bus, Xvfb display, PipeWire server with a virtual
 # microphone, accessibility bus, and scratch home and data directories, with
 # a proxy that refuses all network traffic. Every command reaches the session
 # through `in_run`, which starts from an empty environment and adds only the
@@ -178,7 +178,7 @@ require_tools() {
   local tool
   local missing=()
   for tool in dbus-run-session Xvfb xdotool xprop gdbus python3 \
-    gnome-keyring-daemon pipewire wireplumber pipewire-pulse pactl paplay \
+    pipewire wireplumber pipewire-pulse pactl paplay \
     setsid sha256sum; do
     command -v "${tool}" >/dev/null || missing+=("${tool}")
   done
@@ -237,7 +237,7 @@ speakers_are_default() {
 }
 
 # The body of a run's session. `launch` starts it inside the private bus
-# with the run's environment. It starts the display, the keyring, the audio
+# with the run's environment. It starts the display, the audio
 # server with its virtual devices, the accessibility bus, the proxy that
 # refuses all traffic, and the tray watcher, then publishes the environment
 # every other command runs in.
@@ -262,12 +262,6 @@ session() {
   wait_for 50 test -s "${root}/display" || die "Xvfb did not start"
   DISPLAY=":$(<"${root}/display")"
   export DISPLAY
-
-  gnome-keyring-daemon --foreground --unlock --components=secrets \
-    --control-directory="${XDG_RUNTIME_DIR}/keyring" <<<'Greendale' \
-    >"${logs}/keyring.log" 2>&1 &
-  wait_for 50 bus_owns org.freedesktop.secrets \
-    || die "the keyring did not start"
 
   export PIPEWIRE_RUNTIME_DIR="${XDG_RUNTIME_DIR}" PIPEWIRE_REMOTE=pipewire-0
   export PIPEWIRE_CONFIG_DIR="${root}/pipewire"
@@ -382,7 +376,7 @@ stage_model() {
   cp --reflink=auto "${DEV_MODELS}/${file}" "${data}/Models/${model}/${file}"
 }
 
-# "Open" actions (a download page, a provider's site, a history folder, a
+# "Open" actions (a download page, a history folder, a
 # recording) land in opened.log instead of starting a browser, a file
 # manager, or a player
 install_open_logger() {
@@ -685,7 +679,7 @@ doctor() {
   if variable_in "/proc/${pid}/environ" WAYLAND_DISPLAY >/dev/null; then
     die "Onda has a WAYLAND_DISPLAY"
   fi
-  for name in org.freedesktop.DBus org.freedesktop.secrets \
+  for name in org.freedesktop.DBus \
     org.kde.StatusNotifierWatcher org.a11y.Bus; do
     owner="$(bus_owner "${root}" "${name}")" \
       || die "nothing owns ${name} on the run's bus"

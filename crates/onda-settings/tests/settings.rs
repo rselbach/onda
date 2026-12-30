@@ -9,9 +9,6 @@ use std::sync::{Arc, Barrier, Mutex};
 use std::thread;
 use std::time::Duration;
 
-use onda_domain::cleanup::{
-    CLEANUP_MODELS, CleanupPrompt, CleanupProvider, SYSTEM_PROMPT, default_model,
-};
 use onda_domain::hotkey::{KeyCode, Modifier, ModifierKey, ModifierSet, Shortcut};
 use onda_domain::languages::LanguageSetting;
 use onda_domain::messages::UserMessage;
@@ -41,11 +38,6 @@ struct Snapshot {
     history_retention: HistoryRetention,
     replacement_rules: Vec<ReplacementRule>,
     post_processing_enabled: bool,
-    cleanup_provider: Option<CleanupProvider>,
-    openrouter_model: String,
-    fireworks_model: String,
-    deepseek_model: String,
-    cleanup_prompt: CleanupPrompt,
     onboarding_completed: bool,
     did_show_first_run_setup: bool,
     last_model_migration_notice_key: String,
@@ -55,10 +47,6 @@ struct Snapshot {
 
 fn snapshot(settings: &Settings) -> Snapshot {
     Snapshot {
-        deepseek_model: settings
-            .cleanup_model(CleanupProvider::DeepSeek)
-            .slug
-            .into_owned(),
         selected_model: settings.selected_model(&Catalog::new(None), OS_LANGUAGE),
         selected_language: settings.selected_language(OS_LANGUAGE),
         recent_languages: settings.recent_languages(),
@@ -74,16 +62,6 @@ fn snapshot(settings: &Settings) -> Snapshot {
         history_retention: settings.history_retention(),
         replacement_rules: settings.replacement_rules(),
         post_processing_enabled: settings.post_processing_enabled(),
-        cleanup_provider: settings.cleanup_provider(),
-        openrouter_model: settings
-            .cleanup_model(CleanupProvider::OpenRouter)
-            .slug
-            .into_owned(),
-        fireworks_model: settings
-            .cleanup_model(CleanupProvider::Fireworks)
-            .slug
-            .into_owned(),
-        cleanup_prompt: settings.cleanup_prompt(),
         onboarding_completed: settings.onboarding_completed(),
         did_show_first_run_setup: settings.did_show_first_run_setup(),
         last_model_migration_notice_key: settings.last_model_migration_notice_key(),
@@ -109,11 +87,6 @@ fn defaults() -> Snapshot {
         history_retention: HistoryRetention::Month,
         replacement_rules: Vec::new(),
         post_processing_enabled: false,
-        cleanup_provider: Some(CleanupProvider::Local),
-        openrouter_model: "~openai/gpt-luna-latest".to_owned(),
-        fireworks_model: "accounts/fireworks/models/deepseek-v4p1-flash".to_owned(),
-        deepseek_model: "deepseek-flash".to_owned(),
-        cleanup_prompt: CleanupPrompt::default(),
         onboarding_completed: false,
         did_show_first_run_setup: false,
         last_model_migration_notice_key: String::new(),
@@ -182,12 +155,6 @@ fn system_catalog(languages: &[&str]) -> Catalog {
     }))
 }
 
-const CUSTOM_PROMPT: &str = "Fix punctuation only.\n\nKeep every word Troy said. ";
-
-fn custom_prompt() -> CleanupPrompt {
-    CleanupPrompt::from_text(CUSTOM_PROMPT).expect("a prompt with text")
-}
-
 fn rule(id: &str, triggers: &[&str], replacement: &str) -> ReplacementRule {
     ReplacementRule {
         id: RuleId(id.to_owned()),
@@ -232,11 +199,6 @@ fn key_names_match_prd_09() {
         "historyRetention",
         "replacementEntries",
         "postProcessingEnabled",
-        "cleanupProvider",
-        "openRouterModel",
-        "fireworksModel",
-        "deepseekModel",
-        "cleanupPrompt",
         "onboardingCompleted",
         "didShowFirstRunSetup",
         "lastModelMigrationNoticeKey",
@@ -293,25 +255,6 @@ fn every_setter_round_trips_through_the_file() {
         .expect("set");
     settings.set_replacement_rules(&rules).expect("set");
     settings.set_post_processing_enabled(true).expect("set");
-    settings
-        .set_cleanup_provider(CleanupProvider::Fireworks)
-        .expect("set");
-    settings
-        .set_cleanup_model(CleanupProvider::OpenRouter, &CLEANUP_MODELS[1])
-        .expect("set");
-    settings
-        .set_cleanup_model(
-            CleanupProvider::Fireworks,
-            &CleanupProvider::Fireworks.resolve_model(Some("accounts/fireworks/models/kimi-k3")),
-        )
-        .expect("set");
-    settings.set_cleanup_prompt(&custom_prompt()).expect("set");
-    settings
-        .set_cleanup_model(
-            CleanupProvider::DeepSeek,
-            &CleanupProvider::DeepSeek.resolve_model(Some("deepseek-v4-pro")),
-        )
-        .expect("set");
     settings.complete_onboarding().expect("set");
     settings
         .set_last_model_migration_notice_key("parakeet-old->parakeet-ultra")
@@ -337,11 +280,6 @@ fn every_setter_round_trips_through_the_file() {
         history_retention: HistoryRetention::Forever,
         replacement_rules: rules,
         post_processing_enabled: true,
-        cleanup_provider: Some(CleanupProvider::Fireworks),
-        openrouter_model: "~anthropic/claude-haiku-latest".to_owned(),
-        fireworks_model: "accounts/fireworks/models/kimi-k3".to_owned(),
-        deepseek_model: "deepseek-v4-pro".to_owned(),
-        cleanup_prompt: custom_prompt(),
         onboarding_completed: true,
         did_show_first_run_setup: true,
         last_model_migration_notice_key: "parakeet-old->parakeet-ultra".to_owned(),
@@ -375,32 +313,6 @@ fn every_setter_round_trips_through_the_file() {
         raw["replacementEntries"],
         json!([{"id": "a1b2", "triggers": ["greendale", "greendale cc"], "replacement": "Greendale Community College"}])
     );
-}
-
-#[test]
-fn a_custom_cleanup_prompt_is_stored_until_the_default_is_saved() {
-    let old = json!({"postProcessingEnabled": true, "openRouterModel": "openai/gpt-4o"});
-    let (dir, settings) = with_json(&old);
-    let path = settings_path(&dir);
-    assert_eq!(settings.cleanup_prompt(), CleanupPrompt::default());
-    assert_eq!(settings.cleanup_prompt().text(), SYSTEM_PROMPT);
-
-    settings.set_cleanup_prompt(&custom_prompt()).expect("set");
-    assert_eq!(stored(&path)["cleanupPrompt"], CUSTOM_PROMPT, "as typed");
-    assert_eq!(Settings::open(&path).cleanup_prompt(), custom_prompt());
-
-    settings.set_post_processing_enabled(false).expect("set");
-    settings.set_post_processing_enabled(true).expect("set");
-    assert_eq!(Settings::open(&path).cleanup_prompt(), custom_prompt());
-
-    let default = CleanupPrompt::from_text(SYSTEM_PROMPT).expect("the default");
-    settings.set_cleanup_prompt(&default).expect("set");
-    assert_eq!(stored(&path).get("cleanupPrompt"), None);
-    assert_eq!(settings.cleanup_prompt(), CleanupPrompt::default());
-    assert_eq!(stored(&path)["openRouterModel"], "openai/gpt-4o");
-
-    let (_dir, settings) = with_json(&json!({"cleanupPrompt": SYSTEM_PROMPT}));
-    assert_eq!(settings.cleanup_prompt().custom(), None);
 }
 
 #[test]
@@ -477,12 +389,6 @@ fn corrupt_values_read_as_defaults_set_2() {
         ("replacementEntries".into(), json!("{broken")),
         ("replacementEntries".into(), json!({"id": "x"})),
         ("replacementEntries".into(), json!([{"id": "a"}])),
-        ("openRouterModel".into(), json!("")),
-        ("openRouterModel".into(), json!(3)),
-        ("cleanupPrompt".into(), json!(7)),
-        ("cleanupPrompt".into(), json!(["Fix punctuation only."])),
-        ("cleanupPrompt".into(), json!("")),
-        ("cleanupPrompt".into(), json!(" \n\t")),
         ("lastModelMigrationNoticeKey".into(), json!(9)),
         ("declinedModelMigrationNoticeKey".into(), json!({})),
     ];
@@ -534,15 +440,13 @@ fn the_hotkey_default_is_the_callers_hot_2_hot_5() {
 }
 
 #[test]
-fn sending_requires_enabled_cleanup_with_the_requested_provider_on_disk() {
-    use CleanupProvider::{Fireworks, OpenRouter};
-
+fn cleanup_admission_requires_enabled_post_processing_on_disk() {
     let (dir, settings) = with_json(&json!({"postProcessingEnabled": true}));
     let path = settings_path(&dir);
     let lock_path = path.with_file_name("settings.json.lock");
-    let allowed = |provider| {
+    let allowed = || {
         settings
-            .with_cleanup_admission(provider, || {
+            .with_cleanup_admission(|| {
                 let writer = fs::OpenOptions::new()
                     .write(true)
                     .open(&lock_path)
@@ -554,44 +458,50 @@ fn sending_requires_enabled_cleanup_with_the_requested_provider_on_disk() {
             })
             .is_some()
     };
-    assert!(allowed(OpenRouter));
-    assert!(!allowed(Fireworks));
+    assert!(allowed());
 
     let writer = Settings::open(&path);
     writer
-        .set_cleanup_provider(Fireworks)
-        .expect("switch provider");
-    assert!(!allowed(OpenRouter));
-    assert!(allowed(Fireworks));
-
-    writer
         .set_post_processing_enabled(false)
         .expect("disable cleanup");
-    assert!(!allowed(Fireworks));
+    assert!(!allowed());
     assert!(settings.post_processing_enabled());
-    assert_eq!(settings.cleanup_provider(), Some(OpenRouter));
 
-    for contents in [
-        r#"{"postProcessingEnabled":true,"cleanupProvider":"greendale"}"#,
-        r#"{"postProcessingEnabled":true,"cleanupProvider":null}"#,
-        r#"{"postProcessingEnabled":"true"}"#,
-        "{",
-    ] {
+    for contents in [r#"{"postProcessingEnabled":"true"}"#, "{"] {
         fs::write(&path, contents).expect("replace settings");
-        assert!(!allowed(OpenRouter), "{contents}");
+        assert!(!allowed(), "{contents}");
     }
     fs::remove_file(&path).expect("remove fixture");
-    assert!(!allowed(OpenRouter));
+    assert!(!allowed());
     fs::create_dir(path).expect("unreadable settings");
-    assert!(!allowed(OpenRouter));
+    assert!(!allowed());
 }
 
 #[test]
-fn invalid_provider_never_selects_a_cloud_service() {
-    for value in [json!("greendale"), json!(1), Value::Null] {
-        let (_, settings) = with_json(&json!({"cleanupProvider":value}));
-        assert_eq!(settings.cleanup_provider(), None);
-    }
+fn legacy_byok_keys_load_cleanly_and_survive_unrelated_writes() {
+    let file = json!({
+        "postProcessingEnabled": true,
+        "cleanupProvider": "openrouter",
+        "openRouterModel": "openai/gpt-4o",
+        "fireworksModel": "accounts/fireworks/models/kimi-k3",
+        "deepseekModel": "deepseek-chat",
+        "cleanupPrompt": "Fix punctuation only.",
+    });
+    let (dir, settings) = with_json(&file);
+    let mut want = defaults();
+    want.post_processing_enabled = true;
+    assert_eq!(snapshot(&settings), want);
+
+    settings
+        .set_output_mode(OutputMode::Clipboard)
+        .expect("unrelated write");
+    let raw = stored(&settings_path(&dir));
+    assert_eq!(raw["outputMode"], "clipboard");
+    assert_eq!(raw["cleanupProvider"], "openrouter");
+    assert_eq!(raw["openRouterModel"], "openai/gpt-4o");
+    assert_eq!(raw["fireworksModel"], "accounts/fireworks/models/kimi-k3");
+    assert_eq!(raw["deepseekModel"], "deepseek-chat");
+    assert_eq!(raw["cleanupPrompt"], "Fix punctuation only.");
 }
 
 #[test]
@@ -655,7 +565,6 @@ fn whole_file_corruption_disables_history_even_after_repair() {
         let mut want = defaults();
         want.history_enabled = false;
         want.history_retention = HistoryRetention::Forever;
-        want.cleanup_provider = None;
         assert_eq!(snapshot(&settings), want, "{name}");
         settings.canonicalize().expect(name);
         assert!(!settings.history_enabled(), "{name}");
@@ -666,12 +575,11 @@ fn whole_file_corruption_disables_history_even_after_repair() {
 
         assert_eq!(
             stored(&path),
-            json!({"outputMode":"clipboard","historyEnabled":false,"historyRetention":"forever", "cleanupProvider": null}),
+            json!({"outputMode":"clipboard","historyEnabled":false,"historyRetention":"forever"}),
             "{name}"
         );
         let reopened = Settings::open(&path);
         assert!(!reopened.history_enabled(), "{name}");
-        assert_eq!(reopened.cleanup_provider(), None);
         let backups = leftovers(&path);
         assert_eq!(backups.len(), 1, "{name}: {backups:?}");
         assert!(backups[0].starts_with("settings.json.corrupt-"), "{name}");
@@ -694,16 +602,12 @@ fn corruption_after_open_is_preserved_not_merged() {
     settings.set_history_enabled(false).expect("set");
     assert_eq!(
         *seen.lock().expect("lock"),
-        [
-            Key::HistoryEnabled,
-            Key::HistoryRetention,
-            Key::CleanupProvider
-        ]
+        [Key::HistoryEnabled, Key::HistoryRetention]
     );
 
     assert_eq!(
         stored(&path),
-        json!({"historyEnabled": false, "historyRetention": "forever", "cleanupProvider": null})
+        json!({"historyEnabled": false, "historyRetention": "forever"})
     );
     assert_eq!(
         settings.output_mode(),
@@ -739,7 +643,7 @@ fn repeated_corruption_keeps_distinct_backups() {
     assert_eq!(backups, want);
     assert_eq!(
         stored(&path),
-        json!({"historyEnabled": false, "historyRetention": "forever", "cleanupProvider": null})
+        json!({"historyEnabled": false, "historyRetention": "forever"})
     );
 }
 
@@ -752,7 +656,7 @@ fn explicit_forever_repairs_a_corrupt_file() {
         .expect("set");
     assert_eq!(
         stored(&settings_path(&dir)),
-        json!({"historyEnabled":false,"historyRetention":"forever","cleanupProvider":null})
+        json!({"historyEnabled":false,"historyRetention":"forever"})
     );
 }
 
@@ -788,7 +692,6 @@ fn unreadable_path_disables_history_and_keeps_the_file() {
     let mut want = defaults();
     want.history_enabled = false;
     want.history_retention = HistoryRetention::Forever;
-    want.cleanup_provider = None;
     assert_eq!(snapshot(&settings), want);
     assert!(settings.set_output_mode(OutputMode::Clipboard).is_err());
     assert!(path.is_dir(), "an unreadable file is never replaced");
@@ -1063,7 +966,6 @@ fn canonicalize_rewrites_stale_values_once_set_3() {
         "outputMode": "paste",
         "hotkeyActivationMode": "changnesia",
         "historyRetention": 7,
-        "openRouterModel": "~google/gemini-flash-latest",
         "inputDeviceUID": "GreendalePodcastMicrophone",
     });
     let (dir, settings) = with_json(&file);
@@ -1076,7 +978,6 @@ fn canonicalize_rewrites_stale_values_once_set_3() {
         Key::OutputMode,
         Key::HotkeyActivationMode,
         Key::HistoryRetention,
-        Key::OpenRouterModel,
     ];
     assert_eq!(changed, want_changed);
     assert_eq!(
@@ -1088,7 +989,6 @@ fn canonicalize_rewrites_stale_values_once_set_3() {
         "outputMode": "type",
         "hotkeyActivationMode": "hold",
         "historyRetention": "forever",
-        "openRouterModel": "google/gemini-3.1-flash-lite",
         "inputDeviceUID": "GreendalePodcastMicrophone",
     });
     assert_eq!(stored(&path), want);
@@ -1113,7 +1013,7 @@ fn canonicalize_leaves_unset_and_canonical_values_alone() {
         ("empty file", json!({})),
         (
             "canonical",
-            json!({"outputMode": "clipboard", "hotkeyActivationMode": "toggle", "historyRetention": "week", "openRouterModel": default_model().slug.as_ref()}),
+            json!({"outputMode": "clipboard", "hotkeyActivationMode": "toggle", "historyRetention": "week"}),
         ),
     ];
     for (name, file) in cases {
@@ -1458,36 +1358,6 @@ fn set_onboarding_flags_writes_both_flags_onb_11() {
 }
 
 #[test]
-fn deepseek_selection_survives_reopening_without_changing_other_models() {
-    let dir = TempDir::new().expect("temp dir");
-    let path = settings_path(&dir);
-    let settings = Settings::open(&path);
-    let provider = CleanupProvider::DeepSeek;
-    assert_eq!(settings.cleanup_model(provider).slug, "deepseek-flash");
-    settings
-        .set_cleanup_model(
-            CleanupProvider::OpenRouter,
-            &CleanupProvider::OpenRouter.resolve_model(Some("greendale/model")),
-        )
-        .expect("OpenRouter model");
-    settings
-        .set_cleanup_model(provider, &provider.resolve_model(Some("deepseek-v4-pro")))
-        .expect("DeepSeek model");
-    settings.set_cleanup_provider(provider).expect("provider");
-    let reopened = Settings::open(&path);
-    assert_eq!(reopened.cleanup_provider(), Some(provider));
-    assert_eq!(reopened.cleanup_model(provider).slug, "deepseek-v4-pro");
-    assert_eq!(
-        reopened.cleanup_model(CleanupProvider::OpenRouter).slug,
-        "greendale/model"
-    );
-    assert_eq!(
-        reopened.cleanup_model(CleanupProvider::Fireworks),
-        *CleanupProvider::Fireworks.default_model()
-    );
-}
-
-#[test]
 fn change_notifications_report_only_real_changes() {
     let dir = TempDir::new().expect("temp dir");
     let path = settings_path(&dir);
@@ -1535,36 +1405,10 @@ fn observer_may_read_settings() {
 }
 
 #[test]
-fn canonicalize_rewrites_blank_fireworks_and_deepseek_models() {
-    let file = json!({
-        "fireworksModel": "  ",
-        "deepseekModel": "",
-    });
-    let (dir, settings) = with_json(&file);
-    let changed = settings.canonicalize().expect("canonicalize");
-    assert_eq!(changed, vec![Key::FireworksModel, Key::DeepSeekModel]);
-    let path = settings_path(&dir);
-    assert_eq!(
-        stored(&path),
-        json!({
-            "fireworksModel": CleanupProvider::Fireworks.default_model().slug.as_ref(),
-            "deepseekModel": CleanupProvider::DeepSeek.default_model().slug.as_ref(),
-        })
-    );
-    assert_eq!(
-        settings.canonicalize().expect("second pass"),
-        Vec::<Key>::new()
-    );
-}
-
-#[test]
 fn missing_parent_cleanup_admission_returns_none_and_bare_lock_works() {
     let dir = TempDir::new().expect("temp dir");
     let missing = Settings::open(dir.path().join("missing-subdir").join("settings.json"));
-    assert_eq!(
-        missing.with_cleanup_admission(CleanupProvider::OpenRouter, || 1),
-        None
-    );
+    assert_eq!(missing.with_cleanup_admission(|| 1), None);
 
     let canonical_dir = dir.path().join("cwd");
     fs::create_dir_all(&canonical_dir).expect("mkdir");

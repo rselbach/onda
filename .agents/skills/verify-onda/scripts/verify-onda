@@ -161,19 +161,6 @@ clone_model() {
   cp -c -R "${DEV_MODELS}/${model}" "${data}/Models/"
 }
 
-# whether the shared Keychain holds any cleanup provider's key (existence
-# only; the secret is never read); one account per provider
-has_stored_api_key() {
-  local account
-  for account in openRouterApiKey fireworksApiKey deepseekApiKey; do
-    if security find-generic-password -s com.rselbach.onda -a "${account}" \
-      >/dev/null 2>&1; then
-      return 0
-    fi
-  done
-  return 1
-}
-
 launch() {
   local run_id="$1"
   shift
@@ -206,13 +193,6 @@ launch() {
     shift
   done
 
-  if [[ " ${settings[*]-} " == *" postProcessingEnabled=true "* ]] &&
-    [[ " ${settings[*]-} " != *" cleanupProvider=\"local\" "* ]] &&
-    [[ " ${settings[*]-} " != *" cleanupProvider=\"apple-intelligence\" "* ]] &&
-    has_stored_api_key; then
-    die "a real cleanup API key is stored for com.rselbach.onda; pass" \
-      "--setting cleanupProvider='\"local\"' or keep post-processing off"
-  fi
   local root
   local evidence
   root="$(run_root "${run_id}")"
@@ -329,9 +309,6 @@ doctor() {
   printf 'healthy pid=%s sha256=%s\n' "${pid}" "${current:0:12}"
   [[ -x "${root}/Onda.app/Contents/Helpers/onda-cleanup-helper" ]] \
     || die "missing Contents/Helpers/onda-cleanup-helper in the run's app"
-  if has_stored_api_key; then
-    printf 'warning: a cloud cleanup API key is stored; keep cloud post-processing off\n'
-  fi
   printf 'data_dir=%s\n' "$(read_state "${root}" data-dir)"
   printf 'tray=%s\n' "$(tray_label "${pid}")"
   if [[ -x "${BUILT_APP}/Contents/MacOS/Onda" &&

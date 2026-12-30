@@ -6,7 +6,7 @@ priv const HOME: u8 = 0
 priv const GENERAL: u8 = 1
 priv const HOTKEY_PAGE: u8 = 2
 priv const SPEECH: u8 = 3
-priv const PROVIDERS: u8 = 4
+priv const POST_PROCESSING: u8 = 4
 priv const REPLACEMENTS: u8 = 5
 priv const HISTORY: u8 = 6
 
@@ -27,7 +27,7 @@ pub struct PageEffects {
     devices: bool = false
     updater: bool = false
     hotkey: bool = false
-    providers: bool = false
+    post_processing: bool = false
     replacements: bool = false
     history: bool = false
 }
@@ -52,7 +52,7 @@ pub fn enter(mut pages: Pages, key: u8, mut effects: PageEffects) {
         devices: key == GENERAL
         updater: key == GENERAL
         hotkey: key == HOTKEY_PAGE
-        providers: key == PROVIDERS
+        post_processing: key == POST_PROCESSING
         replacements: key == REPLACEMENTS
         history: key == HISTORY
     }
@@ -68,7 +68,7 @@ pub fn leave(mut pages: Pages, key: u8) -> u8 {
     if !found { return 0 }
     pages.count -= 1
     match key {
-        PROVIDERS => 2
+        POST_PROCESSING => 2
         REPLACEMENTS => 3
         HOTKEY_PAGE => 4
         _ => 1
@@ -95,12 +95,12 @@ test "duplicate page events refresh once per appearance and clean up once per ex
     let effects = PageEffects {}
     enter(mut pages, HOME, mut effects)
     assert effects.permissions && effects.downloaded
-    enter(mut pages, PROVIDERS, mut effects)
-    enter(mut pages, PROVIDERS, mut effects)
-    assert effects.providers && !effects.permissions && pages.count == 2
-    assert leave(mut pages, HOME) == 1 && pages.order[0] == PROVIDERS
-    assert leave(mut pages, PROVIDERS) == 2
-    assert leave(mut pages, PROVIDERS) == 0 && pages.count == 0
+    enter(mut pages, POST_PROCESSING, mut effects)
+    enter(mut pages, POST_PROCESSING, mut effects)
+    assert effects.post_processing && !effects.permissions && pages.count == 2
+    assert leave(mut pages, HOME) == 1 && pages.order[0] == POST_PROCESSING
+    assert leave(mut pages, POST_PROCESSING) == 2
+    assert leave(mut pages, POST_PROCESSING) == 0 && pages.count == 0
 }
 
 test "window activation prefers onboarding while setup is open or first-run is pending" {

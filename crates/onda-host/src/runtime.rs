@@ -5,19 +5,18 @@ use std::sync::{Arc, Mutex, PoisonError, Weak};
 use std::time::Duration;
 
 use onda_adapters::{
-    CloudCleanup, DataPaths, DownloadListener, EngineFactory, History, LocalCleanup,
-    LocalDownloadListener, Microphone, Models, SettingsAdapter, forward_audio_events,
-    forward_download_events, forward_local_download_events,
+    DataPaths, DownloadListener, EngineFactory, History, LocalCleanup, LocalDownloadListener,
+    Microphone, Models, SettingsAdapter, forward_audio_events, forward_download_events,
+    forward_local_download_events,
 };
 use onda_app::ports::{
-    Files, HotkeySource, LoginItem, MediaControl, Notifier, OnDeviceModel, Permissions, Power,
-    SoundPlayer, TextOutput, Updater,
+    Files, HotkeySource, LoginItem, MediaControl, Notifier, Permissions, Power, SoundPlayer,
+    TextOutput, Updater,
 };
 use onda_app::seams::{DownloadUpdate, SettingsSource};
 use onda_app::{App, EventSink, Ports};
 use onda_asr::ModelManifest;
 use onda_audio::{AudioCapture, AudioDeviceEvents, DeviceSelection, PollingDeviceEvents};
-use onda_cleanup::CleanupClient;
 use onda_cleanup_local::CleanupModelId;
 use onda_domain::models::{Catalog, ModelId};
 use onda_domain::platform::Platform;
@@ -48,10 +47,6 @@ pub struct PlatformPorts {
     pub updater: Arc<dyn Updater>,
     /// File reveal/open services.
     pub files: Arc<dyn Files>,
-    /// Optional on-device cleanup model.
-    pub on_device: Option<Arc<dyn OnDeviceModel>>,
-    /// Credential store backing cleanup API keys.
-    pub secrets: Arc<dyn onda_app::seams::SecretSource>,
     /// History store hooks (change notification, backup exclusion).
     pub history_hooks: Box<dyn HistoryHooks>,
     /// Event sink receiving core view models.
@@ -230,7 +225,6 @@ where
         runtime: &params.runtime,
     })?;
     let history = HistoryStore::new(paths.history_dir(), BoxedHooks(ports.history_hooks));
-    let cleanup = CleanupClient::new()?;
     let (local_manager, local_downloads) =
         ModelManager::<CleanupModelId>::new(paths.models_dir(), onda_cleanup_local::manifest)?;
     let local_app = Arc::downgrade(&app_slot);
@@ -257,13 +251,7 @@ where
         models: Arc::new(models),
         catalog: params.catalog,
         history: Arc::new(History::new(Arc::new(history), settings.clone())),
-        cleanup: Arc::new(CloudCleanup::with_local(
-            cleanup,
-            ports.on_device,
-            Some(local_cleanup),
-            params.platform.computer_term,
-        )),
-        secrets: ports.secrets,
+        cleanup: local_cleanup,
         settings: settings_source,
         platform: params.platform,
         app_version: params.app_version,

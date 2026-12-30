@@ -1,5 +1,5 @@
-//! Compiles the two tiny Swift bridges (`Speech` and `FoundationModels`) and
-//! configures Apple framework and runtime library search paths on macOS.
+//! Compiles the tiny Swift bridge (`Speech`) and configures Apple framework
+//! and runtime library search paths on macOS.
 
 fn main() {
     if std::env::var("CARGO_CFG_TARGET_OS").as_deref() != Ok("macos") {
@@ -16,12 +16,10 @@ fn build_swift_bridges() {
     let manifest = PathBuf::from(env::var_os("CARGO_MANIFEST_DIR").unwrap());
     let plist = manifest.join("Info.plist");
     let speech = manifest.join("native/system_speech.swift");
-    let cleanup = manifest.join("native/on_device_cleanup.swift");
     let out_dir = PathBuf::from(env::var_os("OUT_DIR").unwrap());
 
     println!("cargo:rerun-if-changed={}", plist.display());
     println!("cargo:rerun-if-changed={}", speech.display());
-    println!("cargo:rerun-if-changed={}", cleanup.display());
 
     let minimum = String::from_utf8(
         Command::new("/usr/libexec/PlistBuddy")
@@ -63,7 +61,6 @@ fn build_swift_bridges() {
             &sdk,
         ])
         .arg(&speech)
-        .arg(&cleanup)
         .arg("-o")
         .arg(&archive)
         .status()
@@ -99,7 +96,6 @@ fn build_swift_bridges() {
         "CoreGraphics",
         "CoreVideo",
         "Foundation",
-        "FoundationModels",
         "ImageIO",
         "Metal",
         "Security",

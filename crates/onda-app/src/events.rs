@@ -55,9 +55,6 @@ pub enum Event {
         /// A window is open.
         regular: bool,
     },
-    /// Bring Onda to the front, e.g. after a Keychain prompt pushed it back
-    /// (CLN-25).
-    ActivateApp,
     /// Show a blocking modal alert: the channel of critical messages.
     /// Nothing in v1 sends one.
     ShowAlert {

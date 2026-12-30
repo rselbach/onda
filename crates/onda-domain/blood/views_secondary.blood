@@ -10,7 +10,7 @@ priv const VS_LIB_ALL: u8 = 0
 priv const VS_LIB_MACOS: u8 = 1
 priv const VS_LIB_LINUX: u8 = 2
 
-priv const VS_TAGLINE: str = "Local speech-to-text. Audio is processed on-device; optional transcript refinement runs locally or through a cloud provider."
+priv const VS_TAGLINE: str = "Local speech-to-text. Audio and optional transcript refinement are processed on-device."
 priv const VS_CLEANUP_NAME: str = "Onda Cleanup 68M"
 priv const VS_CLEANUP_ATTRIBUTION: str = "Onda Cleanup 68M, fine-tuned from Ettin-68M / ModernBERT (MIT); GGUF conversion by Onda"
 priv const VS_CLEANUP_LICENSE: str = "MIT"
@@ -40,21 +40,19 @@ priv fn vs_lib_included(target: u8, is_linux: bool) -> bool {
 }
 
 priv fn vs_libraries() -> Vec<VS_LibEntry> {
-    let entries = Vec.with_capacity<VS_LibEntry>(26)
+    let entries = Vec.with_capacity<VS_LibEntry>(24)
     entries.push(VS_LibEntry { name: "aws-lc-rs", license: "ISC and (Apache-2.0 or ISC)", url: "https://github.com/aws/aws-lc-rs", target: VS_LIB_ALL })
     entries.push(VS_LibEntry { name: "aws-lc-sys", license: "ISC, Apache-2.0, MIT, and BSD-3-Clause", url: "https://github.com/aws/aws-lc-rs", target: VS_LIB_ALL })
     entries.push(VS_LibEntry { name: "cpal", license: "Apache-2.0", url: "https://github.com/RustAudio/cpal", target: VS_LIB_ALL })
     entries.push(VS_LibEntry { name: "ed25519-dalek", license: "BSD-3-Clause", url: "https://github.com/dalek-cryptography/curve25519-dalek", target: VS_LIB_ALL })
     entries.push(VS_LibEntry { name: "Hex desktop integration", license: "MIT", url: "https://github.com/anomalyco/hex", target: VS_LIB_LINUX })
     entries.push(VS_LibEntry { name: "jiff", license: "MIT or Unlicense", url: "https://github.com/BurntSushi/jiff", target: VS_LIB_ALL })
-    entries.push(VS_LibEntry { name: "keyring", license: "MIT or Apache-2.0", url: "https://github.com/open-source-cooperative/keyring-rs", target: VS_LIB_MACOS })
     entries.push(VS_LibEntry { name: "llama.cpp", license: "MIT", url: "https://github.com/ggml-org/llama.cpp", target: VS_LIB_ALL })
     entries.push(VS_LibEntry { name: "mediaremote-adapter", license: "BSD-3-Clause", url: "https://github.com/ejbills/mediaremote-adapter", target: VS_LIB_MACOS })
     entries.push(VS_LibEntry { name: "objc2", license: "MIT", url: "https://github.com/madsmtm/objc2", target: VS_LIB_MACOS })
     entries.push(VS_LibEntry { name: "reqwest", license: "MIT or Apache-2.0", url: "https://github.com/seanmonstar/reqwest", target: VS_LIB_ALL })
     entries.push(VS_LibEntry { name: "rtrb", license: "MIT or Apache-2.0", url: "https://github.com/mgeier/rtrb", target: VS_LIB_ALL })
     entries.push(VS_LibEntry { name: "rustls", license: "Apache-2.0, ISC, or MIT", url: "https://github.com/rustls/rustls", target: VS_LIB_ALL })
-    entries.push(VS_LibEntry { name: "security-framework", license: "MIT or Apache-2.0", url: "https://github.com/kornelski/rust-security-framework", target: VS_LIB_MACOS })
     entries.push(VS_LibEntry { name: "serde", license: "MIT or Apache-2.0", url: "https://github.com/serde-rs/serde", target: VS_LIB_ALL })
     entries.push(VS_LibEntry { name: "serde_json", license: "MIT or Apache-2.0", url: "https://github.com/serde-rs/json", target: VS_LIB_ALL })
     entries.push(VS_LibEntry { name: "sha2", license: "MIT or Apache-2.0", url: "https://github.com/RustCrypto/hashes", target: VS_LIB_ALL })
@@ -683,7 +681,7 @@ test "vs_about filters libraries by platform and appends local cleanup model" {
     assert mac.version == "Version 1.2.3"
     assert mac.models.len() == 1
     assert mac.models[0].name == "Onda Cleanup 68M"
-    assert mac.libraries.len() == 24
+    assert mac.libraries.len() == 22
 
     let linux = vs_build_about(VS_AboutIn {
         version: "1.2.3",

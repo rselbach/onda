@@ -10,7 +10,6 @@ mod audio;
 mod cleanup_local;
 mod history;
 mod models;
-mod secrets;
 mod settings;
 
 use std::path::{Path, PathBuf};
@@ -21,7 +20,6 @@ pub use history::History;
 pub use models::{
     DownloadListener, EngineFactory, Models, download_update, forward_download_events,
 };
-pub use secrets::{CloudCleanup, Keychain};
 pub use settings::SettingsAdapter;
 
 /// Where Onda keeps its files under the platform data directory.

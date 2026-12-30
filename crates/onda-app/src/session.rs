@@ -1370,25 +1370,19 @@ impl Actor {
         let settings = head.settings.clone();
         // read before the cleanup await and used for delivery (DICT-16)
         let app_name = head.target.as_ref().and_then(|t| t.name.clone());
-        let Some(provider) = settings.cleanup_provider.filter(|provider| {
-            blood::onda_should_clean(
-                settings.cleanup_enabled,
-                self.settings.cleanup_enabled,
-                self.settings.cleanup_provider == Some(*provider),
-                raw.trim().is_empty(),
-            )
-        }) else {
+        let should_clean = blood::onda_should_clean(
+            settings.cleanup_enabled,
+            self.settings.cleanup_enabled,
+            raw.trim().is_empty(),
+        );
+        if !should_clean {
             self.cleaned_with(id, raw, CleanupOutcome::NotRun);
             return;
-        };
+        }
         let job = CleanupJob {
             id,
             settings: self.ports.settings.clone(),
-            secrets: self.ports.secrets.clone(),
             transport: self.ports.cleanup.clone(),
-            provider,
-            model: settings.cleanup_model.clone(),
-            prompt: settings.cleanup_prompt.clone(),
             raw: raw.clone(),
             app_name,
             messages: self.messages.clone(),
@@ -1677,9 +1671,8 @@ impl Actor {
     }
 
     fn shut_down(&mut self, done: oneshot::Sender<()>) {
-        // quitting saves the editors' pending changes (REP-12, CLN-25)
+        // quitting saves the editors' pending changes (REP-12)
         self.flush_replacements();
-        let key_save = self.pending_key_save();
         // nothing is delivered and no audio is kept (DICT-28a)
         self.cancel();
         self.redelivery = None;
@@ -1695,11 +1688,6 @@ impl Actor {
         let effects = self.effects.clone();
         tokio::spawn(async move {
             let drained = async {
-                if let Some(save) = key_save
-                    && let Err(error) = spawn_blocking(save).await
-                {
-                    tracing::error!(%error, "could not save the API key at quit");
-                }
                 if let Some(media) = media {
                     media.flush().await;
                 }

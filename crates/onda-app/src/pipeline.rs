@@ -6,10 +6,7 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use onda_asr::AsrError;
-use onda_domain::cleanup::{
-    self, CleanupModel, CleanupOutcome, CleanupPrompt, CleanupProvider, CleanupRequest,
-    CleanupStart, CleanupStep, LocalModelStatus, OnDeviceStatus,
-};
+use onda_domain::cleanup::{self, CleanupOutcome, CleanupRequest, LocalModelStatus};
 use onda_domain::joiner::join;
 use onda_domain::languages::Language;
 use onda_domain::messages::UserMessage;
@@ -22,7 +19,7 @@ use tokio::task::{JoinHandle, spawn_blocking};
 use tokio::time::Instant;
 
 use crate::ports::{CopyOutcome, Delivery, Permissions, Target, TextOutput};
-use crate::seams::{AudioSource, CleanupTransport, SecretSource, SettingsSource};
+use crate::seams::{AudioSource, CleanupTransport, SettingsSource};
 use crate::session::{Msg, SessionId};
 use crate::transcription::TranscriptionService;
 
@@ -254,23 +251,17 @@ pub(crate) async fn decode(job: DecodeJob) -> Msg {
 pub(crate) struct CleanupJob {
     pub(crate) id: SessionId,
     pub(crate) settings: Arc<dyn SettingsSource>,
-    pub(crate) secrets: Arc<dyn SecretSource>,
     pub(crate) transport: Arc<dyn CleanupTransport>,
-    pub(crate) provider: CleanupProvider,
-    pub(crate) model: CleanupModel,
-    pub(crate) prompt: CleanupPrompt,
     pub(crate) raw: String,
     pub(crate) app_name: Option<String>,
     pub(crate) messages: mpsc::UnboundedSender<Msg>,
 }
 
-/// Runs cleanup with its one guardrail retry (CLN-1..CLN-15). The key is
-/// read once and used for both requests (CLN-2); a provider without one,
-/// such as the on-device model, is checked for availability instead.
+/// Runs local cleanup with guardrails (CLN-1..CLN-15).
 pub(crate) async fn clean_up(job: CleanupJob) -> Msg {
     let outcome = match ready(&job).await {
         Err(outcome) => outcome,
-        Ok(key) => run(&job, key).await,
+        Ok(()) => run(&job).await,
     };
     log_cleanup(&outcome);
     Msg::Cleaned {
@@ -279,115 +270,56 @@ pub(crate) async fn clean_up(job: CleanupJob) -> Msg {
     }
 }
 
-// the stored key, or the outcome when the provider cannot run; both checks
-// block, so they run off the actor
-async fn ready(job: &CleanupJob) -> Result<Option<String>, CleanupOutcome> {
-    let provider = job.provider;
-    if provider.is_local_model() {
-        let transport = job.transport.clone();
-        let status = spawn_blocking(move || transport.local_model_status()).await;
-        return match status {
-            Ok(LocalModelStatus::Ready) => Ok(None),
-            Ok(status) => {
-                tracing::info!(
-                    ?status,
-                    "local cleanup model unavailable; using the raw transcript"
-                );
-                Err(cleanup::unavailable(provider))
-            }
-            Err(error) => {
-                tracing::error!(%error, "local cleanup model status check failed");
-                Err(cleanup::unavailable(provider))
-            }
-        };
-    }
-    if provider.is_apple_intelligence() {
-        let transport = job.transport.clone();
-        let status = spawn_blocking(move || transport.on_device_status()).await;
-        return match status {
-            Ok(OnDeviceStatus::Available) => Ok(None),
-            Ok(status) => {
-                tracing::info!(
-                    ?status,
-                    "on-device model unavailable; using the raw transcript"
-                );
-                Err(cleanup::unavailable(provider))
-            }
-            Err(error) => {
-                tracing::error!(%error, "on-device status check failed");
-                Err(cleanup::unavailable(provider))
-            }
-        };
-    }
-    if !provider.uses_key() {
-        return Ok(None);
-    }
-    let secrets = job.secrets.clone();
-    match spawn_blocking(move || secrets.api_key(provider)).await {
-        Ok(Ok(key)) => Ok(key),
-        Ok(Err(error)) => {
-            tracing::warn!(%error, provider = provider.id(), "could not read the cleanup API key");
-            Err(cleanup::key_unreadable(provider))
+// checks whether the local cleanup model is downloaded; runs off the actor
+async fn ready(job: &CleanupJob) -> Result<(), CleanupOutcome> {
+    let transport = job.transport.clone();
+    let status = spawn_blocking(move || transport.local_model_status()).await;
+    match status {
+        Ok(LocalModelStatus::Ready) => Ok(()),
+        Ok(status) => {
+            tracing::info!(
+                ?status,
+                "local cleanup model unavailable; using the raw transcript"
+            );
+            Err(cleanup::unavailable())
         }
         Err(error) => {
-            tracing::error!(%error, "key read failed");
-            Err(cleanup::key_unreadable(provider))
+            tracing::error!(%error, "local cleanup model status check failed");
+            Err(cleanup::unavailable())
         }
     }
 }
 
-async fn run(job: &CleanupJob, key: Option<String>) -> CleanupOutcome {
-    let provider = job.provider;
-    match cleanup::start(provider, true, &job.raw, key.as_deref()) {
-        CleanupStart::Skip(outcome) => outcome,
-        CleanupStart::Request(key) => {
-            let _ = job.messages.send(Msg::Refining(job.id));
-            let request = cleanup::build_request(
-                provider,
-                key.as_ref(),
-                &job.model,
-                &job.prompt,
-                &job.raw,
-                job.app_name.as_deref(),
-            );
-            refine(
-                job.transport.clone(),
-                job.settings.as_ref(),
-                request,
-                &job.prompt,
-                &job.raw,
-            )
-            .await
-        }
+async fn run(job: &CleanupJob) -> CleanupOutcome {
+    if !cleanup::should_run(true, &job.raw) {
+        return CleanupOutcome::NotRun;
     }
+    let _ = job.messages.send(Msg::Refining(job.id));
+    let request = CleanupRequest {
+        transcript: job.raw.clone(),
+        app_name: job.app_name.clone(),
+    };
+    refine(
+        job.transport.clone(),
+        job.settings.as_ref(),
+        request,
+        &job.raw,
+    )
+    .await
 }
 
-/// Runs the same acceptance and retry policy for dictation and sample tests.
+/// Runs the same acceptance policy for dictation and sample tests.
 pub(crate) async fn refine(
     transport: Arc<dyn CleanupTransport>,
     settings: &dyn SettingsSource,
     request: CleanupRequest,
-    prompt: &CleanupPrompt,
     raw: &str,
 ) -> CleanupOutcome {
-    let provider = request.provider();
-    let attempt = async |request| {
-        let request = settings.admit_cleanup(request).await.ok()?;
-        Some(transport.send(request).await)
-    };
-    let Some(first) = attempt(request.clone()).await else {
+    let Ok(request) = settings.admit_cleanup(request).await else {
         return CleanupOutcome::NotRun;
     };
-    match cleanup::after_first_attempt(provider, prompt, raw, first) {
-        CleanupStep::Done(outcome) => outcome,
-        CleanupStep::Retry(violation) => {
-            tracing::info!(%violation, "cleanup rejected by guardrails");
-            let Some(second) = attempt(request).await else {
-                return CleanupOutcome::NotRun;
-            };
-            cleanup::after_retry(provider, raw, second)
-        }
-    }
+    let result = transport.send(request).await;
+    cleanup::finish(raw, result)
 }
 
 fn log_cleanup(outcome: &CleanupOutcome) {

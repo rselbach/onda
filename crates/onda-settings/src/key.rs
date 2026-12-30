@@ -35,16 +35,6 @@ pub enum Key {
     ReplacementEntries,
     /// `postProcessingEnabled`.
     PostProcessingEnabled,
-    /// `cleanupProvider`: cleanup provider id.
-    CleanupProvider,
-    /// `openRouterModel`: cleanup model slug (CLN-21).
-    OpenRouterModel,
-    /// `fireworksModel`: Fireworks AI cleanup model slug.
-    FireworksModel,
-    /// `deepseekModel`: DeepSeek cleanup model slug.
-    DeepSeekModel,
-    /// `cleanupPrompt`: the user's cleanup prompt; unset for Onda's default.
-    CleanupPrompt,
     /// `onboardingCompleted` (SET-4).
     OnboardingCompleted,
     /// `didShowFirstRunSetup` (SET-4).
@@ -59,7 +49,7 @@ pub enum Key {
 
 impl Key {
     /// Every key.
-    pub const ALL: [Key; 25] = [
+    pub const ALL: [Key; 20] = [
         Key::SelectedModel,
         Key::SelectedLanguage,
         Key::RecentLanguages,
@@ -75,11 +65,6 @@ impl Key {
         Key::HistoryRetention,
         Key::ReplacementEntries,
         Key::PostProcessingEnabled,
-        Key::CleanupProvider,
-        Key::OpenRouterModel,
-        Key::FireworksModel,
-        Key::DeepSeekModel,
-        Key::CleanupPrompt,
         Key::OnboardingCompleted,
         Key::DidShowFirstRunSetup,
         Key::LastModelMigrationNoticeKey,
@@ -105,11 +90,6 @@ impl Key {
             Key::HistoryRetention => "historyRetention",
             Key::ReplacementEntries => "replacementEntries",
             Key::PostProcessingEnabled => "postProcessingEnabled",
-            Key::CleanupProvider => "cleanupProvider",
-            Key::OpenRouterModel => "openRouterModel",
-            Key::FireworksModel => "fireworksModel",
-            Key::DeepSeekModel => "deepseekModel",
-            Key::CleanupPrompt => "cleanupPrompt",
             Key::OnboardingCompleted => "onboardingCompleted",
             Key::DidShowFirstRunSetup => "didShowFirstRunSetup",
             Key::LastModelMigrationNoticeKey => "lastModelMigrationNoticeKey",

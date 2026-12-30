@@ -299,6 +299,13 @@ private func writeError(
     return error.code
 }
 
+@_cdecl("onda_swift_free_string")
+public func ondaSwiftFreeString(_ ptr: UnsafeMutablePointer<CChar>?) {
+    if let ptr {
+        free(ptr)
+    }
+}
+
 @_cdecl("onda_system_speech_current_locale")
 public func ondaSystemSpeechCurrentLocale() -> UnsafeMutablePointer<CChar>? {
     strdup(Locale.current.identifier)

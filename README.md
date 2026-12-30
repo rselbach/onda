@@ -4,7 +4,7 @@ Onda dictates into the active app on macOS and Linux.
 
 The [Blood desktop](desktop/main.blood) owns the windows and rendering.
 The [shared Blood core](crates/onda-domain/blood) handles shortcut gestures,
-session decisions, transcript processing, provider requests, settings defaults,
+session decisions, transcript processing, settings defaults,
 history retention, model selection and progress. The Rust host passes snapshots
 and borrowed buffers through a C ABI. It runs the audio and inference workers,
 performs network and disk I/O, and applies the actions Blood returns.

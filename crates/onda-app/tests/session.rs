@@ -1400,8 +1400,8 @@ async fn cleanup_outcomes() {
         Case {
             name: "a dropped reply to a long transcript is not a scratch that",
             raw: LONG_RAW,
-            responses: vec![Ok(String::new()), Ok(String::new())],
-            want_calls: 2,
+            responses: vec![Ok(String::new())],
+            want_calls: 1,
             want_typed: vec![LONG_RAW.to_owned()],
             want_notices: vec!["Used Raw Transcript"],
             want_cleaned: false,
@@ -1411,41 +1411,21 @@ async fn cleanup_outcomes() {
             ),
         },
         Case {
-            name: "throw is not retried",
+            name: "transport failure falls back with notice",
             raw: "cool cool cool",
-            responses: vec![Err(CleanupError::Http {
-                status: 429,
-                message: None,
-            })],
+            responses: vec![Err(CleanupError::Transport("timed out".to_owned()))],
             want_calls: 1,
             want_typed: vec!["cool cool cool".to_owned()],
             want_notices: vec!["Couldn't Refine Transcript"],
             want_cleaned: false,
             want_transcript: "cool cool cool".to_owned(),
-            want_error: Some("OpenRouter returned HTTP 429."),
+            want_error: Some("Local cleanup failed: timed out"),
         },
         Case {
-            name: "guardrail retry passes",
+            name: "guardrail rejection falls back to raw",
             raw: LONG_RAW,
-            responses: vec![
-                Ok("Studying at Greendale.".to_owned()),
-                Ok(cleaned_long.to_owned()),
-            ],
-            want_calls: 2,
-            want_typed: vec![cleaned_long.to_owned()],
-            want_notices: vec![],
-            want_cleaned: true,
-            want_transcript: cleaned_long.to_owned(),
-            want_error: None,
-        },
-        Case {
-            name: "guardrail retry fails",
-            raw: LONG_RAW,
-            responses: vec![
-                Ok("Studying at Greendale.".to_owned()),
-                Ok("Studying.".to_owned()),
-            ],
-            want_calls: 2,
+            responses: vec![Ok("Studying at Greendale.".to_owned())],
+            want_calls: 1,
             want_typed: vec![LONG_RAW.to_owned()],
             want_notices: vec!["Used Raw Transcript"],
             want_cleaned: false,
@@ -1453,20 +1433,6 @@ async fn cleanup_outcomes() {
             want_error: Some(
                 "Post-processing output looked too different from the transcript, so Onda used the raw transcript.",
             ),
-        },
-        Case {
-            name: "guardrail retry throws",
-            raw: LONG_RAW,
-            responses: vec![
-                Ok("Studying at Greendale.".to_owned()),
-                Err(CleanupError::Transport("timed out".to_owned())),
-            ],
-            want_calls: 2,
-            want_typed: vec![LONG_RAW.to_owned()],
-            want_notices: vec!["Used Raw Transcript"],
-            want_cleaned: false,
-            want_transcript: LONG_RAW.to_owned(),
-            want_error: Some("OpenRouter request failed: timed out"),
         },
         Case {
             name: "explicit header command allows markdown",
@@ -1480,6 +1446,7 @@ async fn cleanup_outcomes() {
             want_error: None,
         },
     ];
+    let _ = cleaned_long;
     for tc in cases {
         let h = Harness::with(|s| s.cleanup_enabled = true).await;
         *lock(&h.script.final_default) = tc.raw.to_owned();
@@ -1509,53 +1476,26 @@ async fn cleanup_outcomes() {
 }
 
 #[tokio::test(start_paused = true)]
-async fn cln_2_missing_key_delivers_raw_silently() {
+async fn local_model_not_downloaded_delivers_raw_silently() {
     let h = Harness::with(|s| s.cleanup_enabled = true).await;
-    h.secrets
-        .set(onda_domain::cleanup::CleanupProvider::OpenRouter, Ok(None));
+    *lock(&h.cleanup.local_status) = onda_domain::cleanup::LocalModelStatus::NotDownloaded;
     h.dictate().await;
     assert_eq!(h.cleanup.calls(), 0);
-    assert_eq!(
-        *lock(&h.secrets.calls),
-        [("read", onda_domain::cleanup::CleanupProvider::OpenRouter)],
-        "the selected provider's key is read"
-    );
     assert_eq!(h.typed(), vec!["hello world"]);
     assert!(h.notices().is_empty());
     let entry = &h.history.entries()[0];
     assert_eq!(
         entry.post_processing_error_description.as_deref(),
-        Some("OpenRouter unavailable")
+        Some("Local Model unavailable")
     );
     assert!(h.processing_labels().is_empty());
 }
 
 #[tokio::test(start_paused = true)]
-async fn cln_2_an_unreadable_key_delivers_raw_with_a_notice() {
-    let h = Harness::with(|s| s.cleanup_enabled = true).await;
-    h.secrets.set(
-        onda_domain::cleanup::CleanupProvider::OpenRouter,
-        Err("the keychain is locked".to_owned()),
-    );
-    h.dictate().await;
-    assert_eq!(h.cleanup.calls(), 0);
-    assert_eq!(h.typed(), vec!["hello world"]);
-    assert_eq!(h.notices(), vec!["Couldn't Refine Transcript"]);
-    let entry = &h.history.entries()[0];
-    assert_eq!(
-        entry.post_processing_error_description.as_deref(),
-        Some("OpenRouter API key could not be read.")
-    );
-}
-
-#[tokio::test(start_paused = true)]
-async fn cleanup_dispatch_requires_the_enabled_recording_provider() {
-    use onda_domain::cleanup::CleanupProvider::{Fireworks, OpenRouter};
-
-    for (name, enabled, provider, want_calls, want_text) in [
-        ("unchanged", true, OpenRouter, 1, "Hello world."),
-        ("switched", true, Fireworks, 0, "hello world"),
-        ("disabled", false, OpenRouter, 0, "hello world"),
+async fn cleanup_dispatch_requires_cleanup_still_enabled() {
+    for (name, enabled, want_calls, want_text) in [
+        ("unchanged", true, 1, "Hello world."),
+        ("disabled", false, 0, "hello world"),
     ] {
         let h = Harness::with(|s| s.cleanup_enabled = true).await;
         h.cleanup.respond(vec![Ok("Hello world.".to_owned())]);
@@ -1564,174 +1504,12 @@ async fn cleanup_dispatch_requires_the_enabled_recording_provider() {
         assert!(h.audio.is_open(), "{name}");
         h.update(|s| {
             s.cleanup_enabled = enabled;
-            s.cleanup_provider = Some(provider);
         });
         h.release();
         sleep(1000).await;
         assert_eq!(h.cleanup.calls(), want_calls, "{name}");
         assert_eq!(h.typed(), [want_text], "{name}");
     }
-}
-
-#[tokio::test(start_paused = true)]
-async fn cleanup_retry_stops_if_the_recording_provider_is_no_longer_allowed() {
-    use onda_domain::cleanup::CleanupProvider::{Fireworks, OpenRouter};
-
-    for (name, enabled, provider) in [
-        ("switched", true, Fireworks),
-        ("disabled", false, OpenRouter),
-    ] {
-        let h = Harness::with(|s| s.cleanup_enabled = true).await;
-        let hold = Arc::new(tokio::sync::Notify::new());
-        *lock(&h.cleanup.hold) = Some(hold.clone());
-        h.cleanup.respond(vec![
-            Ok("# Hello".to_owned()),
-            Ok("Hello world.".to_owned()),
-        ]);
-        h.press();
-        sleep(500).await;
-        h.release();
-        sleep(1000).await;
-        assert_eq!(h.cleanup.calls(), 1, "{name}");
-
-        h.update(|s| {
-            s.cleanup_enabled = enabled;
-            s.cleanup_provider = Some(provider);
-        });
-        *lock(&h.cleanup.hold) = None;
-        hold.notify_one();
-        sleep(1000).await;
-
-        assert_eq!(h.cleanup.calls(), 1, "{name}");
-        assert_eq!(h.typed(), ["hello world"], "{name}");
-        assert!(h.notices().is_empty(), "{name}");
-    }
-}
-
-#[tokio::test(start_paused = true)]
-async fn an_invalid_provider_at_decode_completion_leaves_the_transcript_local() {
-    let h = Harness::with(|s| s.cleanup_enabled = true).await;
-    h.press();
-    sleep(500).await;
-    lock(&h.settings.settings).cleanup_provider = None;
-    h.release();
-    sleep(1000).await;
-    assert_eq!(h.typed(), ["hello world"]);
-    assert_eq!(h.cleanup.calls(), 0);
-}
-
-#[tokio::test(start_paused = true)]
-async fn apple_intelligence_cleans_on_device_without_a_key() {
-    use onda_domain::cleanup::{APPLE_MODELS, CleanupProvider, OnDeviceStatus};
-
-    let h = Harness::with(|s| {
-        s.cleanup_enabled = true;
-        s.cleanup_provider = Some(CleanupProvider::AppleIntelligence);
-        s.cleanup_model = APPLE_MODELS[0].clone();
-    })
-    .await;
-    *lock(&h.cleanup.on_device) = Some(OnDeviceStatus::Available);
-    h.cleanup.respond(vec![Ok("Hello world.".to_owned())]);
-    h.dictate().await;
-    assert_eq!(h.typed(), vec!["Hello world."]);
-    assert!(lock(&h.secrets.calls).is_empty(), "no keychain read");
-    let requests = lock(&h.cleanup.requests).clone();
-    assert_eq!(requests.len(), 1);
-    assert!(
-        requests[0]["prompt"]
-            .as_str()
-            .is_some_and(|prompt| prompt.contains("<transcript>\nhello world\n</transcript>")),
-        "{}",
-        requests[0]
-    );
-    assert!(h.processing_labels().is_empty());
-}
-
-#[tokio::test(start_paused = true)]
-async fn dictation_sends_the_prompt_in_use_to_every_provider() {
-    use onda_domain::cleanup::{CleanupPrompt, CleanupProvider, OnDeviceStatus, SYSTEM_PROMPT};
-
-    let custom = "Fix punctuation only.\n\nKeep every word Troy said.";
-    let user = "Dictating into: Study Room\n\n<transcript>\nhello world\n</transcript>";
-    for provider in CleanupProvider::ALL
-        .into_iter()
-        .filter(|provider| provider.supports_custom_prompt())
-    {
-        for want in [SYSTEM_PROMPT, custom] {
-            let prompt = CleanupPrompt::from_text(want).expect("a prompt with text");
-            let h = Harness::with(move |s| {
-                s.cleanup_enabled = true;
-                s.cleanup_provider = Some(provider);
-                s.cleanup_model = provider.default_model().clone();
-                s.cleanup_prompt = prompt;
-            })
-            .await;
-            *lock(&h.cleanup.on_device) = Some(OnDeviceStatus::Available);
-            *lock(&h.text.focused) = Some(target(7, "Study Room"));
-            h.cleanup.respond(vec![Ok("Hello world.".to_owned())]);
-            h.dictate().await;
-            assert_eq!(h.typed(), vec!["Hello world."], "{provider:?}");
-            assert_eq!(h.cleanup.instructions(), [want], "{provider:?}");
-            let requests = lock(&h.cleanup.requests).clone();
-            for request in &requests {
-                let sent = request["messages"][1]["content"]
-                    .as_str()
-                    .or(request["prompt"].as_str());
-                assert_eq!(sent, Some(user), "{provider:?}: the framing is kept");
-            }
-        }
-    }
-
-    // a prompt saved during a dictation applies to the next one: both of
-    // this one's requests send the prompt it started with
-    let h = Harness::with(|s| s.cleanup_enabled = true).await;
-    h.app
-        .page_appeared(onda_app::MainWindowSection::PostProcessing);
-    h.cleanup.respond(vec![
-        Ok("# Hello".to_owned()),
-        Ok("Hello world.".to_owned()),
-    ]);
-    h.press();
-    sleep(400).await;
-    h.app.open_prompt_editor();
-    h.app.prompt_edited(custom);
-    h.app.save_prompt();
-    sleep(1).await;
-    assert_eq!(
-        lock(&h.settings.settings).cleanup_prompt.custom(),
-        Some(custom)
-    );
-    h.release();
-    sleep(1_000).await;
-    h.cleanup.respond(vec![Ok("Hello world.".to_owned())]);
-    h.dictate().await;
-    assert_eq!(
-        h.cleanup.instructions(),
-        [SYSTEM_PROMPT, SYSTEM_PROMPT, custom]
-    );
-}
-
-#[tokio::test(start_paused = true)]
-async fn apple_intelligence_turned_off_delivers_raw_silently() {
-    use onda_domain::cleanup::{APPLE_MODELS, CleanupProvider, OnDeviceStatus};
-
-    let h = Harness::with(|s| {
-        s.cleanup_enabled = true;
-        s.cleanup_provider = Some(CleanupProvider::AppleIntelligence);
-        s.cleanup_model = APPLE_MODELS[0].clone();
-    })
-    .await;
-    *lock(&h.cleanup.on_device) = Some(OnDeviceStatus::NotEnabled);
-    h.dictate().await;
-    assert_eq!(h.cleanup.calls(), 0);
-    assert_eq!(h.typed(), vec!["hello world"]);
-    assert!(h.notices().is_empty());
-    let entry = &h.history.entries()[0];
-    assert_eq!(
-        entry.post_processing_error_description.as_deref(),
-        Some("Apple Intelligence unavailable")
-    );
-    assert!(h.processing_labels().is_empty());
 }
 
 #[tokio::test(start_paused = true)]
@@ -1778,10 +1556,10 @@ async fn cln_6_cleanup_names_the_target_app_and_sends_the_untrimmed_raw() {
     *lock(&h.script.final_default) = " um hello ".to_owned();
     h.cleanup.respond(vec![Ok("Hello.".to_owned())]);
     h.dictate().await;
-    assert_eq!(
-        h.cleanup.user_messages(),
-        vec!["Dictating into: Greendale Messenger\n\n<transcript>\n um hello \n</transcript>"]
-    );
+    let requests = lock(&h.cleanup.requests).clone();
+    assert_eq!(requests.len(), 1);
+    assert_eq!(requests[0].transcript, " um hello ");
+    assert_eq!(requests[0].app_name.as_deref(), Some("Greendale Messenger"));
 }
 
 #[tokio::test(start_paused = true)]
@@ -2334,8 +2112,9 @@ async fn dict_16_text_goes_to_the_app_focused_at_start() {
     assert_eq!(h.typed_targets(), vec![Some(42)]);
     let entry = &h.history.entries()[0];
     assert_eq!(entry.app_name.as_deref(), Some("Greendale Messenger"));
-    assert!(
-        h.cleanup.user_messages()[0].contains("Greendale Messenger"),
+    assert_eq!(
+        lock(&h.cleanup.requests)[0].app_name.as_deref(),
+        Some("Greendale Messenger"),
         "cleanup names the start target"
     );
 }

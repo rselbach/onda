@@ -135,7 +135,7 @@ jobs:
             pkgconf-pkg-config glib2-devel freetype-devel harfbuzz-devel fontconfig-devel \
             alsa-lib-devel openssl-devel libX11-devel libXtst-devel \
             libxkbcommon-devel wayland-devel xorg-x11-server-Xvfb \
-            dbus-daemon dbus-tools libsecret xclip xdotool \
+            dbus-daemon dbus-tools xclip xdotool \
             python3
 
       - uses: ./.github/actions/setup-blood

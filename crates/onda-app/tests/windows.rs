@@ -10,8 +10,8 @@ use common::{EngineCall, Harness, download, eventually, lock, sleep};
 use jiff::{Timestamp, ToSpan};
 use onda_app::seams::DownloadUpdateKind;
 use onda_app::views::{
-    DayHeading, GeneralPage, HistoryContent, HistoryPage, ModelRowControl, ModelsNotice,
-    OnboardingContent, OnboardingView, PostProcessingPage, ReplacementsPage, SpeechPage,
+    DayHeading, GeneralPage, HistoryContent, HistoryPage, ModelRowControl, OnboardingContent,
+    OnboardingView, PostProcessingPage, ReplacementsPage, SpeechPage,
 };
 use onda_app::{Event, MainWindowSection};
 use onda_domain::history::{HistoryEntry, NewEntry};
@@ -1699,120 +1699,18 @@ async fn toggle_main_window_switches_visibility_and_persists_state() {
 }
 
 // ---------------------------------------------------------------------------
-// Post-Processing (CLN-24..CLN-27)
+// Post-Processing (CLN-26, CLN-27)
 
 #[tokio::test(start_paused = true)]
-async fn cln_25_the_key_field_loads_and_saves_by_the_rules() {
+async fn cln_27_the_test_runs_alerts_and_cancels_silently() {
     let h = Harness::with(|s| s.cleanup_enabled = true).await;
     h.app.page_appeared(MainWindowSection::PostProcessing);
-    h.app.open_providers_dialog();
-    sleep(10).await;
-    let key = post_processing(&h)
-        .details
-        .expect("details")
-        .dialog
-        .expect("sheet")
-        .key
-        .expect("key field");
-    assert_eq!(key.text, "sk-or-greendale");
-    assert_eq!(key.revision, 1);
-    assert!(!key.loading);
-    assert_eq!(h.count(|e| matches!(e, Event::ActivateApp)), 1);
-
-    // unchanged: no write; changed: saved on commit
-    h.app.api_key_commit();
-    h.app.api_key_edited("  sk-or-dean-pelton  ");
-    sleep(1).await;
-    assert_eq!(
-        post_processing(&h)
-            .details
-            .expect("details")
-            .dialog
-            .expect("sheet")
-            .key
-            .expect("key field")
-            .revision,
-        1,
-        "typing never replaces the field"
-    );
-    h.app.api_key_commit();
-    sleep(10).await;
-    assert_eq!(h.secrets.stored().as_deref(), Some("sk-or-dean-pelton"));
-
-    // saved again when the page disappears; blank deletes
-    h.app.api_key_edited("");
-    h.app.page_disappeared(MainWindowSection::PostProcessing);
-    sleep(10).await;
-    assert_eq!(h.secrets.stored(), None);
-}
-
-#[tokio::test(start_paused = true)]
-async fn cln_24_a_failed_load_shows_inline_and_blank_never_deletes() {
-    let h = Harness::with(|s| s.cleanup_enabled = true).await;
-    h.secrets.set(
-        onda_domain::cleanup::CleanupProvider::OpenRouter,
-        Err("Keychain read failed (OSStatus -25293).".to_owned()),
-    );
-    h.app.page_appeared(MainWindowSection::PostProcessing);
-    h.app.open_providers_dialog();
-    sleep(10).await;
-    let key = post_processing(&h)
-        .details
-        .expect("details")
-        .dialog
-        .expect("sheet")
-        .key
-        .expect("key field");
-    assert_eq!(
-        key.error.as_deref(),
-        Some("Keychain read failed (OSStatus -25293).")
-    );
-    h.app.api_key_commit();
-    h.app.page_disappeared(MainWindowSection::PostProcessing);
-    sleep(10).await;
-    assert!(
-        h.secrets
-            .is_err(onda_domain::cleanup::CleanupProvider::OpenRouter),
-        "the unknown stored key survives"
-    );
-
-    h.app.page_appeared(MainWindowSection::PostProcessing);
-    h.app.open_providers_dialog();
-    sleep(10).await;
-    h.app.api_key_edited("sk-or-britta");
-    h.app.api_key_commit();
-    sleep(10).await;
-    assert_eq!(h.secrets.stored().as_deref(), Some("sk-or-britta"));
-    assert_eq!(
-        post_processing(&h)
-            .details
-            .expect("details")
-            .dialog
-            .expect("sheet")
-            .key
-            .expect("key field")
-            .error,
-        None
-    );
-}
-
-#[tokio::test(start_paused = true)]
-async fn cln_27_the_test_runs_resets_and_cancels_silently() {
-    let h = Harness::with(|s| s.cleanup_enabled = true).await;
-    h.app.page_appeared(MainWindowSection::PostProcessing);
-    h.app.open_providers_dialog();
     sleep(10).await;
     h.cleanup.respond(vec![Ok(
         "Tell Troy and Abed that the study group meets at 4 in the library. Thanks!".to_owned(),
     )]);
-    h.app.api_key_edited("sk-or-annie");
     h.app.test_cleanup();
     sleep(10).await;
-    assert_eq!(
-        h.secrets.stored().as_deref(),
-        Some("sk-or-annie"),
-        "saved first"
-    );
     let details = post_processing(&h).details.expect("details");
     let result = details.test_result.expect("a result");
     assert_eq!(
@@ -1823,28 +1721,15 @@ async fn cln_27_the_test_runs_resets_and_cancels_silently() {
         result.result,
         "Result: Tell Troy and Abed that the study group meets at 4 in the library. Thanks!"
     );
-    assert_eq!(h.cleanup.user_messages().len(), 1);
-    assert!(
-        !h.cleanup.user_messages()[0].contains("Dictating into"),
-        "no app name"
-    );
+    let requests = lock(&h.cleanup.requests).clone();
+    assert_eq!(requests.len(), 1);
+    assert_eq!(requests[0].app_name, None, "no app name on sample test");
 
-    h.app.select_cleanup_model(
-        onda_domain::cleanup::CleanupProvider::OpenRouter,
-        onda_domain::cleanup::CLEANUP_MODELS[1].slug.as_ref(),
-    );
-    sleep(1).await;
-    assert_eq!(
-        post_processing(&h).details.expect("details").test_result,
-        None
-    );
-
-    // an error alerts
+    // transport error alerts
     h.cleanup
-        .respond(vec![Err(onda_domain::cleanup::CleanupError::Http {
-            status: 429,
-            message: None,
-        })]);
+        .respond(vec![Err(onda_domain::cleanup::CleanupError::Transport(
+            "helper crashed".to_owned(),
+        ))]);
     h.app.test_cleanup();
     sleep(10).await;
     let error = post_processing(&h)
@@ -1853,7 +1738,20 @@ async fn cln_27_the_test_runs_resets_and_cancels_silently() {
         .test_error
         .expect("an alert");
     assert_eq!(error.title, "Test Failed");
-    assert_eq!(error.message, "OpenRouter returned HTTP 429.");
+    assert_eq!(error.message, "Local cleanup failed: helper crashed");
+    h.app.dismiss_cleanup_test_error();
+
+    // guardrail rejection alerts without retrying
+    h.cleanup.respond(vec![Ok("# Study group".to_owned())]);
+    h.app.test_cleanup();
+    sleep(10).await;
+    let error = post_processing(&h)
+        .details
+        .expect("details")
+        .test_error
+        .expect("guardrail alert");
+    assert!(error.message.contains("unexpected Markdown"));
+    assert_eq!(h.cleanup.calls(), 3, "no retry on local cleanup");
     h.app.dismiss_cleanup_test_error();
 
     // leaving cancels a running test silently
@@ -1867,7 +1765,6 @@ async fn cln_27_the_test_runs_resets_and_cancels_silently() {
     hold.notify_waiters();
     sleep(10).await;
     h.app.page_appeared(MainWindowSection::PostProcessing);
-    h.app.open_providers_dialog();
     sleep(10).await;
     let details = post_processing(&h).details.expect("details");
     assert!(!details.test_running);
@@ -1876,484 +1773,135 @@ async fn cln_27_the_test_runs_resets_and_cancels_silently() {
 }
 
 #[tokio::test(start_paused = true)]
-async fn cln_27_model_changes_cancel_running_tests_and_discard_their_results() {
-    use onda_domain::cleanup::{CleanupError, CleanupProvider, TEST_SAMPLE};
-
-    let cases = [
-        (CleanupProvider::OpenRouter, Ok(TEST_SAMPLE.to_owned())),
-        (
-            CleanupProvider::Fireworks,
-            Err(CleanupError::Http {
-                status: 429,
-                message: None,
-            }),
-        ),
-    ];
-    for (provider, result) in cases {
-        let h = Harness::with(|s| s.cleanup_enabled = true).await;
-        h.app.page_appeared(MainWindowSection::PostProcessing);
-        let held = Arc::new(tokio::sync::Notify::new());
-        *lock(&h.cleanup.hold) = Some(held.clone());
-        h.cleanup.respond(vec![result]);
-        h.app.test_cleanup();
-        sleep(10).await;
-        assert!(post_processing(&h).details.expect("details").test_running);
-        h.app.select_cleanup_model(provider, "greendale/new-model");
-        sleep(1).await;
-        let details = post_processing(&h).details.expect("details");
-        assert!(!details.test_running, "{provider:?}");
-        assert!(details.test_button.enabled, "{provider:?}");
-        held.notify_waiters();
-        sleep(10).await;
-        let details = post_processing(&h).details.expect("details");
-        assert_eq!(details.test_result, None, "{provider:?}");
-        assert_eq!(details.test_error, None, "{provider:?}");
-        *lock(&h.cleanup.hold) = None;
-        h.cleanup.respond(vec![Ok(TEST_SAMPLE.to_owned())]);
-        h.app.test_cleanup();
-        sleep(10).await;
-        let details = post_processing(&h).details.expect("details");
-        assert!(details.test_result.is_some(), "{provider:?}");
-        assert_eq!(h.cleanup.calls(), 2);
-        assert_eq!(lock(&h.cleanup.requests)[1]["model"], "greendale/new-model");
-    }
-}
-
-#[tokio::test(start_paused = true)]
-async fn sample_test_does_not_send_after_the_shown_configuration_changes() {
-    use onda_domain::cleanup::CleanupProvider::{Fireworks, OpenRouter};
-
-    for (name, enabled, provider) in [
-        ("switched", true, Fireworks),
-        ("disabled", false, OpenRouter),
-    ] {
-        let h = Harness::with(|s| s.cleanup_enabled = true).await;
-        h.app.page_appeared(MainWindowSection::PostProcessing);
-        sleep(10).await;
-        let details = post_processing(&h).details.expect("details");
-        assert!(details.test_button.enabled);
-
-        h.update(|s| {
-            s.cleanup_enabled = enabled;
-            s.cleanup_provider = Some(provider);
-        });
-        h.app.test_cleanup();
-        sleep(10).await;
-
-        assert_eq!(h.cleanup.calls(), 0, "{name}");
-        let details = post_processing(&h).details.expect("stale details");
-        assert_eq!(details.test_result, None, "{name}");
-        assert_eq!(
-            details.test_error.expect("settings error").message,
-            "Post-processing settings changed. Check them before testing again.",
-            "{name}"
-        );
-    }
-}
-
-const CUSTOM_PROMPT: &str = "Fix punctuation only.\n\nKeep every word Troy said.";
-
-#[tokio::test(start_paused = true)]
-async fn custom_prompt_transformations_match_in_samples_and_dictation() {
-    use onda_domain::cleanup::{CleanupPrompt, CleanupProvider, OnDeviceStatus, TEST_SAMPLE};
-
-    let expanded = "Troy and Abed meet at Greendale Community College. ".repeat(12);
-    let cases = [
-        ("Use bullet points.", "- Troy and Abed\n- Greendale"),
-        ("Summarize in two words.", "Study group."),
-        ("Expand into a detailed explanation.", expanded.trim()),
-        ("Remove all text.", ""),
-    ];
-    for provider in CleanupProvider::ALL
-        .into_iter()
-        .filter(|provider| provider.supports_custom_prompt())
-    {
-        for (instructions, output) in cases {
-            let h = Harness::with(|s| {
-                s.cleanup_enabled = true;
-                s.cleanup_provider = Some(provider);
-                s.cleanup_model = provider.default_model().clone();
-                s.cleanup_prompt = CleanupPrompt::from_text(instructions).expect("custom prompt");
-            })
-            .await;
-            *lock(&h.cleanup.on_device) = Some(OnDeviceStatus::Available);
-            *lock(&h.script.final_default) = TEST_SAMPLE.to_owned();
-            h.cleanup.respond(vec![Ok(output.to_owned())]);
-            h.dictate().await;
-            assert_eq!(h.history.entries()[0].transcript, output, "{provider:?}");
-            assert!(h.history.entries()[0].was_post_processed);
-            let want_typed = if output.is_empty() {
-                vec![]
-            } else {
-                vec![output]
-            };
-            assert_eq!(h.typed(), want_typed, "{provider:?}");
-            assert!(h.notices().is_empty());
-            assert_eq!(h.cleanup.calls(), 1, "custom output is not retried");
-
-            h.app.page_appeared(MainWindowSection::PostProcessing);
-            h.cleanup.respond(vec![Ok(output.to_owned())]);
-            h.app.test_cleanup();
-            sleep(10).await;
-            let details = post_processing(&h).details.expect("details");
-            assert_eq!(details.test_error, None, "{provider:?}");
-            assert_eq!(
-                details.test_result.expect("accepted sample output").result,
-                onda_domain::cleanup::test_result_line(output),
-                "{provider:?}: the sample accepts the same transformation"
-            );
-            assert_eq!(h.cleanup.calls(), 2);
-            assert_eq!(h.cleanup.instructions(), [instructions, instructions]);
-        }
-    }
-}
-
-#[tokio::test(start_paused = true)]
-async fn samples_report_default_guardrail_rejections_and_custom_transport_errors() {
-    use onda_domain::cleanup::{CleanupError, CleanupPrompt};
-
+async fn sample_test_does_not_send_after_cleanup_is_disabled_externally() {
     let h = Harness::with(|s| s.cleanup_enabled = true).await;
     h.app.page_appeared(MainWindowSection::PostProcessing);
-    h.cleanup.respond(vec![Ok("# Study group".to_owned()); 2]);
-    h.app.test_cleanup();
     sleep(10).await;
-    let details = post_processing(&h).details.expect("details");
-    assert_eq!(details.test_result, None);
     assert!(
-        details
-            .test_error
-            .expect("rejected sample")
-            .message
-            .contains("unexpected Markdown")
-    );
-    assert_eq!(h.cleanup.calls(), 2, "default rejection gets one retry");
-
-    h.app.dismiss_cleanup_test_error();
-    h.cleanup.respond(vec![
-        Ok("# Study group".to_owned()),
-        Ok("The study group meets at four.".to_owned()),
-    ]);
-    h.app.test_cleanup();
-    sleep(10).await;
-    let details = post_processing(&h).details.expect("details");
-    assert_eq!(details.test_error, None);
-    assert_eq!(
-        details.test_result.expect("accepted retry").result,
-        "Result: The study group meets at four."
+        post_processing(&h)
+            .details
+            .expect("details")
+            .test_button
+            .enabled
     );
 
-    let h = Harness::with(|s| {
-        s.cleanup_enabled = true;
-        s.cleanup_prompt = CleanupPrompt::from_text("Use bullet points.").expect("custom prompt");
-    })
-    .await;
-    let error = CleanupError::Http {
-        status: 503,
-        message: None,
-    };
-    h.cleanup.respond(vec![Err(error.clone())]);
-    h.dictate().await;
-    assert_eq!(h.typed(), ["hello world"]);
-    assert!(!h.history.entries()[0].was_post_processed);
-    h.app.page_appeared(MainWindowSection::PostProcessing);
-    h.cleanup.respond(vec![Err(error)]);
+    h.update(|s| s.cleanup_enabled = false);
     h.app.test_cleanup();
     sleep(10).await;
-    let details = post_processing(&h).details.expect("details");
+
+    assert_eq!(h.cleanup.calls(), 0);
+    let details = post_processing(&h).details.expect("stale details");
     assert_eq!(details.test_result, None);
     assert_eq!(
-        details.test_error.expect("provider failure").message,
-        "OpenRouter returned HTTP 503."
+        details.test_error.expect("settings error").message,
+        "Post-processing settings changed. Check them before testing again."
     );
-    assert_eq!(h.cleanup.calls(), 2, "transport failures are not retried");
-}
-
-fn saved_prompt(h: &Harness) -> onda_domain::cleanup::CleanupPrompt {
-    lock(&h.settings.settings).cleanup_prompt.clone()
-}
-
-fn prompt_summary(h: &Harness) -> onda_app::views::PromptSummaryView {
-    post_processing(h)
-        .details
-        .expect("details")
-        .prompt
-        .expect("prompt summary")
-}
-
-fn prompt_editor(h: &Harness) -> onda_app::views::PromptEditorView {
-    prompt_summary(h).editor.expect("the prompt sheet")
 }
 
 #[tokio::test(start_paused = true)]
-async fn the_prompt_changes_only_on_save() {
-    use onda_domain::cleanup::{CleanupPrompt, SYSTEM_PROMPT};
+async fn local_cleanup_model_download_cancel_and_delete_lifecycle() {
+    use onda_domain::cleanup::LocalModelStatus;
 
-    let h = Harness::with(|s| s.cleanup_enabled = true).await;
+    let h = Harness::new().await;
+    *lock(&h.cleanup.local_status) = LocalModelStatus::NotDownloaded;
     h.app.page_appeared(MainWindowSection::PostProcessing);
-    sleep(1).await;
-    assert_eq!(prompt_summary(&h).name, "Onda default");
-    assert_eq!(prompt_summary(&h).editor, None);
+    sleep(10).await;
+    assert!(!post_processing(&h).enabled.on);
+    assert!(post_processing(&h).details.is_none());
+    assert_eq!(h.cleanup.download_starts.load(Ordering::SeqCst), 0);
 
-    h.app.open_prompt_editor();
-    sleep(1).await;
-    let opened = prompt_editor(&h);
-    assert_eq!(opened.text, SYSTEM_PROMPT);
-    assert_eq!(opened.status, "No changes");
-    assert!(!opened.save.enabled);
-
-    h.app.prompt_edited(CUSTOM_PROMPT);
-    sleep(1).await;
-    let typed = prompt_editor(&h);
-    assert_eq!(typed.status, "Unsaved changes");
-    assert!(typed.save.enabled);
-    assert_eq!(typed.revision, opened.revision);
-    assert_eq!(saved_prompt(&h), CleanupPrompt::default());
-
-    h.app.cancel_prompt_editor();
-    sleep(1).await;
-    assert_eq!(prompt_summary(&h).editor, None);
-    assert_eq!(prompt_summary(&h).status, None);
-    assert_eq!(saved_prompt(&h), CleanupPrompt::default());
-    h.app.open_prompt_editor();
-    sleep(1).await;
-    let reopened = prompt_editor(&h);
-    assert_eq!(reopened.text, SYSTEM_PROMPT, "the cancelled draft is gone");
-    assert!(reopened.revision > opened.revision, "the editor reloads");
-
-    h.app.prompt_edited(CUSTOM_PROMPT);
-    h.app.save_prompt();
-    sleep(1).await;
-    assert_eq!(saved_prompt(&h).custom(), Some(CUSTOM_PROMPT));
-    let summary = prompt_summary(&h);
-    assert_eq!(summary.editor, None);
-    assert_eq!(summary.name, "Custom prompt");
-    assert_eq!(
-        summary.preview,
-        "Fix punctuation only. Keep every word Troy said."
-    );
-    assert_eq!(
-        summary.status.as_deref(),
-        Some("Custom prompt saved. Applies to your next dictation.")
-    );
-
-    h.app.page_disappeared(MainWindowSection::PostProcessing);
-    h.app.page_appeared(MainWindowSection::PostProcessing);
-    sleep(1).await;
-    assert_eq!(prompt_summary(&h).status, None);
-    assert_eq!(prompt_summary(&h).name, "Custom prompt");
-
-    h.app.open_prompt_editor();
-    sleep(1).await;
-    let custom = prompt_editor(&h);
-    assert_eq!(custom.text, CUSTOM_PROMPT);
-    h.app.restore_default_prompt();
-    sleep(1).await;
-    let restored = prompt_editor(&h);
-    assert_eq!(restored.text, SYSTEM_PROMPT);
-    assert_eq!(restored.badge, "Onda default");
-    assert_eq!(restored.status, "Unsaved changes");
-    assert!(restored.revision > custom.revision, "the editor reloads");
-    assert_eq!(saved_prompt(&h).custom(), Some(CUSTOM_PROMPT));
-    h.app.cancel_prompt_editor();
-    sleep(1).await;
-    assert_eq!(saved_prompt(&h).custom(), Some(CUSTOM_PROMPT));
-    assert_eq!(prompt_summary(&h).name, "Custom prompt");
-
-    h.app.set_cleanup_enabled(false);
-    sleep(1).await;
-    assert_eq!(post_processing(&h).details, None);
-    assert_eq!(saved_prompt(&h).custom(), Some(CUSTOM_PROMPT));
+    // turning post-processing on automatically starts downloading the local model
     h.app.set_cleanup_enabled(true);
-    sleep(1).await;
-    assert_eq!(prompt_summary(&h).name, "Custom prompt");
-
-    h.app.open_prompt_editor();
-    h.app.restore_default_prompt();
-    h.app.save_prompt();
-    sleep(1).await;
-    assert_eq!(saved_prompt(&h), CleanupPrompt::default());
-    let summary = prompt_summary(&h);
-    assert_eq!(summary.editor, None);
-    assert_eq!(summary.name, "Onda default");
-    assert_eq!(summary.status.as_deref(), Some("Default prompt restored."));
-
-    h.app.open_prompt_editor();
-    sleep(1).await;
-    assert_eq!(prompt_summary(&h).status, None);
-    assert_eq!(
-        settings_log(&h, "CleanupPrompt").len(),
-        2,
-        "one write per save: {:?}",
-        settings_log(&h, "CleanupPrompt")
-    );
-}
-
-#[tokio::test(start_paused = true)]
-async fn a_blank_or_unchanged_prompt_is_never_saved() {
-    use onda_domain::cleanup::{CleanupPrompt, SYSTEM_PROMPT};
-
-    struct Case {
-        name: &'static str,
-        saved: CleanupPrompt,
-        draft: &'static str,
-        want_status: &'static str,
-        want_error: bool,
-    }
-    let custom = CleanupPrompt::from_text(CUSTOM_PROMPT).expect("a prompt with text");
-    let cases = [
-        Case {
-            name: "empty",
-            saved: CleanupPrompt::default(),
-            draft: "",
-            want_status: "Enter a prompt or restore the default.",
-            want_error: true,
-        },
-        Case {
-            name: "whitespace over a custom prompt",
-            saved: custom.clone(),
-            draft: " \n\t ",
-            want_status: "Enter a prompt or restore the default.",
-            want_error: true,
-        },
-        Case {
-            name: "the default over the default",
-            saved: CleanupPrompt::default(),
-            draft: SYSTEM_PROMPT,
-            want_status: "No changes",
-            want_error: false,
-        },
-        Case {
-            name: "the custom prompt over itself",
-            saved: custom.clone(),
-            draft: CUSTOM_PROMPT,
-            want_status: "No changes",
-            want_error: false,
-        },
-    ];
-    for tc in cases {
-        let saved = tc.saved.clone();
-        let h = Harness::with(move |s| {
-            s.cleanup_enabled = true;
-            s.cleanup_prompt = saved;
-        })
-        .await;
-        h.app.page_appeared(MainWindowSection::PostProcessing);
-        h.app.open_prompt_editor();
-        h.app.prompt_edited(tc.draft);
-        h.app.save_prompt();
-        sleep(1).await;
-        let editor = prompt_editor(&h);
-        assert_eq!(editor.status, tc.want_status, "{}", tc.name);
-        assert_eq!(editor.status_is_error, tc.want_error, "{}", tc.name);
-        assert!(!editor.save.enabled, "{}", tc.name);
-        assert_eq!(saved_prompt(&h), tc.saved, "{}", tc.name);
-        assert!(settings_log(&h, "CleanupPrompt").is_empty(), "{}", tc.name);
-    }
-}
-
-#[tokio::test(start_paused = true)]
-async fn a_prompt_that_cannot_be_stored_stays_in_the_sheet() {
-    use onda_domain::cleanup::CleanupPrompt;
-
-    let h = Harness::with(|s| s.cleanup_enabled = true).await;
-    h.app.page_appeared(MainWindowSection::PostProcessing);
-    h.app.open_prompt_editor();
-    h.app.prompt_edited(CUSTOM_PROMPT);
-    *lock(&h.settings.fail_apply) =
-        Some("couldn't write settings: No space left on device".to_owned());
-    h.app.save_prompt();
-    sleep(1).await;
-    let failed = prompt_editor(&h);
-    assert_eq!(
-        failed.status,
-        "Couldn't save the prompt: couldn't write settings: No space left on device"
-    );
-    assert!(failed.status_is_error);
-    assert!(failed.save.enabled, "the save can be retried");
-    assert_eq!(saved_prompt(&h), CleanupPrompt::default());
-    assert_eq!(prompt_summary(&h).name, "Onda default");
-    assert_eq!(prompt_summary(&h).status, None);
-
-    h.app.prompt_edited(format!("{CUSTOM_PROMPT}!"));
-    sleep(1).await;
-    assert_eq!(prompt_editor(&h).status, "Unsaved changes");
-    h.app.prompt_edited(CUSTOM_PROMPT);
-    h.app.save_prompt();
-    sleep(1).await;
-    assert_eq!(prompt_summary(&h).editor, None);
-    assert_eq!(saved_prompt(&h).custom(), Some(CUSTOM_PROMPT));
-}
-
-#[tokio::test(start_paused = true)]
-async fn the_prompt_draft_is_discarded_with_its_sheet() {
-    use onda_domain::cleanup::CleanupPrompt;
-
-    let h = Harness::with(|s| s.cleanup_enabled = true).await;
-    h.app.page_appeared(MainWindowSection::PostProcessing);
-
-    h.app.open_prompt_editor();
-    h.app.prompt_edited(CUSTOM_PROMPT);
-    h.app.page_disappeared(MainWindowSection::PostProcessing);
-    h.app.page_appeared(MainWindowSection::PostProcessing);
-    sleep(1).await;
-    assert_eq!(prompt_summary(&h).editor, None);
-
-    h.app.open_prompt_editor();
-    h.app.prompt_edited(CUSTOM_PROMPT);
-    h.app.set_cleanup_enabled(false);
-    h.app.set_cleanup_enabled(true);
-    sleep(1).await;
-    assert_eq!(prompt_summary(&h).editor, None);
-    assert_eq!(saved_prompt(&h), CleanupPrompt::default());
-
-    h.app.prompt_edited(CUSTOM_PROMPT);
-    h.app.restore_default_prompt();
-    h.app.save_prompt();
-    sleep(1).await;
-    assert_eq!(prompt_summary(&h).editor, None);
-    assert!(settings_log(&h, "CleanupPrompt").is_empty());
-
-    h.app.open_providers_dialog();
-    h.app.open_prompt_editor();
     sleep(10).await;
     let details = post_processing(&h).details.expect("details");
-    assert!(details.dialog.is_some());
-    assert_eq!(details.prompt.expect("prompt").editor, None);
-    h.app.close_providers_dialog();
-    h.app.open_prompt_editor();
-    h.app.open_providers_dialog();
+    assert_eq!(details.local_model.name, "Onda Cleanup 68M");
+    assert_eq!(details.local_model.status, "downloading");
+    assert_eq!(details.local_model.progress_percent, Some(0));
+    assert!(!details.test_button.enabled);
+    assert_eq!(h.cleanup.download_starts.load(Ordering::SeqCst), 1);
+
+    h.app
+        .local_download_event(DownloadUpdateKind::Progress(0.45));
+    sleep(10).await;
+    assert_eq!(
+        post_processing(&h)
+            .details
+            .expect("details")
+            .local_model
+            .progress_percent,
+        Some(45)
+    );
+
+    // cancelling a download stops it and switches post-processing back off
+    h.app.cancel_local_download();
+    *lock(&h.cleanup.local_status) = LocalModelStatus::NotDownloaded;
+    h.app.local_download_event(DownloadUpdateKind::Cancelled);
+    sleep(10).await;
+    assert_eq!(h.cleanup.download_cancels.load(Ordering::SeqCst), 1);
+    assert!(!post_processing(&h).enabled.on);
+    assert!(post_processing(&h).details.is_none());
+    assert!(!lock(&h.settings.settings).cleanup_enabled);
+
+    // turning the switch off while downloading also cancels the download
+    h.app.set_cleanup_enabled(true);
+    sleep(10).await;
+    assert_eq!(h.cleanup.download_starts.load(Ordering::SeqCst), 2);
+    h.app.set_cleanup_enabled(false);
+    *lock(&h.cleanup.local_status) = LocalModelStatus::NotDownloaded;
+    h.app.local_download_event(DownloadUpdateKind::Cancelled);
+    sleep(10).await;
+    assert_eq!(h.cleanup.download_cancels.load(Ordering::SeqCst), 2);
+    assert!(post_processing(&h).details.is_none());
+
+    // a failed download leaves the switch on with an inline error and Retry button
+    h.app.set_cleanup_enabled(true);
+    sleep(10).await;
+    assert_eq!(h.cleanup.download_starts.load(Ordering::SeqCst), 3);
+    *lock(&h.cleanup.local_status) = LocalModelStatus::NotDownloaded;
+    h.app.local_download_event(DownloadUpdateKind::Failed {
+        error: "Greendale is offline".to_owned(),
+    });
+    sleep(10).await;
+    let failed = post_processing(&h).details.expect("keeps details on error");
+    assert_eq!(failed.local_model.status, "not_downloaded");
+    assert_eq!(
+        failed.local_model.error.as_deref(),
+        Some("Greendale is offline")
+    );
+
+    // retry download -> finishes -> ready and testable
+    h.app.download_local_model();
+    sleep(10).await;
+    assert_eq!(h.cleanup.download_starts.load(Ordering::SeqCst), 4);
+    *lock(&h.cleanup.local_status) = LocalModelStatus::Ready;
+    h.app.local_download_event(DownloadUpdateKind::Finished);
     sleep(10).await;
     let details = post_processing(&h).details.expect("details");
-    assert_eq!(details.dialog, None);
-    assert!(details.prompt.expect("prompt").editor.is_some());
+    assert_eq!(details.local_model.status, "ready");
+    assert!(details.test_button.enabled);
 
-    h.app.cancel_prompt_editor();
+    // toggling off and back on while ready does not re-download
     h.app.set_cleanup_enabled(false);
-    h.app.open_prompt_editor();
+    sleep(10).await;
+    assert!(post_processing(&h).details.is_none());
     h.app.set_cleanup_enabled(true);
-    sleep(1).await;
-    assert_eq!(prompt_summary(&h).editor, None);
-}
+    sleep(10).await;
+    assert_eq!(h.cleanup.download_starts.load(Ordering::SeqCst), 4);
+    assert_eq!(
+        post_processing(&h)
+            .details
+            .expect("details")
+            .local_model
+            .status,
+        "ready"
+    );
 
-#[tokio::test(start_paused = true)]
-async fn the_sample_test_sends_the_saved_prompt() {
-    use onda_domain::cleanup::SYSTEM_PROMPT;
-
-    let h = Harness::with(|s| s.cleanup_enabled = true).await;
-    h.app.page_appeared(MainWindowSection::PostProcessing);
-    let sample = "<transcript>\num so tell troy and abed that the study group meets at three no wait four in the library thanks\n</transcript>";
-
-    h.cleanup.respond(vec![Ok("Cool.".to_owned())]);
+    // run a sample test, then cancel delete, fail delete, and succeed delete
+    h.cleanup.respond(vec![Ok(
+        "Tell Troy and Abed that the study group meets at 4 in the library, thanks.".to_owned(),
+    )]);
     h.app.test_cleanup();
     sleep(10).await;
-    assert_eq!(h.cleanup.instructions(), [SYSTEM_PROMPT]);
-
-    h.app.open_prompt_editor();
-    h.app.prompt_edited(CUSTOM_PROMPT);
-    h.cleanup.respond(vec![Ok("Cool cool.".to_owned())]);
-    h.app.test_cleanup();
-    sleep(10).await;
-    assert_eq!(h.cleanup.instructions()[1], SYSTEM_PROMPT);
     assert!(
         post_processing(&h)
             .details
@@ -2362,37 +1910,62 @@ async fn the_sample_test_sends_the_saved_prompt() {
             .is_some()
     );
 
-    h.app.save_prompt();
+    h.app.request_delete_local_model();
     sleep(1).await;
-    assert_eq!(
-        post_processing(&h).details.expect("details").test_result,
-        None
+    assert!(
+        post_processing(&h)
+            .details
+            .expect("details")
+            .local_model
+            .confirming_delete
     );
-    h.cleanup.respond(vec![Ok("Cool cool cool.".to_owned())]);
-    h.app.test_cleanup();
-    sleep(10).await;
-    assert_eq!(h.cleanup.instructions()[2], CUSTOM_PROMPT);
-    assert_eq!(
-        h.cleanup.user_messages(),
-        [sample, sample, sample],
-        "the sample is framed the same way"
+    h.app.cancel_delete_local_model();
+    sleep(1).await;
+    assert!(
+        !post_processing(&h)
+            .details
+            .expect("details")
+            .local_model
+            .confirming_delete
     );
 
-    let hold = Arc::new(tokio::sync::Notify::new());
-    *lock(&h.cleanup.hold) = Some(hold.clone());
-    h.cleanup.respond(vec![Ok("Streets ahead.".to_owned())]);
-    h.app.test_cleanup();
+    *lock(&h.cleanup.delete_error) = Some("permission denied".to_owned());
+    h.app.request_delete_local_model();
+    h.app.confirm_delete_local_model();
     sleep(10).await;
-    assert!(post_processing(&h).details.expect("details").test_running);
-    h.app.open_prompt_editor();
-    h.app.restore_default_prompt();
-    h.app.save_prompt();
-    hold.notify_waiters();
+    assert_eq!(
+        post_processing(&h)
+            .details
+            .expect("details")
+            .local_model
+            .error
+            .as_deref(),
+        Some("permission denied")
+    );
+    assert!(lock(&h.settings.settings).cleanup_enabled);
+
+    // deleting the model automatically turns post-processing off
+    *lock(&h.cleanup.delete_error) = None;
+    h.app.request_delete_local_model();
+    h.app.confirm_delete_local_model();
     sleep(10).await;
-    let details = post_processing(&h).details.expect("details");
-    assert!(!details.test_running);
-    assert_eq!(details.test_result, None);
-    assert_eq!(details.test_error, None);
+    assert!(!post_processing(&h).enabled.on);
+    assert!(post_processing(&h).details.is_none());
+    assert!(!lock(&h.settings.settings).cleanup_enabled);
+}
+
+#[tokio::test(start_paused = true)]
+async fn toggling_cleanup_off_before_status_check_finishes_skips_auto_download() {
+    use onda_domain::cleanup::LocalModelStatus;
+
+    let h = Harness::new().await;
+    *lock(&h.cleanup.local_status) = LocalModelStatus::NotDownloaded;
+    h.app.page_appeared(MainWindowSection::PostProcessing);
+    h.app.set_cleanup_enabled(true);
+    h.app.set_cleanup_enabled(false);
+    sleep(10).await;
+    assert_eq!(h.cleanup.download_starts.load(Ordering::SeqCst), 0);
+    assert!(!post_processing(&h).enabled.on);
 }
 
 // ---------------------------------------------------------------------------
@@ -3262,561 +2835,6 @@ async fn his_16_retention_applies_at_launch_and_preloads_the_menu() {
 }
 
 #[tokio::test(start_paused = true)]
-async fn cln_25_typing_during_the_load_cancels_it() {
-    let h = Harness::with(|s| s.cleanup_enabled = true).await;
-    h.app.page_appeared(MainWindowSection::PostProcessing);
-    h.app.open_providers_dialog();
-    h.app.api_key_edited("sk-or-chang");
-    sleep(10).await;
-    let key = post_processing(&h)
-        .details
-        .expect("details")
-        .dialog
-        .expect("sheet")
-        .key
-        .expect("key field");
-    assert_eq!(key.revision, 0, "the late load never replaces the field");
-    assert!(!key.loading);
-    assert_eq!(h.count(|e| matches!(e, Event::ActivateApp)), 0);
-    h.app.api_key_commit();
-    sleep(10).await;
-    assert_eq!(h.secrets.stored().as_deref(), Some("sk-or-chang"));
-}
-
-#[tokio::test(start_paused = true)]
-async fn cln_25_a_failed_reload_blanks_the_field_and_saves_nothing() {
-    let h = Harness::with(|s| s.cleanup_enabled = true).await;
-    h.app.page_appeared(MainWindowSection::PostProcessing);
-    h.app.open_providers_dialog();
-    sleep(10).await;
-    assert_eq!(
-        post_processing(&h)
-            .details
-            .expect("details")
-            .dialog
-            .expect("sheet")
-            .key
-            .expect("key field")
-            .text,
-        "sk-or-greendale"
-    );
-    h.app.page_disappeared(MainWindowSection::PostProcessing);
-
-    h.secrets.set(
-        onda_domain::cleanup::CleanupProvider::OpenRouter,
-        Err("Keychain read failed (OSStatus -25293).".to_owned()),
-    );
-    h.app.page_appeared(MainWindowSection::PostProcessing);
-    h.app.open_providers_dialog();
-    sleep(10).await;
-    let key = post_processing(&h)
-        .details
-        .expect("details")
-        .dialog
-        .expect("sheet")
-        .key
-        .expect("key field");
-    assert_eq!(key.text, "", "the earlier key is never shown again");
-    assert_eq!(key.revision, 2, "the field rebinds to the blank text");
-    assert!(key.error.is_some());
-    h.app.api_key_commit();
-    h.app.page_disappeared(MainWindowSection::PostProcessing);
-    sleep(10).await;
-    assert!(
-        h.secrets
-            .is_err(onda_domain::cleanup::CleanupProvider::OpenRouter),
-        "the stale key is never saved again"
-    );
-}
-
-#[tokio::test(start_paused = true)]
-async fn switching_provider_clears_the_key_field_before_the_new_load_completes() {
-    let h = Harness::with(|s| s.cleanup_enabled = true).await;
-    h.app.page_appeared(MainWindowSection::PostProcessing);
-    h.app.open_providers_dialog();
-    sleep(10).await;
-    let field = || {
-        post_processing(&h)
-            .details
-            .unwrap()
-            .dialog
-            .unwrap()
-            .key
-            .unwrap()
-    };
-    struct ReleaseOnDrop(Arc<common::Hold>);
-    impl Drop for ReleaseOnDrop {
-        fn drop(&mut self) {
-            self.0.release();
-        }
-    }
-    let old_revision = field().revision;
-    let hold = ReleaseOnDrop(h.secrets.hold_save());
-    h.app.api_key_edited("key-for-troy");
-    h.app
-        .select_dialog_provider(onda_domain::cleanup::CleanupProvider::DeepSeek);
-    eventually("new key field", || hold.0.started() && field().loading).await;
-    let pending = field();
-    assert!(pending.text.is_empty());
-    assert!(pending.revision > old_revision);
-
-    h.app
-        .select_dialog_provider(onda_domain::cleanup::CleanupProvider::OpenRouter);
-    h.app.close_providers_dialog();
-    eventually("closed provider sheet", || {
-        post_processing(&h).details.unwrap().dialog.is_none()
-    })
-    .await;
-    drop(hold);
-    sleep(10).await;
-    h.app.api_key_commit();
-    sleep(10).await;
-    assert_eq!(h.secrets.stored().as_deref(), Some("key-for-troy"));
-}
-
-#[tokio::test(start_paused = true)]
-async fn cln_25_a_reload_waits_for_the_save_in_flight() {
-    let h = Harness::with(|s| s.cleanup_enabled = true).await;
-    h.app.page_appeared(MainWindowSection::PostProcessing);
-    h.app.open_providers_dialog();
-    sleep(10).await;
-    let hold = h.secrets.hold_save();
-    h.app.api_key_edited("  sk-or-dean-pelton  ");
-    h.app.page_disappeared(MainWindowSection::PostProcessing);
-    common::eventually("the save", || hold.started()).await;
-
-    // a quick revisit: the load queues behind the save (the paused clock
-    // cannot advance while the save blocks, so poll in real time)
-    h.app.page_appeared(MainWindowSection::PostProcessing);
-    h.app.open_providers_dialog();
-    common::eventually("the revisit", || {
-        post_processing(&h)
-            .details
-            .and_then(|details| details.dialog)
-            .is_some_and(|dialog| dialog.key.is_some_and(|key| key.loading))
-    })
-    .await;
-    hold.release();
-    sleep(10).await;
-    let key = post_processing(&h)
-        .details
-        .expect("details")
-        .dialog
-        .expect("sheet")
-        .key
-        .expect("key field");
-    assert_eq!(key.text, "sk-or-dean-pelton", "never the older key");
-    assert!(!key.loading);
-    assert_eq!(h.secrets.stored().as_deref(), Some("sk-or-dean-pelton"));
-}
-
-#[tokio::test(start_paused = true)]
-async fn cln_24_a_save_shows_the_trimmed_value() {
-    let h = Harness::with(|s| s.cleanup_enabled = true).await;
-    h.app.page_appeared(MainWindowSection::PostProcessing);
-    h.app.open_providers_dialog();
-    sleep(10).await;
-    h.app.api_key_edited("  sk-or-annie  ");
-    h.app.api_key_commit();
-    sleep(10).await;
-    let key = post_processing(&h)
-        .details
-        .expect("details")
-        .dialog
-        .expect("sheet")
-        .key
-        .expect("key field");
-    assert_eq!(key.text, "sk-or-annie");
-    assert_eq!(key.revision, 2);
-}
-
-#[tokio::test(start_paused = true)]
-async fn cln_25_the_key_loads_only_while_the_sheet_shows() {
-    let h = Harness::new().await;
-    h.app.page_appeared(MainWindowSection::PostProcessing);
-    h.app.open_providers_dialog();
-    sleep(10).await;
-    assert!(post_processing(&h).details.is_none(), "cleanup is off");
-    assert_eq!(
-        h.count(|e| matches!(e, Event::ActivateApp)),
-        0,
-        "no sheet, no keychain read, nothing pulled forward"
-    );
-
-    // turning it on shows the page, not the key field
-    h.app.set_cleanup_enabled(true);
-    sleep(10).await;
-    let details = post_processing(&h).details.expect("details");
-    assert_eq!(details.dialog, None);
-    assert_eq!(h.count(|e| matches!(e, Event::ActivateApp)), 0);
-
-    // opening the sheet loads the key
-    h.app.open_providers_dialog();
-    sleep(10).await;
-    let key = post_processing(&h)
-        .details
-        .expect("details")
-        .dialog
-        .expect("sheet")
-        .key
-        .expect("key field");
-    assert_eq!(key.text, "sk-or-greendale");
-    assert_eq!(h.count(|e| matches!(e, Event::ActivateApp)), 1);
-
-    // "Done" saves what was typed and closes the sheet
-    h.app.api_key_edited("sk-or-shirley");
-    h.app.close_providers_dialog();
-    sleep(10).await;
-    assert_eq!(h.secrets.stored().as_deref(), Some("sk-or-shirley"));
-    assert_eq!(post_processing(&h).details.expect("details").dialog, None);
-
-    // every keychain call names the provider whose key it is
-    let openrouter = onda_domain::cleanup::CleanupProvider::OpenRouter;
-    assert_eq!(
-        *lock(&h.secrets.calls),
-        [("read", openrouter), ("save", openrouter)]
-    );
-
-    // turning cleanup off closes the sheet and abandons a load in flight
-    h.app.open_providers_dialog();
-    h.app.set_cleanup_enabled(false);
-    sleep(10).await;
-    assert_eq!(h.count(|e| matches!(e, Event::ActivateApp)), 1);
-
-    // leaving the page closes the sheet and saves
-    h.app.set_cleanup_enabled(true);
-    h.app.open_providers_dialog();
-    sleep(10).await;
-    h.app.api_key_edited("sk-or-pierce");
-    h.app.page_disappeared(MainWindowSection::PostProcessing);
-    sleep(10).await;
-    assert_eq!(h.secrets.stored().as_deref(), Some("sk-or-pierce"));
-    h.app.page_appeared(MainWindowSection::PostProcessing);
-    sleep(10).await;
-    assert_eq!(post_processing(&h).details.expect("details").dialog, None);
-}
-
-#[tokio::test(start_paused = true)]
-async fn unknown_provider_delivers_raw_until_a_model_is_chosen() {
-    let h = Harness::with(|s| {
-        s.cleanup_enabled = true;
-        s.cleanup_provider = None;
-    })
-    .await;
-    h.dictate().await;
-    h.app.page_appeared(MainWindowSection::PostProcessing);
-    h.app.test_cleanup();
-    sleep(10).await;
-    assert_eq!(h.typed(), ["hello world"]);
-    assert!(lock(&h.secrets.calls).is_empty());
-    assert_eq!(h.cleanup.calls(), 0);
-    let details = post_processing(&h).details.expect("enabled");
-    assert!(!details.test_button.enabled);
-    assert_eq!(details.model_name, "Choose a model");
-
-    let provider = onda_domain::cleanup::CleanupProvider::OpenRouter;
-    h.app.open_providers_dialog();
-    h.app
-        .select_cleanup_model(provider, provider.default_model().slug.as_ref());
-    sleep(10).await;
-    h.dictate().await;
-    assert_eq!(h.cleanup.calls(), 1);
-}
-
-#[tokio::test(start_paused = true)]
-async fn the_model_sheet_picks_the_model_in_one_click() {
-    use onda_domain::cleanup::{CleanupError, CleanupModel, CleanupProvider};
-
-    let openrouter = CleanupProvider::OpenRouter;
-    let in_use = |h: &Harness| {
-        let settings = lock(&h.settings.settings);
-        (
-            settings.cleanup_provider.expect("selected provider"),
-            settings.cleanup_model.slug.clone().into_owned(),
-        )
-    };
-    let sheet = |h: &Harness| {
-        post_processing(h)
-            .details
-            .expect("details")
-            .dialog
-            .expect("sheet")
-    };
-    let h = Harness::with(|s| s.cleanup_enabled = true).await;
-    *lock(&h.cleanup.listed) = Some(Err(CleanupError::Transport("offline".to_owned())));
-    h.app.page_appeared(MainWindowSection::PostProcessing);
-    h.app.open_providers_dialog();
-    sleep(10).await;
-    assert_eq!(
-        h.cleanup.list_calls.load(Ordering::SeqCst),
-        1,
-        "page and sheet share one listing"
-    );
-    let dialog = sheet(&h);
-    assert_eq!(
-        dialog.models_notice,
-        Some(ModelsNotice::Failed {
-            text: "Couldn't load OpenRouter models: OpenRouter request failed: offline".to_owned()
-        })
-    );
-    assert_eq!(
-        dialog.selected_model.as_deref(),
-        Some("~openai/gpt-luna-latest")
-    );
-
-    // refreshing replaces the error with the list
-    *lock(&h.cleanup.listed) = Some(Ok(vec![
-        CleanupModel::listed("openai/gpt-4o", "OpenAI: GPT-4o"),
-        CleanupModel::listed("x-ai/grok", "xAI: Grok"),
-    ]));
-    h.app.refresh_cleanup_models();
-    sleep(10).await;
-    let dialog = sheet(&h);
-    assert_eq!(dialog.models_notice, None);
-    let titles: Vec<&str> = dialog
-        .model_groups
-        .iter()
-        .map(|g| g.title.as_str())
-        .collect();
-    assert_eq!(titles, ["Recommended", "All models"]);
-
-    // clicking a listed model uses it at once
-    h.app.select_cleanup_model(openrouter, "openai/gpt-4o");
-    sleep(1).await;
-    assert_eq!(in_use(&h), (openrouter, "openai/gpt-4o".to_owned()));
-    assert_eq!(sheet(&h).selected_model.as_deref(), Some("openai/gpt-4o"));
-    let details = post_processing(&h).details.expect("details");
-    assert_eq!(details.provider_name, "OpenRouter");
-    assert_eq!(details.model_name, "OpenAI: GPT-4o");
-
-    // a typed ID is trimmed and used; a blank one is ignored
-    h.app
-        .select_cleanup_model(openrouter, "  greendale/human-being ");
-    h.app.select_cleanup_model(openrouter, "   ");
-    sleep(1).await;
-    assert_eq!(in_use(&h), (openrouter, "greendale/human-being".to_owned()));
-    let dialog = sheet(&h);
-    assert_eq!(dialog.model_groups[1].title, "Custom");
-    assert_eq!(
-        post_processing(&h).details.expect("details").model_name,
-        "greendale/human-being"
-    );
-
-    // "Done" closes the sheet; the choice stays
-    h.app.close_providers_dialog();
-    sleep(1).await;
-    assert_eq!(post_processing(&h).details.expect("details").dialog, None);
-    assert_eq!(in_use(&h), (openrouter, "greendale/human-being".to_owned()));
-
-    // the list is fetched once; showing the page again reuses it
-    h.app.page_disappeared(MainWindowSection::PostProcessing);
-    h.app.page_appeared(MainWindowSection::PostProcessing);
-    h.app.open_providers_dialog();
-    sleep(10).await;
-    assert_eq!(h.cleanup.list_calls.load(Ordering::SeqCst), 2);
-}
-
-#[tokio::test(start_paused = true)]
-async fn keyed_providers_list_models_only_with_their_key() {
-    use onda_domain::cleanup::{CleanupModel, CleanupProvider};
-
-    for provider in [CleanupProvider::Fireworks, CleanupProvider::DeepSeek] {
-        let sheet = |h: &Harness| {
-            post_processing(h)
-                .details
-                .expect("details")
-                .dialog
-                .expect("sheet")
-        };
-        let h = Harness::with(|s| {
-            s.cleanup_enabled = true;
-            s.cleanup_provider = Some(provider);
-            s.cleanup_model = provider.default_model().clone();
-        })
-        .await;
-        *lock(&h.cleanup.listed) = Some(Ok(vec![CleanupModel::listed(
-            "greendale-model",
-            "Greendale Model",
-        )]));
-
-        h.app.page_appeared(MainWindowSection::PostProcessing);
-        sleep(10).await;
-        let details = post_processing(&h).details.expect("details");
-        assert_eq!(details.provider_name, provider.display_name());
-        assert_eq!(details.model_name, provider.default_model().display_name);
-        assert!(lock(&h.secrets.calls).is_empty(), "no keychain read");
-        assert_eq!(h.cleanup.list_calls.load(Ordering::SeqCst), 0);
-
-        h.app.open_providers_dialog();
-        sleep(10).await;
-        assert_eq!(
-            *lock(&h.cleanup.list_requests),
-            [(provider, Some("sk-or-greendale".to_owned()))]
-        );
-        let dialog = sheet(&h);
-        assert_eq!(
-            dialog.key.map(|key| key.placeholder).as_deref(),
-            Some(format!("{} API key", provider.display_name()).as_str())
-        );
-        assert_eq!(
-            dialog.model_groups.last().map(|g| g.title.as_str()),
-            Some("All models")
-        );
-        assert!(
-            lock(&h.secrets.calls).iter().all(|(_, p)| *p == provider),
-            "every keychain call is for {provider:?}"
-        );
-
-        h.app.api_key_edited("sk-annie-edison");
-        h.app.api_key_commit();
-        sleep(10).await;
-        assert_eq!(
-            lock(&h.cleanup.list_requests).last(),
-            Some(&(provider, Some("sk-annie-edison".to_owned())))
-        );
-
-        h.app.api_key_edited("");
-        h.app.api_key_commit();
-        sleep(10).await;
-        assert_eq!(
-            sheet(&h).models_notice,
-            Some(ModelsNotice::NeedsKey {
-                text: format!(
-                    "Enter your {} API key to see its models.",
-                    provider.display_name()
-                )
-            })
-        );
-    }
-}
-
-#[tokio::test(start_paused = true)]
-async fn picking_another_providers_model_switches_the_provider() {
-    use onda_domain::cleanup::CleanupProvider;
-
-    let h = Harness::with(|s| s.cleanup_enabled = true).await;
-    h.app.page_appeared(MainWindowSection::PostProcessing);
-    h.app.open_providers_dialog();
-    sleep(10).await;
-    h.app.select_dialog_provider(CleanupProvider::Fireworks);
-    sleep(10).await;
-    let dialog = post_processing(&h)
-        .details
-        .expect("details")
-        .dialog
-        .expect("sheet");
-    assert_eq!(dialog.selected_provider, "fireworks");
-    assert_eq!(dialog.selected_model, None, "OpenRouter is still in use");
-    assert_eq!(dialog.in_use_provider, "OpenRouter");
-    assert_eq!(dialog.in_use_model, "GPT Luna (latest)");
-
-    h.app.select_cleanup_model(
-        CleanupProvider::Fireworks,
-        "accounts/fireworks/models/deepseek-v4p1-flash",
-    );
-    sleep(1).await;
-    let settings = lock(&h.settings.settings).clone();
-    assert_eq!(settings.cleanup_provider, Some(CleanupProvider::Fireworks));
-    assert_eq!(
-        settings.cleanup_model.slug,
-        "accounts/fireworks/models/deepseek-v4p1-flash"
-    );
-    let details = post_processing(&h).details.expect("details");
-    assert_eq!(details.provider_name, "Fireworks AI");
-    assert_eq!(details.model_name, "DeepSeek V4.1 Flash");
-}
-
-#[tokio::test(start_paused = true)]
-async fn apple_intelligence_shows_only_where_it_can_run() {
-    use onda_domain::cleanup::{CleanupProvider, OnDeviceStatus};
-
-    let apple = CleanupProvider::AppleIntelligence;
-    let sheet = |h: &Harness| {
-        post_processing(h)
-            .details
-            .expect("details")
-            .dialog
-            .expect("sheet")
-    };
-    let sidebar =
-        |h: &Harness| -> Vec<String> { sheet(h).providers.into_iter().map(|p| p.id).collect() };
-
-    // a Mac that cannot run it never lists it
-    let h = Harness::with(|s| s.cleanup_enabled = true).await;
-    h.app.page_appeared(MainWindowSection::PostProcessing);
-    h.app.open_providers_dialog();
-    sleep(10).await;
-    assert_eq!(
-        sidebar(&h),
-        ["local", "openrouter", "fireworks", "deepseek"]
-    );
-
-    // turned off: listed, with the way to turn it on, and no key field
-    *lock(&h.cleanup.on_device) = Some(OnDeviceStatus::NotEnabled);
-    h.app.select_dialog_provider(apple);
-    sleep(10).await;
-    assert_eq!(
-        sidebar(&h),
-        [
-            "local",
-            "openrouter",
-            "fireworks",
-            "deepseek",
-            "apple-intelligence"
-        ]
-    );
-    let dialog = sheet(&h);
-    assert_eq!(dialog.key, None);
-    assert_eq!(dialog.refresh_models, None);
-    assert_eq!(
-        dialog.status_message.as_deref(),
-        Some("Turn on Apple Intelligence in System Settings to use it for post-processing.")
-    );
-    assert_eq!(
-        h.cleanup.list_calls.load(Ordering::SeqCst),
-        1,
-        "only OpenRouter's"
-    );
-
-    // picking its model makes it the provider in use
-    h.app.select_cleanup_model(apple, "on-device");
-    sleep(1).await;
-    let details = post_processing(&h).details.expect("details");
-    assert_eq!(details.provider_name, "Apple Intelligence");
-    assert_eq!(details.model_name, "On-Device Model");
-    assert_eq!(sheet(&h).selected_model.as_deref(), Some("on-device"));
-
-    // the test says why it cannot run, and reads no key
-    h.app.close_providers_dialog();
-    let reads = lock(&h.secrets.calls).len();
-    h.app.test_cleanup();
-    sleep(10).await;
-    let error = post_processing(&h)
-        .details
-        .expect("details")
-        .test_error
-        .expect("an alert");
-    assert_eq!(
-        error.message,
-        "Turn on Apple Intelligence in System Settings to use it for post-processing."
-    );
-    assert_eq!(lock(&h.secrets.calls).len(), reads, "no keychain read");
-    assert_eq!(h.cleanup.calls(), 0);
-}
-
-#[tokio::test(start_paused = true)]
-async fn cln_25_quitting_saves_the_typed_key() {
-    let h = Harness::with(|s| s.cleanup_enabled = true).await;
-    h.app.page_appeared(MainWindowSection::PostProcessing);
-    h.app.open_providers_dialog();
-    sleep(10).await;
-    h.app.api_key_edited("sk-or-ben-chang");
-    let secrets = h.secrets.clone();
-    h.app.shutdown_async().await;
-    assert_eq!(secrets.stored().as_deref(), Some("sk-or-ben-chang"));
-}
-
-#[tokio::test(start_paused = true)]
 async fn his_10_his_16_retention_on_page_appear_refreshes_the_menu() {
     let h = Harness::new().await;
     *lock(&h.history.stored) = vec![
@@ -3927,117 +2945,8 @@ async fn his_28_recent_items_carry_the_time_and_known_app() {
 }
 
 #[tokio::test(start_paused = true)]
-async fn cln_25_rapid_revert_duplicate_save_and_error_retry() {
-    use onda_domain::cleanup::CleanupProvider;
-
+async fn cleanup_disabled_mid_session_skips_refining() {
     let h = Harness::with(|s| s.cleanup_enabled = true).await;
-    h.app.page_appeared(MainWindowSection::PostProcessing);
-    h.app.open_providers_dialog();
-    sleep(10).await;
-
-    let hold = h.secrets.hold_save();
-    h.app.api_key_edited("sk-temp-abed");
-    h.app.api_key_commit();
-    eventually("first save blocked", || hold.started()).await;
-
-    h.app.api_key_edited("sk-or-greendale");
-    h.app.api_key_commit();
-    h.app.api_key_commit();
-    hold.release();
-    sleep(10).await;
-
-    assert_eq!(h.secrets.stored().as_deref(), Some("sk-or-greendale"));
-    let saves: Vec<_> = lock(&h.secrets.calls)
-        .iter()
-        .filter(|(op, provider)| *op == "save" && *provider == CleanupProvider::OpenRouter)
-        .copied()
-        .collect();
-    assert_eq!(
-        saves.len(),
-        2,
-        "revert must save and duplicate commit must skip"
-    );
-
-    *lock(&h.secrets.fail_save) = Some("keychain write refused".to_owned());
-    h.app.api_key_edited("sk-retry-britta");
-    h.app.api_key_commit();
-    sleep(10).await;
-    let key = post_processing(&h)
-        .details
-        .expect("details")
-        .dialog
-        .expect("sheet")
-        .key
-        .expect("key field");
-    assert_eq!(key.error.as_deref(), Some("keychain write refused"));
-    assert_eq!(h.secrets.stored().as_deref(), Some("sk-or-greendale"));
-
-    h.app.api_key_commit();
-    sleep(10).await;
-    let key = post_processing(&h)
-        .details
-        .expect("details")
-        .dialog
-        .expect("sheet")
-        .key
-        .expect("key field");
-    assert_eq!(key.error, None);
-    assert_eq!(h.secrets.stored().as_deref(), Some("sk-retry-britta"));
-}
-
-#[tokio::test(start_paused = true)]
-async fn cln_25_switching_to_apple_intelligence_clears_key_field() {
-    use onda_domain::cleanup::{CleanupProvider, OnDeviceStatus};
-
-    let h = Harness::with(|s| s.cleanup_enabled = true).await;
-    *lock(&h.cleanup.on_device) = Some(OnDeviceStatus::Available);
-    h.app.page_appeared(MainWindowSection::PostProcessing);
-    h.app.open_providers_dialog();
-    sleep(10).await;
-
-    h.app.api_key_edited("sk-unfinished-troy");
-    h.app
-        .select_dialog_provider(CleanupProvider::AppleIntelligence);
-    sleep(10).await;
-    let dialog = post_processing(&h)
-        .details
-        .expect("details")
-        .dialog
-        .expect("sheet");
-    assert_eq!(dialog.key, None);
-
-    h.app.api_key_edited("sk-leak-pierce");
-    h.app.close_providers_dialog();
-    sleep(10).await;
-    assert_eq!(
-        h.secrets.stored_for(CleanupProvider::AppleIntelligence),
-        None
-    );
-    assert!(
-        !lock(&h.secrets.calls)
-            .iter()
-            .any(|(_, p)| *p == CleanupProvider::AppleIntelligence)
-    );
-    assert_eq!(h.secrets.stored().as_deref(), Some("sk-unfinished-troy"));
-
-    h.app.open_providers_dialog();
-    sleep(10).await;
-    h.app.select_dialog_provider(CleanupProvider::OpenRouter);
-    sleep(10).await;
-    let key = post_processing(&h)
-        .details
-        .expect("details")
-        .dialog
-        .expect("sheet")
-        .key
-        .expect("key field");
-    assert_eq!(key.text, "sk-unfinished-troy");
-}
-
-#[tokio::test(start_paused = true)]
-async fn cleanup_disabled_mid_session_skips_keychain_and_refining() {
-    let h = Harness::with(|s| s.cleanup_enabled = true).await;
-    lock(&h.secrets.calls).clear();
     h.cleanup.respond(vec![Ok("Hello world.".to_owned())]);
     h.press();
     sleep(500).await;
@@ -4048,10 +2957,6 @@ async fn cleanup_disabled_mid_session_skips_keychain_and_refining() {
     sleep(1_000).await;
 
     assert_eq!(h.typed(), ["hello world"]);
-    assert!(
-        lock(&h.secrets.calls).is_empty(),
-        "no keychain read when disabled"
-    );
     assert_eq!(h.cleanup.calls(), 0);
     assert!(!h.processing_labels().contains(&"Refining..."));
 }
@@ -4162,47 +3067,8 @@ async fn app_2_switching_back_to_resident_model_after_failed_download_restores_r
 }
 
 #[tokio::test(start_paused = true)]
-async fn app_4_shutdown_flushes_already_queued_api_key_save() {
+async fn app_6_disable_cancels_running_test() {
     let h = Harness::with(|s| s.cleanup_enabled = true).await;
-    h.app.page_appeared(MainWindowSection::PostProcessing);
-    h.app.open_providers_dialog();
-    sleep(10).await;
-
-    let hold = common::Hold::new();
-    *lock(&h.secrets.hold) = Some(hold.clone());
-    h.app.api_key_edited("sk-or-troy-barnes");
-    h.app.close_providers_dialog();
-    eventually("save queued and blocked", || hold.started()).await;
-
-    let shutdown = h.app.shutdown_async();
-    tokio::pin!(shutdown);
-    let wait_real_time = async {
-        for _ in 0..20 {
-            tokio::task::yield_now().await;
-            std::thread::sleep(std::time::Duration::from_millis(1));
-        }
-    };
-    tokio::select! {
-        _ = &mut shutdown => panic!("shutdown must wait for queued key_queue save"),
-        _ = wait_real_time => {}
-    }
-    hold.release();
-    shutdown.await;
-    assert_eq!(h.secrets.stored().as_deref(), Some("sk-or-troy-barnes"));
-}
-
-#[tokio::test(start_paused = true)]
-async fn app_5_and_app_6_dialog_close_clears_secret_and_disable_cancels_test() {
-    let h = Harness::with(|s| s.cleanup_enabled = true).await;
-    h.app.page_appeared(MainWindowSection::PostProcessing);
-    h.app.open_providers_dialog();
-    sleep(10).await;
-    h.app.close_providers_dialog();
-    h.app.api_key_edited("");
-    h.app.page_disappeared(MainWindowSection::PostProcessing);
-    sleep(10).await;
-    assert_eq!(h.secrets.stored().as_deref(), Some("sk-or-greendale"));
-
     h.app.page_appeared(MainWindowSection::PostProcessing);
     let hold = Arc::new(tokio::sync::Notify::new());
     *lock(&h.cleanup.hold) = Some(hold.clone());
@@ -4473,30 +3339,4 @@ async fn onb_6_macos_27_3_settings_guide_omits_drag_and_names_global_toggle() {
         .and_then(|g| g.step_guide.as_ref())
         .expect("General step guide");
     assert_eq!(general_step_guide, &step_guide);
-}
-
-#[tokio::test(start_paused = true)]
-async fn download_and_use_local_selects_local_over_active_cloud_provider() {
-    use onda_domain::cleanup::CleanupProvider;
-
-    let h = Harness::with(|s| {
-        s.cleanup_enabled = true;
-        s.cleanup_provider = Some(CleanupProvider::OpenRouter);
-        s.cleanup_model = CleanupProvider::OpenRouter.default_model().clone();
-    })
-    .await;
-    h.app.page_appeared(MainWindowSection::PostProcessing);
-    h.app.open_providers_dialog();
-    h.app.select_dialog_provider(CleanupProvider::Local);
-    h.app.download_local_model();
-    sleep(10).await;
-
-    let details = post_processing(&h).details.expect("details");
-    assert_eq!(details.provider_name, "Local Model");
-    assert_eq!(details.model_name, "Onda Cleanup 68M");
-    assert_eq!(details.prompt, None);
-    assert_eq!(
-        lock(&h.settings.settings).cleanup_provider,
-        Some(CleanupProvider::Local)
-    );
 }

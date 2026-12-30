@@ -101,7 +101,6 @@ assemble() {
   stamp_version "${contents}/Info.plist"
   printf 'APPL????' >"${contents}/PkgInfo"
   cp "${ROOT}/desktop/LICENSE-Blood.txt" "${contents}/Resources/"
-  cp "${ROOT}"/assets/providers/*.svg "${contents}/Resources/"
   compile_icon "${contents}/Resources"
   embed_frameworks
 }

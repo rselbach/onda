@@ -152,7 +152,7 @@ def main():
                 "vulkan-driver",
             ):
                 assert f"depend = {dependency}" in metadata, metadata
-            assert "optdepend = gnome-keyring\n" in metadata, metadata
+            assert "optdepend = libpulse\n" in metadata, metadata
             tar.extractall(work / "archlinux", filter="data")
         verify(work / "archlinux/usr", version, "pkg.tar.zst")
         assert (work / "archlinux/usr/share/licenses/onda/LICENSE").read_bytes() == (

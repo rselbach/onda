@@ -1,4 +1,4 @@
-//! Bounded desktop helpers. Transcript and credential data travel on stdin.
+//! Bounded desktop helpers. Transcript data travels on stdin.
 
 use std::io::{Read, Write};
 use std::os::unix::process::CommandExt;
@@ -31,20 +31,6 @@ pub fn run_for(
         output.status
     );
     Ok(output.stdout)
-}
-
-// secret-tool returns exit 1 with no diagnostic when no matching item exists.
-pub fn optional(program: &str, args: &[&str], input: &[u8]) -> anyhow::Result<Option<Vec<u8>>> {
-    let output = execute(program, args, input, Duration::from_secs(120), true)?;
-    if output.status.code() == Some(1) && output.stderr.is_empty() {
-        return Ok(None);
-    }
-    anyhow::ensure!(
-        output.status.success(),
-        "{program} failed ({}); check that the desktop keyring is available and unlocked",
-        output.status
-    );
-    Ok(Some(output.stdout))
 }
 
 // Clipboard owners fork and retain stdout; do not wait for their pipe to close.
@@ -218,22 +204,6 @@ pub(super) fn wayland_globals_match(
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn absent_secret_is_distinct_from_a_keyring_failure() {
-        assert!(optional("sh", &["-c", "exit 1"], &[]).unwrap().is_none());
-        let error = optional(
-            "sh",
-            &["-c", "echo 'Greendale keyring unavailable' >&2; exit 1"],
-            &[],
-        )
-        .unwrap_err();
-        assert!(error.to_string().contains("keyring"));
-        assert!(
-            !error.to_string().contains("Greendale"),
-            "helper diagnostics must not expose credential data"
-        );
-    }
 
     #[test]
     fn clipboard_owner_can_keep_running_after_its_launcher_exits() {

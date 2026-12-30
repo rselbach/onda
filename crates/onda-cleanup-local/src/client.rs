@@ -9,7 +9,7 @@ use std::process::Stdio;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
-use onda_domain::cleanup::{CleanupError, on_device_content};
+use onda_domain::cleanup::CleanupError;
 use tokio::io::{AsyncBufReadExt, AsyncReadExt, AsyncWriteExt, BufReader};
 use tokio::process::{Child, ChildStderr, ChildStdin, ChildStdout, Command};
 use tokio::sync::Mutex;
@@ -195,7 +195,7 @@ impl LocalCleanupClient {
         if response.ok {
             let text = response.text.ok_or(CleanupError::Malformed)?;
             tracing::info!(latency_ms, "local cleanup finished");
-            Ok(on_device_content(&text))
+            Ok(text.trim().to_owned())
         } else {
             let message = response
                 .error

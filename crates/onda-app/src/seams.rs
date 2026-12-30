@@ -1,6 +1,6 @@
 //! Core-side seams: things the core owns through portable crates (audio,
-//! models, history, cleanup HTTP, secrets, settings), abstracted so the
-//! session engine runs against fakes in tests and adapters in the app.
+//! models, history, local cleanup, settings), abstracted so the session
+//! engine runs against fakes in tests and adapters in the app.
 
 use std::future::Future;
 use std::path::PathBuf;
@@ -8,10 +8,7 @@ use std::pin::Pin;
 
 use jiff::Timestamp;
 use onda_asr::SpeechEngine;
-use onda_domain::cleanup::{
-    ApiKey, CleanupError, CleanupModel, CleanupPrompt, CleanupProvider, CleanupRequest,
-    LocalModelStatus, OnDeviceStatus,
-};
+use onda_domain::cleanup::{CleanupError, CleanupRequest, LocalModelStatus};
 use onda_domain::history::{HistoryEntry, NewEntry, RecentTranscript};
 use onda_domain::hotkey::Shortcut;
 use onda_domain::languages::LanguageSetting;
@@ -43,12 +40,6 @@ pub struct Settings {
     pub selected_model: ModelId,
     /// `postProcessingEnabled` (CLN-1).
     pub cleanup_enabled: bool,
-    /// `cleanupProvider`.
-    pub cleanup_provider: Option<CleanupProvider>,
-    /// The provider's model, resolved from its slug (CLN-21).
-    pub cleanup_model: CleanupModel,
-    /// `cleanupPrompt`: the system prompt every provider and model gets.
-    pub cleanup_prompt: CleanupPrompt,
     /// `replacementEntries` (REP-7).
     pub replacement_rules: Vec<ReplacementRule>,
     /// Save transcripts (HIS-1).
@@ -116,10 +107,6 @@ pub enum SettingChange {
     ReplacementRules(Vec<ReplacementRule>),
     /// `postProcessingEnabled`.
     CleanupEnabled(bool),
-    /// The provider and model selected together.
-    CleanupModel(CleanupProvider, CleanupModel),
-    /// `cleanupPrompt`; the default removes the stored override.
-    CleanupPrompt(CleanupPrompt),
     /// Both onboarding flags in one write (SET-4).
     Onboarding(OnboardingFlags),
     /// `lastModelMigrationNoticeKey`.
@@ -155,32 +142,12 @@ pub trait SettingsSource: Send + Sync {
     fn reset_invalid_language(&self) -> Option<UserMessage>;
 }
 
-/// Each provider's API key in the OS credential store (CLN-2, CLN-23).
-/// Providers never share a key.
-pub trait SecretSource: Send + Sync {
-    /// `provider`'s stored key, `Ok(None)` when none is stored. Read once
-    /// per dictation. An `Err` is logged and treated as no key; its text is
-    /// the inline CLN-24 message ("Keychain read failed (OSStatus N).").
-    fn api_key(&self, provider: CleanupProvider) -> Result<Option<String>, String>;
-
-    /// Saves what the user typed as `provider`'s key: trimmed, and blank
-    /// deletes the stored key (CLN-24). The error text is the inline CLN-24
-    /// message.
-    fn save_api_key(&self, provider: CleanupProvider, value: &str) -> Result<(), String>;
-}
-
-/// Sends one cleanup request (`onda-cleanup` in the app).
+/// Runs local transcript post-processing (`onda-cleanup-local` in the app).
 ///
-/// The transport posts `request` with its headers and JSON body, enforces
-/// [`REQUEST_TIMEOUT`](onda_domain::cleanup::REQUEST_TIMEOUT), and returns
-/// [`parse_response`](onda_domain::cleanup::parse_response)'s result.
-/// Dropping the future cancels the request (CLN-9).
+/// Dropping the future cancels the request.
 pub trait CleanupTransport: Send + Sync {
-    /// Sends `request`.
+    /// Refines `request` using Onda's local cleanup model.
     fn send(&self, request: CleanupRequest) -> BoxFuture<'static, Result<String, CleanupError>>;
-
-    /// Whether Apple Intelligence's on-device model can run now; read fresh.
-    fn on_device_status(&self) -> OnDeviceStatus;
 
     /// Availability of Onda's downloadable local cleanup model; read fresh.
     fn local_model_status(&self) -> LocalModelStatus {
@@ -197,14 +164,6 @@ pub trait CleanupTransport: Send + Sync {
     fn delete_local_model(&self) -> Result<(), String> {
         Err("Local cleanup model is not supported.".to_owned())
     }
-
-    /// The models `provider` lists. `key` is the provider's stored key,
-    /// read only for providers that list with it.
-    fn list_models(
-        &self,
-        provider: CleanupProvider,
-        key: Option<ApiKey>,
-    ) -> BoxFuture<'static, Result<Vec<CleanupModel>, CleanupError>>;
 }
 
 /// Which saved history policy a pruning request is allowed to apply.

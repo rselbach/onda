@@ -3,8 +3,8 @@
 Onda uses the same Blood desktop and dictation engine on Linux and macOS.
 The Linux host handles portals, the tray, clipboard preservation, and
 autostart. The Blood renderer needs a Vulkan driver and draws the main window,
-setup wizard, floating recording/download overlay, inline multiline prompt
-editor, masked API key entry, shortcut recorder, and alert dialog.
+setup wizard, floating recording/download overlay, shortcut recorder, and alert
+dialog.
 
 Blood 0.0.26 still keeps Linux AT-SPI disabled (`UI_LINUX_A11Y_ENABLED = 0`),
 so screen-reader accessibility trees are not yet published on Linux. The GTK4
@@ -114,7 +114,7 @@ sudo dnf install rust cargo rustfmt clippy gcc-c++ cmake clang clang-devel pkgco
   curl git gzip tar unzip libxcb-devel dbus-devel mesa-vulkan-drivers \
   glib2-devel freetype-devel harfbuzz-devel fontconfig-devel alsa-lib-devel \
   openssl-devel libX11-devel libXtst-devel libxkbcommon-devel wayland-devel \
-  wl-clipboard wtype xclip xdotool libsecret
+  wl-clipboard wtype xclip xdotool
 scripts/setup-linux-renderer.sh
 scripts/build-linux.sh release
 scripts/install-linux.sh
@@ -162,24 +162,11 @@ stream them.
 
 ## Post-processing
 
-Open **Post-processing** and enable **Post-process transcripts**. Click **Model**
-to choose OpenRouter or Fireworks, enter the provider's API key, and select a
-model. Search the catalog or enter a model ID directly. Click **Done**, then
-**Test with Sample Text** to check the configuration before dictating.
-
-Post-processing sends the transcript to the selected cloud provider. API keys
-are stored in the desktop's Secret Service keyring through `secret-tool`
-(Fedora's `libsecret` package), rather than in Onda's settings file. A compatible
-keyring, such as GNOME Keyring, must be available and unlocked. Keys save when
-you leave the field, switch providers, or close the chooser. The chooser also
-states where each provider sends your transcript, links to the provider's page
-for creating a key, and names the model in use.
-
-Click the row under **Prompt** to read or replace the instructions Onda sends
-with each transcript. One prompt serves every provider and model. Edit the text
-and click **Save**. Click **Cancel** or press Escape to discard your changes.
-**Restore Default** puts Onda's own prompt back in the editor, and **Save** then
-removes your custom prompt. Onda does not accept a blank prompt.
+Open **Post-processing** and enable **Post-process transcripts**. Turning it on
+automatically downloads Onda's built-in `Onda Cleanup 68M` model (English only,
+~41 MB). Once downloaded, click **Test with Sample Text** to check cleanup
+before dictating. Everything runs locally on your computer; transcripts never
+leave the machine, and no API key or cloud account is used.
 
 ## Desktop integration
 
@@ -309,8 +296,7 @@ Control commands require a running Onda. Start/stop are idempotent. On desktops
 without a shortcut portal, bind `onda --toggle` in keyboard settings. A desktop
 with separate press/release commands can bind `--start` and `--stop`.
 
-`ONDA_DATA_DIR` selects scratch data, a separate application instance, and a
-separate keyring namespace:
+`ONDA_DATA_DIR` selects scratch data and a separate application instance:
 
 ```sh
 ONDA_DATA_DIR=/tmp/onda-demo target/debug/onda
@@ -321,8 +307,8 @@ Normal data lives in `${XDG_DATA_HOME:-~/.local/share}/onda`. No system-wide
 daemon, input-device permissions, or privileged input injection is required.
 Updates are installed through release packages or by rebuilding. The sidebar
 groups Getting Started, General, Hotkey, Speech, Post-Processing, Replacements,
-History, and About. All windows use the shared Blood desktop UI. Apple
-Intelligence and macOS-specific permissions and update controls are unavailable.
+History, and About. All windows use the shared Blood desktop UI. macOS-specific
+permissions and update controls are unavailable.
 
 **Getting Started** lists what is left to set up, with a button for each open
 step, and **Run Setup Again** reopens the first-run wizard. Click the **Try

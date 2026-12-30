@@ -1,5 +1,4 @@
-//! Minimal safe wrappers over the two Swift `@_cdecl` bridges
-//! (`Speech` and `FoundationModels`).
+//! Minimal safe wrapper over the Swift `@_cdecl` bridge (`Speech`).
 
 use std::collections::HashMap;
 use std::ffi::{CStr, CString, c_char, c_void};
@@ -7,20 +6,13 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Mutex, OnceLock, PoisonError, mpsc};
 use std::thread;
 
-use onda_app::ports::{OnDeviceModel, SystemSpeech, SystemSpeechError};
-use onda_domain::cleanup::OnDeviceStatus;
+use onda_app::ports::{SystemSpeech, SystemSpeechError};
 use onda_domain::models::SystemSpeechInfo;
 
 type ProgressCallback = extern "C" fn(*mut c_void, f64);
 
 unsafe extern "C" {
     fn onda_swift_free_string(ptr: *mut c_char);
-    fn onda_on_device_availability() -> i32;
-    fn onda_on_device_respond(
-        instructions: *const c_char,
-        prompt: *const c_char,
-        out_err: *mut *mut c_char,
-    ) -> *mut c_char;
     fn onda_system_speech_current_locale() -> *mut c_char;
     fn onda_system_speech_prepare(
         locale: *const c_char,
@@ -60,33 +52,6 @@ impl Drop for SwiftString {
             // SAFETY: Allocated by Swift `strdup`, freed once by `onda_swift_free_string`.
             unsafe { onda_swift_free_string(self.0) };
         }
-    }
-}
-
-/// Apple Intelligence on-device cleanup model.
-pub struct OnDeviceCleanup;
-
-impl OnDeviceModel for OnDeviceCleanup {
-    fn status(&self) -> OnDeviceStatus {
-        match unsafe { onda_on_device_availability() } {
-            0 => OnDeviceStatus::Available,
-            2 => OnDeviceStatus::NotEnabled,
-            3 => OnDeviceStatus::NotReady,
-            _ => OnDeviceStatus::DeviceNotEligible,
-        }
-    }
-
-    fn respond(&self, instructions: &str, prompt: &str) -> Result<String, String> {
-        let instructions = CString::new(instructions).map_err(|e| e.to_string())?;
-        let prompt = CString::new(prompt).map_err(|e| e.to_string())?;
-        let mut err_ptr: *mut c_char = std::ptr::null_mut();
-        let text_ptr =
-            unsafe { onda_on_device_respond(instructions.as_ptr(), prompt.as_ptr(), &mut err_ptr) };
-        let err = SwiftString(err_ptr).into_string();
-        if let Some(text) = SwiftString(text_ptr).into_string() {
-            return Ok(text);
-        }
-        Err(err.unwrap_or_else(|| "the on-device model finished without a result".to_owned()))
     }
 }
 

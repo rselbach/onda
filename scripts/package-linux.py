@@ -171,7 +171,6 @@ def dependencies(binary, desktop, renderer, helper):
         "libwayland-client0",
         "libxkbcommon0",
         "libdbus-1-3",
-        "libsecret-tools",
         "libxcb-randr0",
         "libvulkan1",
     ]
@@ -179,7 +178,6 @@ def dependencies(binary, desktop, renderer, helper):
         f"glibc >= {glibc}",
         f"glib2 >= {versions['glib-2.0']}",
         f"alsa-lib >= {versions['alsa']}",
-        "libsecret",
         "vulkan-loader",
     ]
     archlinux = common + [
@@ -191,7 +189,6 @@ def dependencies(binary, desktop, renderer, helper):
         "harfbuzz",
         "freetype2",
         "dbus",
-        "libsecret",
         "libx11",
         "libxtst",
         "libxkbcommon",
@@ -269,15 +266,15 @@ def package(version, arch, stage, destination, target):
         "overrides": {
             "deb": {
                 "depends": deb,
-                "recommends": ["gnome-keyring", "pulseaudio-utils"],
+                "recommends": ["pulseaudio-utils"],
             },
             "rpm": {
                 "depends": rpm,
-                "recommends": ["gnome-keyring", "pulseaudio-utils"],
+                "recommends": ["pulseaudio-utils"],
             },
             "archlinux": {
                 "depends": archlinux,
-                "recommends": ["gnome-keyring", "libpulse"],
+                "recommends": ["libpulse"],
             },
         },
         "archlinux": {"packager": "Roberto Selbach <rselbach@rselbach.com>"},

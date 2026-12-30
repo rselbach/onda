@@ -7,7 +7,6 @@ use std::os::unix::fs::OpenOptionsExt;
 use std::path::{Path, PathBuf};
 use std::sync::{Mutex, MutexGuard, PoisonError};
 
-use onda_domain::cleanup::{CleanupModel, CleanupPrompt, CleanupProvider};
 use onda_domain::hotkey::Shortcut;
 use onda_domain::language_menu::encode_recent;
 use onda_domain::languages::{
@@ -170,28 +169,6 @@ impl SettingsRead<'_> {
         self.0.preferences.cleanup
     }
 
-    /// Configured cleanup provider, if readable.
-    pub fn cleanup_provider(&self) -> Option<CleanupProvider> {
-        self.0.preferences.provider()
-    }
-
-    /// The resolved cleanup model for `provider`.
-    pub fn cleanup_model(&self, provider: CleanupProvider) -> CleanupModel {
-        let stored = model_key(provider).and_then(|key| self.string(key));
-        provider.resolve_model(stored.as_deref())
-    }
-
-    /// The cleanup prompt in use.
-    pub fn cleanup_prompt(&self) -> CleanupPrompt {
-        let Some(text) = self.string(Key::CleanupPrompt) else {
-            return CleanupPrompt::default();
-        };
-        CleanupPrompt::from_text(&text).unwrap_or_else(|_blank| {
-            tracing::warn!(key = %Key::CleanupPrompt, "blank prompt; using the default");
-            CleanupPrompt::default()
-        })
-    }
-
     /// `onboardingCompleted`.
     pub fn onboarding_completed(&self) -> bool {
         self.0.preferences.completed
@@ -262,7 +239,6 @@ impl CachedSettings {
             Key::OutputMode,
             Key::HotkeyActivationMode,
             Key::HistoryRetention,
-            Key::CleanupProvider,
         ] {
             if let Some(value) = values.get(key.as_str()) {
                 let scalar = match value {
@@ -377,24 +353,16 @@ impl Settings {
     }
 
     /// Rewrites stale enum-like values to their canonical form at launch
-    /// (SET-3): `outputMode`, `hotkeyActivationMode`, `historyRetention`,
-    /// `openRouterModel`, `fireworksModel`, and `deepseekModel` (replaced slugs
-    /// map to their successor, blank ones to the default; CLN-21). Unset keys
-    /// stay unset. Idempotent: returns the keys it rewrote, empty once
-    /// everything is canonical.
+    /// (SET-3): `outputMode`, `hotkeyActivationMode`, and `historyRetention`.
+    /// Unset keys stay unset. Idempotent: returns the keys it rewrote, empty
+    /// once everything is canonical.
     pub fn canonicalize(&self) -> Result<Vec<Key>, SettingsError> {
         self.apply(|| {
             self.read(|s| {
-                let openrouter = s.cleanup_model(CleanupProvider::OpenRouter);
-                let fireworks = s.cleanup_model(CleanupProvider::Fireworks);
-                let deepseek = s.cleanup_model(CleanupProvider::DeepSeek);
                 let canonical = [
                     (Key::OutputMode, s.output_mode().as_setting()),
                     (Key::HotkeyActivationMode, s.activation_mode().as_setting()),
                     (Key::HistoryRetention, s.history_retention().as_setting()),
-                    (Key::OpenRouterModel, openrouter.slug.as_ref()),
-                    (Key::FireworksModel, fireworks.slug.as_ref()),
-                    (Key::DeepSeekModel, deepseek.slug.as_ref()),
                 ];
                 canonical
                     .into_iter()
@@ -604,42 +572,16 @@ impl Settings {
         self.read(|s| s.post_processing_enabled())
     }
 
-    /// Stores `postProcessingEnabled`. On a fresh install with no saved
-    /// provider or post-processing preference yet, pins `cleanupProvider` to
-    /// `local` so the first write of either value keeps the default Local
-    /// provider.
+    /// Stores `postProcessingEnabled`.
     pub fn set_post_processing_enabled(&self, enabled: bool) -> Result<(), SettingsError> {
-        self.apply(|| {
-            let mut updates = Vec::new();
-            let fresh = self.read(|s| {
-                s.raw(Key::CleanupProvider).is_none() && s.raw(Key::PostProcessingEnabled).is_none()
-            });
-            if fresh {
-                updates.push((
-                    Key::CleanupProvider,
-                    Some(Value::from(CleanupProvider::Local.id())),
-                ));
-            }
-            updates.push((Key::PostProcessingEnabled, Some(Value::from(enabled))));
-            updates
-        })
-        .map(drop)
-    }
-
-    /// An unset provider uses the default. An unreadable selection authorizes no provider.
-    pub fn cleanup_provider(&self) -> Option<CleanupProvider> {
-        self.read(|s| s.cleanup_provider())
+        self.put(Key::PostProcessingEnabled, Value::from(enabled))
     }
 
     /// Runs `handoff` under a shared file lock if the on-disk settings still
-    /// enable cleanup for `provider`. Returns `None` if the lock is busy,
-    /// settings are unreadable, or the provider is not enabled.
+    /// enable post-processing. Returns `None` if the lock is busy, settings
+    /// are unreadable, or post-processing is disabled.
     /// Run this off the async executor. The handoff must not wait or do I/O.
-    pub fn with_cleanup_admission<T>(
-        &self,
-        provider: CleanupProvider,
-        handoff: impl FnOnce() -> T,
-    ) -> Option<T> {
+    pub fn with_cleanup_admission<T>(&self, handoff: impl FnOnce() -> T) -> Option<T> {
         let file = match open_lock_file(&self.path) {
             Ok(file) => file,
             Err(error) if error.kind() == io::ErrorKind::NotFound => return None,
@@ -657,63 +599,7 @@ impl Settings {
             }
         }
         let stored = Self::open(&self.path);
-        (stored.post_processing_enabled() && stored.cleanup_provider() == Some(provider))
-            .then(handoff)
-    }
-
-    /// Stores `cleanupProvider`.
-    pub fn set_cleanup_provider(&self, provider: CleanupProvider) -> Result<(), SettingsError> {
-        self.put(Key::CleanupProvider, Value::from(provider.id()))
-    }
-
-    /// The model `provider` actually uses (CLN-21): replaced slugs map to
-    /// their successor, blank or corrupt values to the default, and any
-    /// other slug is kept.
-    pub fn cleanup_model(&self, provider: CleanupProvider) -> CleanupModel {
-        self.read(|s| s.cleanup_model(provider))
-    }
-
-    /// Stores `provider`'s model slug; a provider with one fixed model
-    /// stores nothing.
-    pub fn set_cleanup_model(
-        &self,
-        provider: CleanupProvider,
-        model: &CleanupModel,
-    ) -> Result<(), SettingsError> {
-        let Some(key) = model_key(provider) else {
-            return Ok(());
-        };
-        self.put(key, Value::from(model.slug.as_ref()))
-    }
-
-    /// Selects the provider and model together so a failed write activates neither.
-    pub fn select_cleanup_model(
-        &self,
-        provider: CleanupProvider,
-        model: &CleanupModel,
-    ) -> Result<(), SettingsError> {
-        self.apply(|| {
-            let mut changes = vec![(Key::CleanupProvider, Some(Value::from(provider.id())))];
-            if let Some(key) = model_key(provider) {
-                changes.push((key, Some(Value::from(model.slug.as_ref()))));
-            }
-            changes
-        })
-        .map(drop)
-    }
-
-    /// The cleanup prompt in use, for every provider and model: the stored
-    /// `cleanupPrompt`, or Onda's default when it is unset, blank, or
-    /// corrupt.
-    pub fn cleanup_prompt(&self) -> CleanupPrompt {
-        self.read(|s| s.cleanup_prompt())
-    }
-
-    /// Stores a custom prompt as `cleanupPrompt`. The default removes the
-    /// key, so a later version's default is adopted.
-    pub fn set_cleanup_prompt(&self, prompt: &CleanupPrompt) -> Result<(), SettingsError> {
-        let value = prompt.custom().map(Value::from);
-        self.apply(|| vec![(Key::CleanupPrompt, value)]).map(drop)
+        stored.post_processing_enabled().then(handoff)
     }
 
     /// `onboardingCompleted`. Default false.
@@ -841,7 +727,6 @@ impl Settings {
                         Key::HistoryRetention,
                         Value::from(HistoryRetention::Forever.as_setting()),
                     ),
-                    (Key::CleanupProvider, Value::Null),
                 ] {
                     if let serde_json::map::Entry::Vacant(entry) = next.entry(key.as_str()) {
                         entry.insert(fallback);
@@ -861,15 +746,6 @@ impl Settings {
             changed.iter().copied().for_each(observer);
         }
         Ok(changed)
-    }
-}
-
-fn model_key(provider: CleanupProvider) -> Option<Key> {
-    match provider {
-        CleanupProvider::Local | CleanupProvider::AppleIntelligence => None,
-        CleanupProvider::OpenRouter => Some(Key::OpenRouterModel),
-        CleanupProvider::Fireworks => Some(Key::FireworksModel),
-        CleanupProvider::DeepSeek => Some(Key::DeepSeekModel),
     }
 }
 

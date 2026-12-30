@@ -9,7 +9,7 @@
 
 #![allow(dead_code)]
 
-use std::collections::{HashMap, VecDeque};
+use std::collections::VecDeque;
 use std::f32::consts::TAU;
 use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
 use std::sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError};
@@ -25,17 +25,14 @@ use onda_app::ports::{
 };
 use onda_app::seams::{
     AudioSource, BoxFuture, CaptureInfo, CleanupTransport, DownloadUpdate, DownloadUpdateKind,
-    HistorySink, InputDeviceInfo, ModelStore, RetentionRequest, SecretSource, SettingChange,
-    Settings, SettingsSource,
+    HistorySink, InputDeviceInfo, ModelStore, RetentionRequest, SettingChange, Settings,
+    SettingsSource,
 };
 use onda_app::system_speech::SystemSpeechEngine;
 use onda_app::views::UpdaterState;
 use onda_app::{App, Event, EventSink, HotkeyEvent, Ports};
 use onda_asr::{AsrError, LoadProgress, SpeechEngine};
-use onda_domain::cleanup::{
-    ApiKey, CleanupError, CleanupModel, CleanupPrompt, CleanupProvider, CleanupRequest,
-    ModelListing, OnDeviceStatus, default_model,
-};
+use onda_domain::cleanup::{CleanupError, CleanupRequest, LocalModelStatus};
 use onda_domain::history::{HistoryEntry, NewEntry, RecentTranscript, plan_retention};
 use onda_domain::hotkey::{GlobeKeyAction, HotkeyView, KeyNames, ModifierSet, Shortcut};
 use onda_domain::language_menu::recent_languages;
@@ -929,52 +926,39 @@ impl HistorySink for FakeHistory {
     }
 }
 
-#[derive(Default)]
 pub struct FakeCleanup {
     pub results: Mutex<VecDeque<Result<String, CleanupError>>>,
-    pub requests: Mutex<Vec<serde_json::Value>>,
+    pub requests: Mutex<Vec<CleanupRequest>>,
     pub hold: Mutex<Option<Arc<tokio::sync::Notify>>>,
     pub started: AtomicU64,
-    /// What `list_models` answers; an empty list by default.
-    pub listed: Mutex<Option<Result<Vec<CleanupModel>, CleanupError>>>,
-    pub list_calls: AtomicU64,
-    /// The provider and key of every listing, in order.
-    pub list_requests: Mutex<Vec<(CleanupProvider, Option<String>)>>,
-    /// What `on_device_status` reports; not eligible by default.
-    pub on_device: Mutex<Option<OnDeviceStatus>>,
+    /// What `local_model_status` reports; `Ready` by default so cleanup tests
+    /// can dictate without staging a download first.
+    pub local_status: Mutex<LocalModelStatus>,
+    pub download_starts: AtomicU64,
+    pub download_cancels: AtomicU64,
+    pub delete_calls: AtomicU64,
+    pub delete_error: Mutex<Option<String>>,
+}
+
+impl Default for FakeCleanup {
+    fn default() -> Self {
+        Self {
+            results: Mutex::default(),
+            requests: Mutex::default(),
+            hold: Mutex::default(),
+            started: AtomicU64::default(),
+            local_status: Mutex::new(LocalModelStatus::Ready),
+            download_starts: AtomicU64::default(),
+            download_cancels: AtomicU64::default(),
+            delete_calls: AtomicU64::default(),
+            delete_error: Mutex::default(),
+        }
+    }
 }
 
 impl FakeCleanup {
     pub fn respond(&self, results: Vec<Result<String, CleanupError>>) {
         *lock(&self.results) = results.into();
-    }
-
-    /// The user message of each request.
-    pub fn user_messages(&self) -> Vec<String> {
-        lock(&self.requests)
-            .iter()
-            .map(|body| {
-                body["messages"][1]["content"]
-                    .as_str()
-                    .unwrap_or("")
-                    .to_owned()
-            })
-            .collect()
-    }
-
-    /// The system instructions of each request, as its provider carries
-    /// them.
-    pub fn instructions(&self) -> Vec<String> {
-        lock(&self.requests)
-            .iter()
-            .map(|body| {
-                body["messages"][0]["content"]
-                    .as_str()
-                    .or(body["instructions"].as_str())
-                    .unwrap_or("")
-                    .to_owned()
-            })
-            .collect()
     }
 
     pub fn calls(&self) -> usize {
@@ -983,21 +967,12 @@ impl FakeCleanup {
 }
 
 impl CleanupTransport for FakeCleanup {
-    fn on_device_status(&self) -> OnDeviceStatus {
-        lock(&self.on_device).unwrap_or(OnDeviceStatus::DeviceNotEligible)
-    }
-
     fn send(&self, request: CleanupRequest) -> BoxFuture<'static, Result<String, CleanupError>> {
-        let body = match &request {
-            CleanupRequest::Http(http) => serde_json::to_value(&http.body).unwrap_or_default(),
-            CleanupRequest::OnDevice(prompt) => serde_json::to_value(prompt).unwrap_or_default(),
-            CleanupRequest::Local(prompt) => serde_json::to_value(prompt).unwrap_or_default(),
-        };
-        lock(&self.requests).push(body);
+        lock(&self.requests).push(request);
         self.started.fetch_add(1, Ordering::SeqCst);
         let result = lock(&self.results)
             .pop_front()
-            .unwrap_or(Err(CleanupError::Empty));
+            .unwrap_or(Err(CleanupError::Malformed));
         let hold = lock(&self.hold).clone();
         Box::pin(async move {
             if let Some(hold) = hold {
@@ -1007,91 +982,25 @@ impl CleanupTransport for FakeCleanup {
         })
     }
 
-    fn list_models(
-        &self,
-        provider: CleanupProvider,
-        key: Option<ApiKey>,
-    ) -> BoxFuture<'static, Result<Vec<CleanupModel>, CleanupError>> {
-        self.list_calls.fetch_add(1, Ordering::SeqCst);
-        let key = key.map(|key| key.expose().to_owned());
-        let missing = provider.model_listing() == ModelListing::WithKey && key.is_none();
-        lock(&self.list_requests).push((provider, key));
-        let result = match missing {
-            true => Err(CleanupError::MissingKey),
-            false => lock(&self.listed).clone().unwrap_or(Ok(Vec::new())),
-        };
-        Box::pin(async move { result })
-    }
-}
-
-/// Per-provider cleanup API keys, a hold the next save waits on before
-/// writing, and the provider of every read and save, in order.
-pub struct FakeSecrets {
-    pub keys: Mutex<HashMap<CleanupProvider, Result<Option<String>, String>>>,
-    pub hold: Mutex<Option<Arc<Hold>>>,
-    pub calls: Mutex<Vec<(&'static str, CleanupProvider)>>,
-    pub fail_save: Mutex<Option<String>>,
-}
-
-impl FakeSecrets {
-    pub fn seeded(initial: &str) -> Self {
-        let mut keys = HashMap::new();
-        for provider in CleanupProvider::ALL {
-            if provider.uses_key() {
-                keys.insert(provider, Ok(Some(initial.to_owned())));
-            }
-        }
-        Self {
-            keys: Mutex::new(keys),
-            hold: Mutex::default(),
-            calls: Mutex::default(),
-            fail_save: Mutex::default(),
-        }
+    fn local_model_status(&self) -> LocalModelStatus {
+        *lock(&self.local_status)
     }
 
-    pub fn set(&self, provider: CleanupProvider, value: Result<Option<String>, String>) {
-        lock(&self.keys).insert(provider, value);
+    fn start_local_model_download(&self) {
+        self.download_starts.fetch_add(1, Ordering::SeqCst);
+        *lock(&self.local_status) = LocalModelStatus::Downloading;
     }
 
-    pub fn is_err(&self, provider: CleanupProvider) -> bool {
-        lock(&self.keys).get(&provider).is_some_and(Result::is_err)
+    fn cancel_local_model_download(&self) {
+        self.download_cancels.fetch_add(1, Ordering::SeqCst);
     }
 
-    pub fn stored(&self) -> Option<String> {
-        self.stored_for(CleanupProvider::OpenRouter)
-    }
-
-    pub fn stored_for(&self, provider: CleanupProvider) -> Option<String> {
-        lock(&self.keys)
-            .get(&provider)
-            .and_then(|entry| entry.as_ref().ok()?.clone())
-    }
-
-    /// Makes the next save wait until the returned hold is released.
-    pub fn hold_save(&self) -> Arc<Hold> {
-        let hold = Hold::new();
-        *lock(&self.hold) = Some(hold.clone());
-        hold
-    }
-}
-
-impl SecretSource for FakeSecrets {
-    fn api_key(&self, provider: CleanupProvider) -> Result<Option<String>, String> {
-        lock(&self.calls).push(("read", provider));
-        lock(&self.keys).get(&provider).cloned().unwrap_or(Ok(None))
-    }
-
-    fn save_api_key(&self, provider: CleanupProvider, value: &str) -> Result<(), String> {
-        lock(&self.calls).push(("save", provider));
-        let hold = lock(&self.hold).take();
-        if let Some(hold) = hold {
-            hold.wait();
-        }
-        if let Some(error) = lock(&self.fail_save).take() {
+    fn delete_local_model(&self) -> Result<(), String> {
+        self.delete_calls.fetch_add(1, Ordering::SeqCst);
+        if let Some(error) = lock(&self.delete_error).clone() {
             return Err(error);
         }
-        let value = value.trim();
-        lock(&self.keys).insert(provider, Ok((!value.is_empty()).then(|| value.to_owned())));
+        *lock(&self.local_status) = LocalModelStatus::NotDownloaded;
         Ok(())
     }
 }
@@ -1110,7 +1019,6 @@ impl SettingsSource for FakeSettings {
         let (handoff, admitted) = oneshot::channel();
         if let Ok(settings) = self.settings.try_lock()
             && settings.cleanup_enabled
-            && settings.cleanup_provider == Some(request.provider())
         {
             let _ = handoff.send(request);
         }
@@ -1157,11 +1065,6 @@ impl SettingsSource for FakeSettings {
             SettingChange::HistoryRetention(retention) => s.history_retention = retention,
             SettingChange::ReplacementRules(rules) => s.replacement_rules = rules,
             SettingChange::CleanupEnabled(on) => s.cleanup_enabled = on,
-            SettingChange::CleanupModel(provider, model) => {
-                s.cleanup_provider = Some(provider);
-                s.cleanup_model = model;
-            }
-            SettingChange::CleanupPrompt(prompt) => s.cleanup_prompt = prompt,
             SettingChange::Onboarding(flags) => s.onboarding = flags,
             SettingChange::LastNoticeKey(key) => s.last_notice_key = key,
             SettingChange::DeclinedNoticeKey(key) => s.declined_notice_key = key,
@@ -1195,9 +1098,6 @@ pub fn default_settings() -> Settings {
         recent_languages: vec![LanguageSetting::Auto],
         selected_model: ModelId::ParakeetTdtV2,
         cleanup_enabled: false,
-        cleanup_provider: Some(CleanupProvider::OpenRouter),
-        cleanup_model: default_model().clone(),
-        cleanup_prompt: CleanupPrompt::default(),
         replacement_rules: Vec::new(),
         history_enabled: true,
         keep_audio: false,
@@ -1246,7 +1146,6 @@ pub struct Harness {
     pub models: Arc<FakeModels>,
     pub history: Arc<FakeHistory>,
     pub cleanup: Arc<FakeCleanup>,
-    pub secrets: Arc<FakeSecrets>,
     pub settings: Arc<FakeSettings>,
     pub system: Arc<FakeSystem>,
     pub recorder: Arc<Recorder>,
@@ -1364,7 +1263,6 @@ impl Harness {
             system_speech: Mutex::default(),
         });
         let cleanup = Arc::new(FakeCleanup::default());
-        let secrets = Arc::new(FakeSecrets::seeded("sk-or-greendale"));
         let settings = Arc::new(FakeSettings {
             settings: Mutex::new(settings),
             log: log.clone(),
@@ -1417,7 +1315,6 @@ impl Harness {
             catalog,
             history: history.clone(),
             cleanup: cleanup.clone(),
-            secrets: secrets.clone(),
             settings: settings.clone(),
             platform,
             app_version: "1.2.3".to_owned(),
@@ -1436,7 +1333,6 @@ impl Harness {
             models,
             history,
             cleanup,
-            secrets,
             settings,
             system,
             recorder,

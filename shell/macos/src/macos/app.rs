@@ -22,7 +22,6 @@ use objc2_foundation::{
     NSLocale, NSNotification, NSNotificationCenter, NSObject, NSObjectProtocol, NSPoint,
     NSProcessInfo, NSString, NSURL,
 };
-use onda_adapters::Keychain;
 use onda_app::ports::{Permissions, SystemSpeech};
 use onda_app::system_speech::SystemSpeechEngine;
 use onda_app::views::{OnboardingContent, SettingsStepGuideView};
@@ -42,7 +41,6 @@ use onda_host::runtime::{
     compose_app, is_app_alive, with_app_weak,
 };
 use onda_host::sounds::Sounds;
-use onda_settings::KeychainSecretStore;
 use tokio::runtime::Runtime;
 
 use super::guide::{SettingsSnapshot, StepGuideController};
@@ -53,7 +51,7 @@ use super::ports::{
     self, MacFiles, MacLoginItem, MacNotifier, MacPermissions, MacPower, MacUpdater,
 };
 use super::status_menu::{StatusMenu, make_app_menu};
-use super::swift_bridges::{MacSystemSpeech, OnDeviceCleanup};
+use super::swift_bridges::MacSystemSpeech;
 use super::sys;
 use super::text_output::MacTextOutput;
 use super::tray;
@@ -182,8 +180,6 @@ impl AppState {
                         ctx.runtime,
                     )),
                     files: Arc::new(MacFiles),
-                    on_device: Some(Arc::new(OnDeviceCleanup)),
-                    secrets: Arc::new(Keychain::new(KeychainSecretStore::new())),
                     history_hooks: Box::new(MacHistoryHooks),
                     event_sink: Arc::new(AppEventSink),
                 })
@@ -380,7 +376,7 @@ impl AppState {
                     ns_app.activateIgnoringOtherApps(true);
                 }
             }
-            Event::ShowAlert { .. } | Event::ActivateApp => {
+            Event::ShowAlert { .. } => {
                 #[allow(deprecated)]
                 NSApplication::sharedApplication(self.mtm).activateIgnoringOtherApps(true);
             }
