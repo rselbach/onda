@@ -81,7 +81,7 @@ verify() {
   [[ "${location}" == "${URL}" ]] || die "${URL%/} redirects to '${location}'"
 
   local file
-  for file in onda.js screenshot.webp icon.png; do
+  for file in onda.css onda.js demo.js wave.png screenshot.webp icon.png; do
     curl -fsS -o /dev/null "${URL}${file}" || die "${URL}${file} failed"
   done
   curl -fsS -o /dev/null "https://rselbach.com/" || die "the blog root failed"

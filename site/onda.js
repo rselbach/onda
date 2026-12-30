@@ -1,6 +1,6 @@
-// Fills the download card from Onda's signed update feed, choosing the
+// Fills the download area from Onda's signed update feed, choosing the
 // package for the visitor's OS. Without this script, or when the feed or OS
-// is unusable, the card keeps its "View releases" link.
+// is unusable, the button keeps its link to GitHub releases.
 (() => {
   const FEED_URL = "https://rselbach.github.io/onda/update.json";
   const ASSET_PREFIX = "https://github.com/rselbach/onda/releases/download/";
@@ -229,9 +229,8 @@
 
   function renderOthers(container, artifacts, primary) {
     const rest = artifacts.filter((a) => a !== primary);
-    const heading = document.createElement("span");
-    heading.className = "label";
-    heading.textContent = primary ? "Other downloads" : "Downloads";
+    const heading = document.createElement("summary");
+    heading.textContent = primary ? "Other downloads" : "All downloads";
     container.replaceChildren(heading);
     const kindRank = (kind) => {
       const index = KINDS.indexOf(kind);

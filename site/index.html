@@ -1,127 +1,297 @@
 <!doctype html>
 <html lang="en">
-<head>
-<meta charset="utf-8">
-<meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Onda: dictation for your editor, terminal, and chat</title>
-<meta name="description" content="Onda is a dictation app for macOS and Linux. Hold a shortcut, speak, and it types the text where your cursor is. Speech recognition runs on your computer.">
-<link rel="icon" href="icon.png">
-<link rel="preconnect" href="https://fonts.googleapis.com">
-<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-<link href="https://fonts.googleapis.com/css2?family=Newsreader:opsz,wght@6..72,400;6..72,500&family=IBM+Plex+Sans:wght@400;500;600&family=IBM+Plex+Mono:wght@400;500&display=swap" rel="stylesheet">
-<style>
-:root {
-  --bg: #f5f2ea; --paper: #fbf9f4; --ink: #1c1b18; --muted: #5d5a52; --faint: #857f74; --rule: #dcd6c8; --accent: #1f3fbf;
-  --serif: "Newsreader", Georgia, serif;
-  --sans: "IBM Plex Sans", system-ui, sans-serif;
-  --mono: "IBM Plex Mono", ui-monospace, Menlo, monospace;
-}
-* { box-sizing: border-box; }
-html { -webkit-text-size-adjust: 100%; }
-body { margin: 0; background: var(--bg); color: var(--ink); font: 16px/1.6 var(--sans); -webkit-font-smoothing: antialiased; }
-main { overflow-x: clip; }
-a { color: var(--accent); text-decoration: underline; text-decoration-color: color-mix(in srgb, var(--accent) 35%, transparent); text-underline-offset: 3px; }
-a:hover { text-decoration-color: currentColor; }
-a:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; border-radius: 2px; }
-.wrap { max-width: 1120px; margin: 0 auto; padding: 0 24px; }
-header.top { display: flex; justify-content: space-between; align-items: center; padding-block: 22px; border-bottom: 1px solid var(--rule); }
-.brand { display: flex; align-items: center; gap: 10px; font: 500 22px/1 var(--serif); color: var(--ink); text-decoration: none; }
-.brand img { width: 26px; height: 26px; border-radius: 6px; }
-.top nav, footer nav { display: flex; gap: 22px; font-size: 14px; }
-.top nav a { color: var(--muted); text-decoration: none; }
-.top nav a:hover { color: var(--ink); }
-
-.hero { display: grid; grid-template-columns: 1.35fr 1fr; gap: 56px; align-items: end; padding-top: 84px; }
-.hero > * { min-width: 0; }
-.eyebrow { font: 500 12px/1 var(--mono); letter-spacing: 0.06em; text-transform: uppercase; color: var(--faint); margin: 0 0 20px; }
-h1 { font: 400 clamp(38px, 5.6vw, 62px)/1.05 var(--serif); letter-spacing: -0.02em; margin: 0; text-wrap: balance; }
-.lede { font-size: 18px; color: var(--muted); margin: 22px 0 0; max-width: 34em; text-wrap: pretty; }
-
-.card { background: var(--paper); border: 1px solid var(--rule); border-radius: 4px; padding: 22px; }
-.btn { display: flex; justify-content: center; align-items: center; gap: 10px; background: var(--ink); color: var(--paper); text-decoration: none; font-weight: 500; padding: 13px 18px; border-radius: 3px; }
-.btn:hover { background: #33312b; }
-.btn svg { width: 17px; height: 17px; flex: none; }
-.meta { font-size: 14px; color: var(--muted); margin: 12px 0 0; }
-.others { font-size: 13.5px; color: var(--faint); margin: 10px 0 0; line-height: 1.7; }
-.others span { display: block; }
-.others .label { color: var(--muted); }
-
-figure { margin: 72px 0 0; padding: 18px; background: var(--paper); border: 1px solid var(--rule); border-radius: 4px; }
-figure img { display: block; width: 100%; height: auto; border-radius: 8px; }
-figcaption { font: italic 15px/1.5 var(--serif); color: var(--faint); margin-top: 14px; }
-
-section.features { padding-top: 110px; }
-.fhead { display: grid; grid-template-columns: 1.35fr 1fr; gap: 8px 56px; align-items: baseline; border-bottom: 1px solid var(--ink); padding-bottom: 16px; }
-h2 { font: 400 36px/1.1 var(--serif); letter-spacing: -0.015em; margin: 0; }
-.fhead p { margin: 0; color: var(--muted); font-size: 15px; }
-ol { list-style: none; margin: 0; padding: 0; display: grid; grid-template-columns: repeat(auto-fit, minmax(300px, 1fr)); column-gap: 56px; }
-li { display: grid; grid-template-columns: 44px 1fr; padding: 24px 0; border-bottom: 1px solid var(--rule); }
-li .n { font: 500 12px/2.1 var(--mono); color: var(--faint); }
-li h3 { font: 500 21px/1.25 var(--serif); margin: 0 0 6px; }
-li p { margin: 0; color: var(--muted); font-size: 15px; }
-code { font: 13.5px var(--mono); color: var(--ink); white-space: nowrap; }
-
-footer { margin-top: 110px; border-top: 1px solid var(--rule); padding: 28px 0 40px; }
-footer .wrap { display: flex; justify-content: space-between; flex-wrap: wrap; gap: 12px 24px; font-size: 14px; color: var(--faint); }
-
-@media (max-width: 820px) {
-  .hero, .fhead { grid-template-columns: 1fr; }
-  .hero { gap: 32px; padding-top: 52px; }
-  figure { padding: 8px; margin-top: 52px; }
-  figure img { border-radius: 5px; }
-  figcaption { margin: 10px 4px 2px; }
-  section.features { padding-top: 88px; }
-  ol { grid-template-columns: 1fr; }
-  li { grid-template-columns: 36px 1fr; }
-}
-</style>
-</head>
-<body>
-<header class="wrap top">
-  <a class="brand" href="./"><img src="icon.png" width="26" height="26" alt="">Onda</a>
-  <nav><a href="https://github.com/rselbach/onda">GitHub</a><a href="https://github.com/rselbach/onda/releases">Releases</a></nav>
-</header>
-
-<main class="wrap">
-  <section class="hero">
-    <div>
-      <p class="eyebrow">macOS · Linux · on-device speech</p>
-      <h1>Dictation that types into your editor, terminal, or chat.</h1>
-      <p class="lede">Hold a shortcut, speak, and let go. Onda transcribes what you said and types it where your cursor is. Speech recognition runs on your computer, so your audio stays there.</p>
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Onda: dictation for your editor, terminal, and chat</title>
+    <meta
+      name="description"
+      content="Onda is a dictation app for macOS and Linux. Hold a shortcut, speak, and it types the text where your cursor is. Speech recognition runs on your computer."
+    />
+    <link rel="icon" href="icon.png" />
+    <link rel="preconnect" href="https://fonts.googleapis.com" />
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+    <link
+      rel="stylesheet"
+      href="https://fonts.googleapis.com/css2?family=DM+Sans:wght@400;450;500;600;650;700&family=IBM+Plex+Mono:wght@400;500;600&family=Space+Grotesk:wght@500;600;700&display=swap"
+    />
+    <link rel="stylesheet" href="onda.css" />
+    <script src="onda.js" defer></script>
+    <script src="demo.js" defer></script>
+  </head>
+  <body>
+    <div class="wrap">
+      <div class="studio">
+        <header>
+          <a class="logo" href="./">Onda</a>
+          <nav>
+            <a href="https://github.com/rselbach/onda/releases">Releases</a
+            ><a href="https://github.com/rselbach/onda"
+              >GitHub
+              <svg
+                viewBox="0 0 24 24"
+                fill="none"
+                stroke="currentColor"
+                stroke-width="2"
+                stroke-linecap="round"
+                stroke-linejoin="round"
+                aria-hidden="true"
+              >
+                <path d="m6 18 12-12M6 6h12v12" /></svg
+            ></a>
+          </nav>
+        </header>
+        <main>
+          <div class="intro">
+            <div>
+              <h1>Talk to your cursor<i>.</i></h1>
+              <p class="lede">
+                Hold a shortcut and speak. Release to insert text where you’re typing. Onda transcribes
+                locally on macOS and Linux.
+              </p>
+            </div>
+            <div class="actions">
+              <a id="download" class="cta" href="https://github.com/rselbach/onda/releases/latest"
+                ><svg
+                  viewBox="0 0 24 24"
+                  fill="none"
+                  stroke="currentColor"
+                  stroke-width="2"
+                  stroke-linecap="round"
+                  stroke-linejoin="round"
+                  aria-hidden="true"
+                >
+                  <path d="M12 3v12m-5-5 5 5 5-5M4 16v4h16v-4" /></svg
+                >Download Onda</a
+              >
+              <p id="download-meta">Packages for macOS and Linux</p>
+              <details id="download-others" hidden></details>
+            </div>
+          </div>
+          <section class="demo" aria-label="Try a simulated dictation" hidden>
+            <div class="console">
+              <div class="toolbar">
+                <div class="tabs" role="group" aria-label="Choose a simulated dictation example">
+                  <button aria-pressed="true">
+                    <svg
+                      viewBox="0 0 24 24"
+                      stroke="currentColor"
+                      fill="none"
+                      stroke-width="1.8"
+                      aria-hidden="true"
+                    >
+                      <path d="m4 5 7 7-7 7m9-1h8" /></svg
+                    >Terminal
+                  </button>
+                  <button aria-pressed="false">
+                    <svg
+                      viewBox="0 0 24 24"
+                      stroke="currentColor"
+                      fill="none"
+                      stroke-width="1.8"
+                      aria-hidden="true"
+                    >
+                      <path d="m7 6-5 6 5 6m10-12 5 6-5 6M14 3l-4 18" /></svg
+                    >Editor
+                  </button>
+                  <button aria-pressed="false">
+                    <svg
+                      viewBox="0 0 24 24"
+                      stroke="currentColor"
+                      fill="none"
+                      stroke-width="1.8"
+                      aria-hidden="true"
+                    >
+                      <path
+                        d="M6 3h12a3 3 0 0 1 3 3v9a3 3 0 0 1-3 3h-7l-6 4v-4a3 3 0 0 1-2-3V6a3 3 0 0 1 3-3Z"
+                      /></svg
+                    >Chat
+                  </button>
+                </div>
+                <button class="play" aria-label="Play demo">
+                  <svg
+                    viewBox="0 0 24 24"
+                    fill="none"
+                    stroke="currentColor"
+                    stroke-width="1.5"
+                    aria-hidden="true"
+                  >
+                    <circle cx="12" cy="12" r="10" />
+                    <path
+                      class="start"
+                      d="m10 8.5 5.5 3.5-5.5 3.5z"
+                      fill="currentColor"
+                      stroke-linejoin="round"
+                    />
+                    <path class="pause" d="M10 8v8m4-8v8" stroke-width="2.5" />
+                  </svg>
+                  <span><span class="verb">Play</span><span class="suffix"> demo</span></span>
+                </button>
+              </div>
+              <div class="track" aria-hidden="true">
+                <svg viewBox="0 0 1000 140" preserveAspectRatio="none" class="rest">
+                  <path id="signal" />
+                </svg>
+                <svg viewBox="0 0 1000 140" preserveAspectRatio="none" class="played">
+                  <use href="#signal" />
+                </svg>
+              </div>
+              <div class="workspace">
+                <div class="app terminal">
+                  <div><span class="prompt">❯</span>git diff --cached --stat</div>
+                  <div class="dim">
+                    src/schedule.ts | 2 <b>+</b><span style="color: #ff9882">-</span>
+                  </div>
+                  <div class="dim">1 file changed, 1 insertion(+), 1 deletion(-)</div>
+                  <div class="command">
+                    <span class="prompt">❯</span>git commit -m
+                    <span class="string">"<span class="target" aria-live="polite"></span>"</span>
+                  </div>
+                </div>
+                <div class="app editor" hidden>
+                  <div>
+                    <span class="kw">function</span> <span class="file">nextSession</span>(dates) {
+                  </div>
+                  <div class="comment indent">// <span class="target" aria-live="polite"></span></div>
+                  <div class="indent">
+                    <span class="kw">const</span> now = <span class="kw">new</span>
+                    <span class="file">Date</span>()
+                  </div>
+                  <div class="indent">
+                    <span class="kw">return</span> dates.<span class="file">find</span>(d =&gt; d &gt;
+                    now)
+                  </div>
+                  <div>}</div>
+                </div>
+                <div class="app chat" hidden>
+                  <div class="person">
+                    <span class="avatar">AB</span>
+                    <div>
+                      <strong>Abed Nadir</strong><time>10:42 AM</time>
+                      <div>Where are we meeting today?</div>
+                    </div>
+                  </div>
+                  <div class="composer">
+                    <svg
+                      viewBox="0 0 24 24"
+                      fill="none"
+                      stroke="currentColor"
+                      stroke-width="2"
+                      aria-hidden="true"
+                    >
+                      <path d="M12 4v16M4 12h16" /></svg
+                    ><span class="target" aria-live="polite"></span
+                    ><svg
+                      viewBox="0 0 24 24"
+                      fill="none"
+                      stroke="currentColor"
+                      stroke-width="1.7"
+                      stroke-linejoin="round"
+                      aria-hidden="true"
+                    >
+                      <path d="M3 3l18 9-18 9 3-9zM6 12h15" />
+                    </svg>
+                  </div>
+                </div>
+                <div class="dock">
+                  <div class="pulse" role="group" aria-label="Onda live preview simulation">
+                    <div class="meter" aria-hidden="true"><i></i><i></i><i></i><i></i><i></i></div>
+                    <div class="transcript"><div class="lines"></div></div>
+                    <span class="timer">0:00</span>
+                    <button class="cancel" aria-label="Cancel demo" title="Cancel (Esc)">×</button>
+                  </div>
+                </div>
+              </div>
+            </div>
+            <div class="hint">
+              <span>Simulated dictation</span><span class="state" role="status"></span>
+            </div>
+          </section>
+          <section class="features">
+            <h2>Dictation that fits how you work.</h2>
+            <ol>
+              <li>
+                <div>
+                  <h3>Hold or tap</h3>
+                  <p>
+                    Hold a shortcut to talk, or tap once to start and again to stop. Onda can tell a tap
+                    from a hold. On a Mac, you can use Right Option or Fn on its own.
+                  </p>
+                </div>
+              </li>
+              <li>
+                <div>
+                  <h3>Keep your audio local</h3>
+                  <p>
+                    Your audio stays on your computer. Onda supports English, Japanese, Spanish,
+                    German and more. On a Mac, you can also use Apple’s speech recognition.
+                  </p>
+                </div>
+              </li>
+              <li>
+                <div>
+                  <h3>See what Onda hears</h3>
+                  <p>
+                    With a speech model that supports live preview, words appear as you speak. Press
+                    Esc to cancel, or finish to insert the text at your cursor or copy it to the clipboard.
+                  </p>
+                </div>
+              </li>
+              <li>
+                <div>
+                  <h3>Teach Onda your vocabulary</h3>
+                  <p>
+                    Set a replacement once and Onda applies it after every dictation. For example, turn
+                    “cube cuddle” into <code>kubectl</code>.
+                  </p>
+                </div>
+              </li>
+              <li>
+                <div>
+                  <h3>Clean up as you go</h3>
+                  <p>
+                    Optional cleanup removes filler words and handles corrections like “scratch that.” If
+                    you choose a cloud provider, it receives the transcript, never the audio.
+                  </p>
+                </div>
+              </li>
+              <li>
+                <div>
+                  <h3>Bind commands on Linux</h3>
+                  <p>
+                    Use <code>onda --toggle</code>, <code>--start</code>, <code>--stop</code> or
+                    <code>--paste-last</code> to connect dictation to your desktop shortcuts.
+                  </p>
+                </div>
+              </li>
+            </ol>
+          </section>
+          <section class="history">
+            <div>
+              <h2>Find a past dictation.</h2>
+              <p>
+                Turn on history to search your transcripts and copy them again. Keep them on your
+                computer for a week, a month or until you delete them.
+              </p>
+            </div>
+            <a href="screenshot.webp"
+              ><img
+                loading="lazy"
+                src="screenshot.webp"
+                width="2200"
+                height="1200"
+                alt="Enlarge Onda’s History view showing transcripts from Ghostty, Visual Studio Code, Slack and Mail."
+            /></a>
+          </section>
+        </main>
+        <footer>
+          <span
+            >Open source under the
+            <a href="https://github.com/rselbach/onda/blob/main/LICENSE">MIT License</a>.</span
+          >
+          <a href="https://github.com/rselbach/onda/releases">All releases</a>
+        </footer>
+      </div>
     </div>
-    <div class="card">
-      <a class="btn" id="download" href="https://github.com/rselbach/onda/releases">View releases</a>
-      <p class="meta" id="download-meta">Packages for macOS and Linux are on the releases page.</p>
-      <p class="others" id="download-others" hidden></p>
-    </div>
-  </section>
-
-  <figure>
-    <img src="screenshot.webp" width="2200" height="1200" alt="Onda's History page in dark mode, listing transcripts dictated into Ghostty, Visual Studio Code, Slack, and Mail.">
-    <figcaption>The History page keeps each transcript with the app it went to.</figcaption>
-  </figure>
-
-  <section class="features">
-    <div class="fhead"><h2>What Onda does</h2><p>The core is shared on macOS and Linux; differences are noted.</p></div>
-    <ol>
-      <li><span class="n">01</span><div><h3>Hold, tap, or both</h3><p>Hold the shortcut to talk, tap to start and stop, or let Onda tell a tap from a hold. On a Mac, Right Option or Fn can work alone.</p></div></li>
-      <li><span class="n">02</span><div><h3>Speech runs locally</h3><p>Parakeet models cover English, 25 European languages, and Japanese. They run on the Neural Engine on a Mac and on the CPU on Linux.</p></div></li>
-      <li><span class="n">03</span><div><h3>Live preview</h3><p>The overlay shows the transcript while you speak. On a Mac, Onda can also use Apple's built-in speech engine.</p></div></li>
-      <li><span class="n">04</span><div><h3>Text goes where the cursor is</h3><p>Onda types into the focused app or copies to the clipboard, reading text before the cursor on macOS and Linux to fix spacing and capitalization.</p></div></li>
-      <li><span class="n">05</span><div><h3>Replacements</h3><p>Rules swap phrases the model keeps getting wrong, like “cube cuddle” for <code>kubectl</code>. They run on your machine after each dictation.</p></div></li>
-      <li><span class="n">06</span><div><h3>Optional cleanup</h3><p>Send the text, never the audio, to OpenRouter or Fireworks with your own key, or to Apple Intelligence on a Mac. It drops filler words and applies “scratch that”.</p></div></li>
-      <li><span class="n">07</span><div><h3>Searchable history</h3><p>Transcripts stay on your computer for a week, a month, or until you delete them. Search them and copy any one again.</p></div></li>
-      <li><span class="n">08</span><div><h3>Commands on Linux</h3><p><code>onda --toggle</code>, <code>--start</code>, <code>--stop</code>, and <code>--paste-last</code> let you bind dictation to any key your desktop allows.</p></div></li>
-    </ol>
-  </section>
-</main>
-
-<footer>
-  <div class="wrap">
-    <span>Onda is open source under the MIT License.</span>
-    <nav><a href="https://github.com/rselbach/onda">GitHub</a><a href="https://github.com/rselbach/onda/releases">Releases</a></nav>
-  </div>
-</footer>
-<script src="onda.js" defer></script>
-</body>
+  </body>
 </html>
