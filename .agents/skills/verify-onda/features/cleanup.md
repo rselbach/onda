@@ -1,10 +1,10 @@
 # Post-processing (cleanup)
 
-Optional local (`Local Model` / Onda Cleanup 0.6B), on-device Apple Intelligence,
+Optional local (`Local Model` / Onda Cleanup 68M), on-device Apple Intelligence,
 OpenRouter, Fireworks AI, or DeepSeek cleanup of transcripts, configured on the
 Post-Processing page. Fresh installs default to `Local Model`.
 
-- **Local Model (`onda-qwen3-0.6b`) and Apple Intelligence:** run fully
+- **Local Model (`onda-cleanup-68m`) and Apple Intelligence:** run fully
   on-device with no API key and no network calls. Prove real inference
   ("Test with Sample Text" and/or dictation) when changing
   `onda-cleanup-helper`, `onda-cleanup-local`, `llama-cpp-2`, or the pinned
@@ -34,7 +34,7 @@ Post-Processing page. Fresh installs default to `Local Model`.
   its fixed prompt). One prompt serves every other provider and model.
 - `cln-local`: `Local Model` provider row, "Download & Use" (selects Local
   immediately when starting the download), "Delete", and real on-device
-  cleanup via `onda-cleanup-helper` (`--cleanup-model onda-qwen3-0.6b`).
+  cleanup via `onda-cleanup-helper` (`--cleanup-model onda-cleanup-68m`).
 - `cln-test`: Test button, result and error alert.
 - `cln-overlay`: the pill stays closed during cleanup after release.
   Check that "Used Raw Transcript" notices still appear on fallback.
@@ -45,12 +45,12 @@ Main window > Post-Processing.
 
 ## Driving Local Model with verify-onda
 
-1. Stage `onda-qwen3-0.6b` (`onda-qwen3-0.6b-Q4_K_M.gguf`) in
-   `target/dev-models/onda-qwen3-0.6b/` (macOS) or
-   `~/.cache/onda-dev-models/onda-qwen3-0.6b/` (Linux).
-2. Launch with `--cleanup-model onda-qwen3-0.6b --setting cleanupProvider='"local"' --setting postProcessingEnabled=true`
+1. Stage `onda-cleanup-68m` (`onda-cleanup-68m-Q4_K_M.gguf`) in
+   `target/dev-models/onda-cleanup-68m/` (macOS) or
+   `~/.cache/onda-dev-models/onda-cleanup-68m/` (Linux).
+2. Launch with `--cleanup-model onda-cleanup-68m --setting cleanupProvider='"local"' --setting postProcessingEnabled=true`
    (plus `--model system-speech` on macOS if only testing Post-Processing).
-3. Open Post-Processing: confirm `Model` shows `Onda Cleanup 0.6B · Local Model`
+3. Open Post-Processing: confirm `Model` shows `Onda Cleanup 68M · Local Model`
    and the `Prompt` section is hidden.
 4. Click `Test with Sample Text`: confirm it returns a cleaned transcript
    (no helper exit or load error) and `log RUN_ID` shows `local cleanup finished`.
@@ -124,9 +124,9 @@ Main window > Post-Processing.
 
 ## On Linux
 
-The page offers Local Model (`Onda Cleanup 0.6B`), OpenRouter, Fireworks AI, and
+The page offers Local Model (`Onda Cleanup 68M`), OpenRouter, Fireworks AI, and
 DeepSeek. Apple Intelligence does not exist on Linux. Verify real on-device
-cleanup with `--cleanup-model onda-qwen3-0.6b`, and verify only the UI and
+cleanup with `--cleanup-model onda-cleanup-68m`, and verify only the UI and
 proxy refusal for cloud providers.
 
 What differs:

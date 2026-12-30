@@ -139,9 +139,9 @@ pub struct CleanupModelGroup {
 /// Status and controls for Onda's downloadable local cleanup model.
 #[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct LocalModelView {
-    /// Display name, e.g. "Onda Cleanup 0.6B".
+    /// Display name, e.g. "Onda Cleanup 68M".
     pub name: String,
-    /// Size and language summary, e.g. "English only · ~309MB".
+    /// Size and language summary, e.g. "English only · ~40MB".
     pub detail: String,
     /// `"not_downloaded"`, `"downloading"`, or `"ready"`.
     pub status: String,

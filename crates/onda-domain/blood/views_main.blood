@@ -48,7 +48,7 @@ priv fn vm_provider(id: str) -> str {
 // The caption under the model picker (CLN-26).
 priv fn vm_caption(p: VM_Post) -> str {
     let cloud = match p.provider {
-        "local" => return "Post-processing runs locally on this ${p.computer} with Onda Cleanup 0.6B (English only); your transcript never leaves it. Falls back to the raw transcript if the model isn't downloaded or fails."
+        "local" => return "Post-processing runs locally on this ${p.computer} with Onda Cleanup 68M (English only); your transcript never leaves it. Falls back to the raw transcript if the model isn't downloaded or fails."
         "apple-intelligence" => return "Post-processing runs on this ${p.computer} with Apple Intelligence; your transcript never leaves it. Falls back to the raw transcript if the model is unavailable or the request fails."
         "openrouter" => "OpenRouter and the selected model provider for processing. Onda asks OpenRouter to use only providers that don't retain your transcript."
         "fireworks" => "Fireworks AI for processing. Fireworks says it doesn't retain prompts or outputs from its serverless models."
@@ -61,7 +61,7 @@ priv fn vm_caption(p: VM_Post) -> str {
 // The line under the provider's name in the sheet: where the transcript goes.
 priv fn vm_privacy(id: str, computer: str) -> str {
     match id {
-        "local" => "Runs locally on this $computer with Onda Cleanup 0.6B (English only · ~309MB). Your transcript never leaves it."
+        "local" => "Runs locally on this $computer with Onda Cleanup 68M (English only · ~40MB). Your transcript never leaves it."
         "apple-intelligence" => "Runs on this $computer with Apple Intelligence. Your transcript never leaves it."
         "openrouter" => "Your transcript goes to OpenRouter and the model's provider. Onda asks for providers that don't retain it."
         "fireworks" => "Your transcript goes to Fireworks AI, which says it doesn't retain prompts or outputs."
@@ -72,7 +72,7 @@ priv fn vm_privacy(id: str, computer: str) -> str {
 
 @derive(std.Json)
 priv struct VM_Local {
-    name: str, detail: str = "English only · ~309MB", status: str
+    name: str, detail: str = "English only · ~40MB", status: str
     progress_percent: Option<u8>, error: Option<str>, confirming_delete: bool
 }
 

@@ -11,10 +11,10 @@ priv const VS_LIB_MACOS: u8 = 1
 priv const VS_LIB_LINUX: u8 = 2
 
 priv const VS_TAGLINE: str = "Local speech-to-text. Audio is processed on-device; optional transcript refinement runs locally or through a cloud provider."
-priv const VS_CLEANUP_NAME: str = "Onda Cleanup 0.6B"
-priv const VS_CLEANUP_ATTRIBUTION: str = "Onda Cleanup 0.6B, fine-tuned from Qwen3-0.6B (Apache 2.0); GGUF conversion by Onda"
-priv const VS_CLEANUP_LICENSE: str = "Apache 2.0"
-priv const VS_CLEANUP_URL: str = "https://huggingface.co/rselbach/onda-cleanup-qwen3-0.6b/blob/main/LICENSE"
+priv const VS_CLEANUP_NAME: str = "Onda Cleanup 68M"
+priv const VS_CLEANUP_ATTRIBUTION: str = "Onda Cleanup 68M, fine-tuned from Ettin-68M / ModernBERT (MIT); GGUF conversion by Onda"
+priv const VS_CLEANUP_LICENSE: str = "MIT"
+priv const VS_CLEANUP_URL: str = "https://huggingface.co/rselbach/onda-cleanup-68m/blob/398dc0cef68bc97feba46e68221ed37080aabd98/LICENSE"
 
 priv const VS_RUN_SETUP_AGAIN: str = "Run Setup Again"
 priv const VS_READY_LINE: str = "Onda is ready"
@@ -682,7 +682,7 @@ test "vs_about filters libraries by platform and appends local cleanup model" {
     assert mac.app_name == "Onda"
     assert mac.version == "Version 1.2.3"
     assert mac.models.len() == 1
-    assert mac.models[0].name == "Onda Cleanup 0.6B"
+    assert mac.models[0].name == "Onda Cleanup 68M"
     assert mac.libraries.len() == 24
 
     let linux = vs_build_about(VS_AboutIn {

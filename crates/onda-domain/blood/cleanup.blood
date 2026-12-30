@@ -26,18 +26,71 @@ priv fn count_words(text: str) -> u64 {
     count
 }
 
+priv fn count_phrase(lower: str, phrase: str) -> u64 {
+    let count: u64 = 0
+    let at: u64 = 0
+    while at < lower.len() {
+        let start = std.text.find_sub_in(lower, at, lower.len(), phrase) ?? break
+        at = start + phrase.len()
+        if start > 0 && std.text.is_alphabetic(std.text.decode_char(lower, std.text.char_start_before(lower, start)).c) { continue }
+        if at == lower.len() || !std.text.is_alphabetic(std.text.decode_char(lower, at).c) { count += 1 }
+    }
+    count
+}
+
 priv fn corrects(lower: str) -> bool {
     for phrase in ["scratch that", "delete that", "never mind", "cancel", "actually",
                    "no wait", "wait wait", "oops", "sorry"] {
-        let at: u64 = 0
-        while at < lower.len() {
-            let start = std.text.find_sub_in(lower, at, lower.len(), phrase) ?? break
-            at = start + phrase.len()
-            if start > 0 && std.text.is_alphabetic(std.text.decode_char(lower, std.text.char_start_before(lower, start)).c) { continue }
-            if at == lower.len() || !std.text.is_alphabetic(std.text.decode_char(lower, at).c) { return true }
-        }
+        if count_phrase(lower, phrase) > 0 { return true }
     }
     false
+}
+
+priv fn min_u64(a: u64, b: u64) -> u64 {
+    if a < b { a } else { b }
+}
+
+priv fn count_byte(text: str, needle: u8) -> u64 {
+    let count: u64 = 0
+    for i in 0..text.len() {
+        if text.byte(i) == needle { count += 1 }
+    }
+    count
+}
+
+priv fn count_bullet_lines(text: str) -> u64 {
+    let count: u64 = 0
+    for line in text.split("\n") {
+        let t = line.trim()
+        if t.starts_with("- ") || t.starts_with("* ") || t.starts_with("+ ") { count += 1 }
+    }
+    count
+}
+
+// Spoken formatting and punctuation commands legitimately consume words when
+// replaced by line breaks, bullet markers, or punctuation. Discount only
+// occurrences backed by matching formatting in the cleaned output so genuine
+// truncation is still caught.
+priv fn spoken_command_reduction(lower: str, cleaned: str) -> u64 {
+    let nl = count_byte(cleaned, 10)
+    let two_word_breaks = count_phrase(lower, "new line") + count_phrase(lower, "new paragraph")
+    let one_word_breaks = count_phrase(lower, "newline")
+    let matched_two = min_u64(two_word_breaks, nl)
+    let matched_one = min_u64(one_word_breaks, nl - matched_two)
+    let discount = matched_two * 2 + matched_one
+
+    // "bullet point" (2 words) collapses to "- " (1 word token).
+    discount += min_u64(count_phrase(lower, "bullet point"), count_bullet_lines(cleaned))
+
+    // Spoken punctuation consumes 1 or 2 words and emits zero whitespace tokens.
+    let exclam = count_phrase(lower, "exclamation point") + count_phrase(lower, "exclamation mark")
+    discount += min_u64(exclam, count_byte(cleaned, 33)) * 2
+    discount += min_u64(count_phrase(lower, "question mark"), count_byte(cleaned, 63)) * 2
+    discount += min_u64(count_phrase(lower, "period"), count_byte(cleaned, 46))
+    discount += min_u64(count_phrase(lower, "comma"), count_byte(cleaned, 44))
+    discount += min_u64(count_phrase(lower, "colon"), count_byte(cleaned, 58))
+    discount += min_u64(count_phrase(lower, "semicolon"), count_byte(cleaned, 59))
+    discount
 }
 
 priv fn formatting_word(word: str) -> bool {
@@ -85,9 +138,11 @@ pub fn review(before: [u8], after: [u8], mut report: Review) -> u8 {
     report.edited = count_words(cleaned)
     report.correction = corrects(lower)
     report.markdown = markup(cleaned)
-    if report.original >= 8 && report.edited * 2 < report.original && !report.correction { return 2 }
+    let discount = spoken_command_reduction(lower, cleaned)
+    let effective_original = if discount >= report.original { 0 } else { report.original - discount }
+    if report.original >= 8 && report.edited * 2 < effective_original && !report.correction { return 2 }
     if report.edited > report.original * 2 + 10 { return 3 }
-    if report.markdown && !formatting_requested(lower) { return 4 }
+    if report.markdown && !markup(raw) && !formatting_requested(lower) { return 4 }
     1
 }
 
@@ -95,6 +150,19 @@ test "correction commands require word boundaries" {
     assert corrects("troy, scratch that")
     assert !corrects("cancellation")
     assert !corrects("désorry")
+}
+
+test "spoken command reduction only discounts executed formatting commands" {
+    assert spoken_command_reduction("milk. new line. eggs. new line. bread.", "Milk\nEggs\nBread.") == 4
+    assert spoken_command_reduction("this is the first line. new line. this is the second line.", "This is the second line.") == 0
+    assert spoken_command_reduction("header. todo. new line. bullet point. milk. new line. bullet point. eggs.", "# Todo\n- Milk\n- Eggs") == 6
+}
+
+test "existing markdown in raw transcript is not rejected as new markdown" {
+    let report = Review { original: 0, edited: 0, correction: false, markdown: false }
+    let raw = std.bytes.of_str("1. Check the logs. New line. 2. Restart the server.")
+    let cleaned = std.bytes.of_str("1. Check the logs.\n2. Restart the server.")
+    assert review(raw.view_of(), cleaned.view_of(), mut report) == 1
 }
 
 test "a numbered address is distinct from a list" {

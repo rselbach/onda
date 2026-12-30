@@ -341,22 +341,22 @@ pub fn response_decode(line: [u8], mut out: [u8]) -> u64 {
 
 @export("onda_acl_manifest_base_url")
 pub fn manifest_base_url() -> std.ffi.CStr {
-    c"https://huggingface.co/rselbach/onda-cleanup-qwen3-0.6b/resolve/d35f6c4d4beef65c341d2d8eeec1ec13d8505eb4"
+    c"https://huggingface.co/rselbach/onda-cleanup-68m/resolve/398dc0cef68bc97feba46e68221ed37080aabd98"
 }
 
 @export("onda_acl_manifest_path")
 pub fn manifest_path() -> std.ffi.CStr {
-    c"onda-qwen3-0.6b-Q4_K_M.gguf"
+    c"onda-cleanup-68m-Q4_K_M.gguf"
 }
 
 @export("onda_acl_manifest_size")
 pub fn manifest_size() -> u64 {
-    308_601_888
+    43_025_824
 }
 
 @export("onda_acl_manifest_sha256")
 pub fn manifest_sha256() -> std.ffi.CStr {
-    c"fe44e9b4517eb673a30662da63bdcbbc073260b8a06e169062c8bfb42db475b6"
+    c"c2464c7356514808ed19f44b80777739ba5cf59cfe559032472578dbb65d273d"
 }
 
 priv fn acl_hex(text: str, width: u64) -> bool {
@@ -522,6 +522,6 @@ test "local cleanup manifest is pinned and verified" {
     assert acl_hex(revision, 40)
     let path = manifest_path().to_str() ?? ""
     assert path.ends_with(".gguf")
-    assert manifest_size() == 308_601_888
+    assert manifest_size() == 43_025_824
     assert acl_hex(manifest_sha256().to_str() ?? "", 64)
 }

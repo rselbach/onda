@@ -302,6 +302,42 @@ mod tests {
                 &format!("\n {} \n", words(4)),
                 Ok(()),
             ),
+            case(
+                "spoken new line commands do not trip shrinkage when line breaks are emitted",
+                "Milk. New line. Eggs. New line. Cheese. New line. Butter.",
+                "Milk\nEggs\nCheese\nButter.",
+                Ok(()),
+            ),
+            case(
+                "spoken new line and bullet point commands do not trip shrinkage when rendered",
+                "Header. Todo. New line. Bullet point. Milk. New line. Bullet point. Eggs. New line. Bullet point. Bread.",
+                "# Todo\n- Milk\n- Eggs\n- Bread",
+                Ok(()),
+            ),
+            case(
+                "dropped clause before spoken new line still trips shrinkage when no break is emitted",
+                "This is the first line. New line. This is the second line.",
+                "This is the second line.",
+                shrinkage(12, 5),
+            ),
+            case(
+                "summarized items behind spoken new line still trip shrinkage",
+                "Milk. New line. Eggs. New line. Cheese. New line. Butter.",
+                "Milk\nButter.",
+                shrinkage(10, 2),
+            ),
+            case(
+                "spoken punctuation commands do not trip shrinkage when emitted",
+                "One comma two comma three comma four period",
+                "One, 2, 3, 4.",
+                Ok(()),
+            ),
+            case(
+                "numbered list already present in raw transcript is not rejected as rogue markdown",
+                "1. Check the logs. New line. 2. Restart the server.",
+                "1. Check the logs.\n2. Restart the server.",
+                Ok(()),
+            ),
         ];
         for trigger in CORRECTION_TRIGGERS {
             cases.push(Case {

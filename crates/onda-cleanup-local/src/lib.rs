@@ -16,4 +16,6 @@ pub use client::{
     LocalCleanupClient, resolve_helper_path,
 };
 pub use manifest::{CleanupModelId, manifest, model_file};
-pub use protocol::{HelperRequest, HelperResponse, PromptParts, prompt_parts};
+pub use protocol::{
+    HelperRequest, HelperResponse, WordTagRow, render_tagged, sanitize_app_name,
+};

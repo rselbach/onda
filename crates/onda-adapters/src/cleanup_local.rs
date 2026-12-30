@@ -14,7 +14,7 @@ use tokio::sync::mpsc::UnboundedReceiver;
 pub type LocalDownloadListener = Arc<dyn Fn(DownloadUpdateKind) + Send + Sync>;
 
 /// Manages downloading, verifying, deleting, and invoking Onda's built-in
-/// local GGUF cleanup model (`Onda Cleanup 0.6B`).
+/// local GGUF cleanup model (`Onda Cleanup 68M`).
 pub struct LocalCleanup {
     manager: ModelManager<CleanupModelId>,
     client: LocalCleanupClient,
@@ -39,7 +39,7 @@ impl LocalCleanup {
 
     /// Current on-disk / download availability of the local cleanup model.
     pub fn status(&self) -> LocalModelStatus {
-        let id = CleanupModelId::OndaQwen306b;
+        let id = CleanupModelId::OndaCleanup68m;
         if self.manager.is_downloading(id) {
             return LocalModelStatus::Downloading;
         }
@@ -55,7 +55,7 @@ impl LocalCleanup {
 
     /// Starts or joins downloading the local cleanup model.
     pub fn start_download(&self) {
-        let id = CleanupModelId::OndaQwen306b;
+        let id = CleanupModelId::OndaCleanup68m;
         let manager = self.manager.clone();
         let listener = self.listener.clone();
         self.runtime.spawn(async move {
@@ -73,7 +73,7 @@ impl LocalCleanup {
 
     /// Cancels an active download, keeping partial data for resume.
     pub fn cancel_download(&self) {
-        self.manager.cancel(CleanupModelId::OndaQwen306b);
+        self.manager.cancel(CleanupModelId::OndaCleanup68m);
     }
 
     /// Unloads any running helper and deletes the local cleanup model folder.
@@ -81,7 +81,7 @@ impl LocalCleanup {
         let client = self.client.clone();
         self.runtime.block_on(client.unload());
         self.manager
-            .delete(CleanupModelId::OndaQwen306b)
+            .delete(CleanupModelId::OndaCleanup68m)
             .map_err(|error| error.to_string())
     }
 
@@ -92,7 +92,7 @@ impl LocalCleanup {
         transcript: &str,
         app_name: Option<&str>,
     ) -> Result<String, CleanupError> {
-        let id = CleanupModelId::OndaQwen306b;
+        let id = CleanupModelId::OndaCleanup68m;
         let manager = self.manager.clone();
         let verified = tokio::task::spawn_blocking(move || manager.verify(id, &mut |_| {}))
             .await

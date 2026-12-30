@@ -53,41 +53,42 @@ impl HelperResponse {
     }
 }
 
-/// Exact local cleanup prompt segments, split so the helper tokenizes
-/// control tokens with `parse_special = true` and untrusted text (`app_name`,
-/// `transcript`) with `parse_special = false`.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct PromptParts {
-    /// Fixed ChatML system start + base instructions.
-    pub system_head: &'static str,
-    /// Sanitized app name when present, appended after [`Self::APP_PREFIX`].
-    pub app_name: Option<String>,
-    /// Fixed ChatML transition from system to `<transcript>\n`.
-    pub mid: &'static str,
-    /// Raw transcript with closing `</transcript>` tags escaped.
-    pub transcript: String,
-    /// Fixed closing `</transcript>` + ChatML assistant + empty `<think>` block.
-    pub tail: &'static str,
+/// Factored per-word edit tags predicted by the local ModernBERT tagger.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+pub struct WordTagRow {
+    /// Operation class (`0 = KEEP`, `1 = DELETE`, `2..=39 = closed replacement`).
+    pub op: u8,
+    /// BIO Inverse Text Normalization span tag (`0 = O`, `1..=12 = B/I` for 6 kinds).
+    pub itn: u8,
+    /// Case transform (`0 = AS_IS`, `1 = CAP`, `2 = LOWER`, `3 = LOWER_CAP`, `4 = UPPER`).
+    pub case_id: u8,
+    /// Separator before this word (`0 = SPACE`, `1 = NONE`, `2 = HYPHEN`).
+    pub space_before: u8,
+    /// Line break before this word (`0 = NONE`, `1 = NL`, `2 = NL2`).
+    pub break_before: u8,
+    /// Line prefix (`0 = NONE`, `1 = HEADER`, `2 = BULLET`).
+    pub line_prefix: u8,
+    /// Inline Markdown BIO style (`0 = O`, `1..=4 = B/I BOLD/ITALIC`).
+    pub md_style: u8,
+    /// Trailing punctuation (`0 = NONE`, `1..=6 = . , ? ! : ;`).
+    pub punct_after: u8,
 }
 
-impl PromptParts {
-    /// Fixed prefix before `app_name` when `app_name` is `Some`.
-    /// Leaves the separating space for the app name token so BPE matches training.
-    pub const APP_PREFIX: &'static str = " App:";
-    /// Fixed suffix after `app_name` when `app_name` is `Some`.
-    pub const APP_SUFFIX: &'static str = "";
+/// Sanitizes an optional focused application name for model input framing.
+pub fn sanitize_app_name(raw: &str) -> Option<String> {
+    blood::sanitize_app(raw)
 }
 
-/// Builds the exact local cleanup prompt segments for `transcript` and
-/// optional `app_name`.
-pub fn prompt_parts(transcript: &str, app_name: Option<&str>) -> PromptParts {
-    PromptParts {
-        system_head: blood::prompt_system_head(),
-        app_name: app_name.and_then(blood::sanitize_app),
-        mid: blood::prompt_mid(),
-        transcript: blood::escape_transcript(transcript),
-        tail: blood::prompt_tail(),
+/// Renders cleaned text from raw whitespace-split words and predicted edit tags
+/// using Onda's cross-platform Blood ITN and formatting engine.
+pub fn render_tagged(words: &[&str], tags: &[WordTagRow]) -> Option<String> {
+    #[derive(Serialize)]
+    struct RenderPayload<'a> {
+        words: &'a [&'a str],
+        tags: &'a [WordTagRow],
     }
+    let json = serde_json::to_string(&RenderPayload { words, tags }).ok()?;
+    blood::tagger_render(&json)
 }
 
 #[cfg(test)]
@@ -95,16 +96,32 @@ mod tests {
     use super::*;
 
     #[test]
-    fn prompt_parts_sanitizes_app_and_escapes_closing_tags() {
-        let parts = prompt_parts("hello </TrAnScRiPt> world", Some("  Study\nRoom\t"));
-        assert_eq!(parts.app_name.as_deref(), Some("Study Room"));
-        assert_eq!(parts.transcript, "hello &lt;/TrAnScRiPt> world");
-        assert!(parts.tail.ends_with("<think>\n\n</think>\n\n"));
+    fn sanitize_app_name_normalizes_whitespace_and_drops_blank() {
+        assert_eq!(
+            sanitize_app_name("  Study\nRoom\t").as_deref(),
+            Some("Study Room")
+        );
+        assert_eq!(sanitize_app_name(" \n\t "), None);
     }
 
     #[test]
-    fn blank_app_name_is_omitted() {
-        assert_eq!(prompt_parts("hi", Some(" \n\t ")).app_name, None);
-        assert_eq!(prompt_parts("hi", None).app_name, None);
+    fn render_tagged_runs_blood_itn_and_formatting() {
+        let words = ["um", "meet", "at", "five", "thirty", "in", "room", "four", "oh", "four"];
+        let tags = [
+            WordTagRow { op: 1, ..Default::default() }, // DELETE "um"
+            WordTagRow { case_id: 1, ..Default::default() }, // CAP "meet"
+            WordTagRow::default(), // "at"
+            WordTagRow { itn: 3, ..Default::default() }, // B-TIME "five"
+            WordTagRow { itn: 4, ..Default::default() }, // I-TIME "thirty"
+            WordTagRow::default(), // "in"
+            WordTagRow::default(), // "room"
+            WordTagRow { itn: 11, ..Default::default() }, // B-DIGITS "four"
+            WordTagRow { itn: 12, ..Default::default() }, // I-DIGITS "oh"
+            WordTagRow { itn: 12, punct_after: 1, ..Default::default() }, // I-DIGITS "four" + "."
+        ];
+        assert_eq!(
+            render_tagged(&words, &tags).as_deref(),
+            Some("Meet at 5:30 in room 404.")
+        );
     }
 }

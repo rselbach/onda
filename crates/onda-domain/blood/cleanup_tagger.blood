@@ -1,0 +1,1082 @@
+namespace dictation
+
+// Cross-platform ModernBERT / Ettin factored edit-tag renderer and deterministic
+// English Inverse Text Normalization (ITN).
+// All private items use the CT_ / ct_ prefix to stay isolated within namespace dictation.
+
+// ---------- Tag ID tables (exact contract with modernbert/schema.py) ----------
+
+priv const CT_OP_KEEP: u8 = 0
+priv const CT_OP_DELETE: u8 = 1
+
+priv const CT_ITN_NONE: u8 = 0
+priv const CT_ITN_NUM: u8 = 1
+priv const CT_ITN_TIME: u8 = 2
+priv const CT_ITN_MONEY: u8 = 3
+priv const CT_ITN_PCT: u8 = 4
+priv const CT_ITN_YEAR: u8 = 5
+priv const CT_ITN_DIGITS: u8 = 6
+
+priv const CT_CASE_AS_IS: u8 = 0
+priv const CT_CASE_CAP: u8 = 1
+priv const CT_CASE_LOWER: u8 = 2
+priv const CT_CASE_LOWER_CAP: u8 = 3
+priv const CT_CASE_UPPER: u8 = 4
+
+priv const CT_SPACE_SPACE: u8 = 0
+priv const CT_SPACE_NONE: u8 = 1
+priv const CT_SPACE_HYPHEN: u8 = 2
+
+priv const CT_BREAK_NONE: u8 = 0
+priv const CT_BREAK_NL: u8 = 1
+priv const CT_BREAK_NL2: u8 = 2
+
+priv const CT_PREFIX_NONE: u8 = 0
+priv const CT_PREFIX_HEADER: u8 = 1
+priv const CT_PREFIX_BULLET: u8 = 2
+
+priv const CT_MD_O: u8 = 0
+priv const CT_MD_B_BOLD: u8 = 1
+priv const CT_MD_I_BOLD: u8 = 2
+priv const CT_MD_B_ITALIC: u8 = 3
+priv const CT_MD_I_ITALIC: u8 = 4
+
+priv fn ct_op_replacement(op: u8) -> Option<str> {
+    match op {
+        2 => Option.Some(".")
+        3 => Option.Some("@")
+        4 => Option.Some("/")
+        5 => Option.Some(":")
+        6 => Option.Some("-")
+        7 => Option.Some("--")
+        8 => Option.Some("_")
+        9 => Option.Some("~")
+        10 => Option.Some("+")
+        11 => Option.Some("&&")
+        12 => Option.Some("\"")
+        13 => Option.Some("|")
+        14 => Option.Some("😊")
+        15 => Option.Some("👍")
+        16 => Option.Some("❤️")
+        17 => Option.Some("🔥")
+        18 => Option.Some("you")
+        19 => Option.Some("are you")
+        20 => Option.Some("your")
+        21 => Option.Some("you're")
+        22 => Option.Some("please")
+        23 => Option.Some("thanks")
+        24 => Option.Some("going to")
+        25 => Option.Some("are going to")
+        26 => Option.Some("want to")
+        27 => Option.Some("got to")
+        28 => Option.Some("kind of")
+        29 => Option.Some("don't")
+        30 => Option.Some("can't")
+        31 => Option.Some("won't")
+        32 => Option.Some("let's")
+        33 => Option.Some("I'm")
+        34 => Option.Some("I'll")
+        35 => Option.Some("it's")
+        36 => Option.Some("that's")
+        37 => Option.Some("they're")
+        38 => Option.Some("Wi-Fi")
+        39 => Option.Some("okay")
+        _ => Option.None
+    }
+}
+
+priv fn ct_punct_str(p: u8) -> str {
+    match p {
+        1 => "."
+        2 => ","
+        3 => "?"
+        4 => "!"
+        5 => ":"
+        6 => ";"
+        _ => ""
+    }
+}
+
+priv fn ct_itn_kind(tag: u8) -> u8 {
+    if tag == 0 || tag > 12 { return CT_ITN_NONE }
+    ((tag - 1) / 2) + 1
+}
+
+priv fn ct_itn_is_i(tag: u8) -> bool {
+    tag > 0 && tag <= 12 && (tag % 2 == 0)
+}
+
+// ---------- Deterministic English ITN ----------
+
+priv fn ct_unit_val(w: str) -> Option<u64> {
+    match w {
+        "zero" | "oh" | "o" => Option.Some(0)
+        "one" | "a" | "an" => Option.Some(1)
+        "two" => Option.Some(2)
+        "three" => Option.Some(3)
+        "four" => Option.Some(4)
+        "five" => Option.Some(5)
+        "six" => Option.Some(6)
+        "seven" => Option.Some(7)
+        "eight" => Option.Some(8)
+        "nine" => Option.Some(9)
+        "ten" => Option.Some(10)
+        "eleven" => Option.Some(11)
+        "twelve" => Option.Some(12)
+        "thirteen" => Option.Some(13)
+        "fourteen" => Option.Some(14)
+        "fifteen" => Option.Some(15)
+        "sixteen" => Option.Some(16)
+        "seventeen" => Option.Some(17)
+        "eighteen" => Option.Some(18)
+        "nineteen" => Option.Some(19)
+        _ => Option.None
+    }
+}
+
+priv fn ct_tens_val(w: str) -> Option<u64> {
+    match w {
+        "twenty" => Option.Some(20)
+        "thirty" => Option.Some(30)
+        "forty" | "fourty" => Option.Some(40)
+        "fifty" => Option.Some(50)
+        "sixty" => Option.Some(60)
+        "seventy" => Option.Some(70)
+        "eighty" => Option.Some(80)
+        "ninety" => Option.Some(90)
+        _ => Option.None
+    }
+}
+
+priv fn ct_scale_val(w: str) -> Option<u64> {
+    match w {
+        "hundred" => Option.Some(100)
+        "thousand" => Option.Some(1_000)
+        "million" => Option.Some(1_000_000)
+        "billion" => Option.Some(1_000_000_000)
+        _ => Option.None
+    }
+}
+
+priv fn ct_ordinal_val(w: str) -> Option<u64> {
+    match w {
+        "first" => Option.Some(1)
+        "second" => Option.Some(2)
+        "third" => Option.Some(3)
+        "fourth" => Option.Some(4)
+        "fifth" => Option.Some(5)
+        "sixth" => Option.Some(6)
+        "seventh" => Option.Some(7)
+        "eighth" => Option.Some(8)
+        "ninth" => Option.Some(9)
+        "tenth" => Option.Some(10)
+        "eleventh" => Option.Some(11)
+        "twelfth" => Option.Some(12)
+        "thirteenth" => Option.Some(13)
+        "fourteenth" => Option.Some(14)
+        "fifteenth" => Option.Some(15)
+        "sixteenth" => Option.Some(16)
+        "seventeenth" => Option.Some(17)
+        "eighteenth" => Option.Some(18)
+        "nineteenth" => Option.Some(19)
+        "twentieth" => Option.Some(20)
+        "thirtieth" => Option.Some(30)
+        _ => Option.None
+    }
+}
+
+priv fn ct_is_ascii_alnum(b: u8) -> bool {
+    (b >= 48 && b <= 57) || (b >= 65 && b <= 90) || (b >= 97 && b <= 122)
+}
+
+priv fn ct_is_digits(s: str) -> bool {
+    if s.is_empty() { return false }
+    for i in 0..s.len() {
+        let b = s.byte(i)
+        if b < 48 || b > 57 { return false }
+    }
+    true
+}
+
+priv fn ct_parse_u64(s: str) -> Option<u64> {
+    if !ct_is_digits(s) || s.len() > 18 { return Option.None }
+    let v: u64 = 0
+    for i in 0..s.len() {
+        v = v * 10 + (s.byte(i) - 48).to_u64()
+    }
+    Option.Some(v)
+}
+
+priv fn ct_format_commas(val: u64) -> str {
+    let digits = ""
+    digits.push_u64(val)
+    if digits.len() <= 3 { return digits }
+    let out = ""
+    let len = digits.len()
+    for i in 0..len {
+        if i > 0 && (len - i) % 3 == 0 { out.push(",") }
+        out.push(digits[i..(i + 1)])
+    }
+    out
+}
+
+priv fn ct_format_two_digits(val: u64) -> str {
+    let out = ""
+    if val < 10 { out.push("0") }
+    out.push_u64(val)
+    out
+}
+
+priv fn ct_strip_itn_token(word: str) -> str {
+    let start: u64 = 0
+    let end = word.len()
+    while start < end {
+        let b = word.byte(start)
+        if ct_is_ascii_alnum(b) || b == 36 || b == 46 { break }
+        start += 1
+    }
+    while end > start {
+        let b = word.byte(end - 1)
+        if ct_is_ascii_alnum(b) || b == 37 { break }
+        end -= 1
+    }
+    std.text.lower(word[start..end])
+}
+
+priv fn ct_is_num_word(s: str) -> bool {
+    ct_unit_val(s).is_some() || ct_tens_val(s).is_some() || ct_scale_val(s).is_some() || ct_is_digits(s)
+}
+
+priv fn ct_clean_toks(words: Vec<str>) -> Vec<str> {
+    let out = Vec.new<str>()
+    for w in words {
+        let cleaned = ct_strip_itn_token(w)
+        if cleaned.is_empty() { continue }
+        // Split hyphenated compound number words like "twenty-five"
+        let has_hyphen = false
+        for i in 0..cleaned.len() {
+            if cleaned.byte(i) == 45 && i > 0 { has_hyphen = true; break }
+        }
+        if has_hyphen {
+            let parts = Vec.new<str>()
+            let all_num = true
+            let p_start: u64 = 0
+            for i in 0..(cleaned.len() + 1) {
+                if i == cleaned.len() || cleaned.byte(i) == 45 {
+                    if i > p_start {
+                        let part = cleaned[p_start..i]
+                        if !ct_is_num_word(part) { all_num = false }
+                        parts.push(part.clone())
+                    }
+                    p_start = i + 1
+                }
+            }
+            if all_num && !parts.is_empty() {
+                for p in parts { out.push(p.clone()) }
+                continue
+            }
+        }
+        out.push(cleaned)
+    }
+    out
+}
+
+priv fn ct_slice_toks(toks: Vec<str>, from: u64, to: u64) -> Vec<str> {
+    let out = Vec.with_capacity<str>(if to > from { to - from } else { 0 })
+    let i = from
+    while i < to && i < toks.len() {
+        out.push(toks[i].clone())
+        i += 1
+    }
+    out
+}
+
+priv fn ct_parse_int_words(toks: Vec<str>) -> Option<u64> {
+    if toks.is_empty() { return Option.None }
+    if toks.len() == 1 {
+        if ct_parse_u64(toks[0]) is .Some(v) { return Option.Some(v) }
+    }
+    let total: u64 = 0
+    let current: u64 = 0
+    let seen = false
+    for tok in toks {
+        if tok == "and" { continue }
+        if ct_parse_u64(tok) is .Some(v) {
+            current += v
+            seen = true
+        } else if ct_unit_val(tok) is .Some(v) {
+            current += v
+            seen = true
+        } else if ct_tens_val(tok) is .Some(v) {
+            current += v
+            seen = true
+        } else if tok == "hundred" {
+            current = (if current > 0 { current } else { 1 }) * 100
+            seen = true
+        } else if tok == "thousand" || tok == "million" || tok == "billion" {
+            let scale = ct_scale_val(tok) ?? return Option.None
+            total += (if current > 0 { current } else { 1 }) * scale
+            current = 0
+            seen = true
+        } else {
+            return Option.None
+        }
+    }
+    if !seen { return Option.None }
+    Option.Some(total + current)
+}
+
+priv fn ct_parse_decimal_digits(toks: Vec<str>) -> Option<str> {
+    if toks.is_empty() { return Option.None }
+    if toks.len() == 1 && ct_is_digits(toks[0]) {
+        return Option.Some(toks[0].clone())
+    }
+    if toks.len() == 2 {
+        if ct_tens_val(toks[0]) is .Some(tv) {
+            if ct_unit_val(toks[1]) is .Some(uv) {
+                if uv > 0 && uv < 10 {
+                    let s = ""
+                    s.push_u64(tv + uv)
+                    return Option.Some(s)
+                }
+            }
+        }
+    }
+    let out = ""
+    for t in toks {
+        if ct_is_digits(t) {
+            out.push(t)
+        } else if ct_unit_val(t) is .Some(v) {
+            out.push_u64(v)
+        } else if ct_tens_val(t) is .Some(v) {
+            out.push_u64(v)
+        } else {
+            return Option.None
+        }
+    }
+    Option.Some(out)
+}
+
+priv fn ct_find_tok(toks: Vec<str>, needle: str) -> Option<u64> {
+    for i in 0..toks.len() {
+        if toks[i] == needle { return Option.Some(i) }
+    }
+    Option.None
+}
+
+priv fn ct_format_num_toks(toks: Vec<str>, use_commas: bool) -> Option<str> {
+    if toks.is_empty() { return Option.None }
+    if ct_find_tok(toks.clone(), "point") is .Some(idx) {
+        let left = ct_slice_toks(toks.clone(), 0, idx)
+        let right = ct_slice_toks(toks.clone(), idx + 1, toks.len())
+        if right.is_empty() { return Option.None }
+        let int_part: u64 = if left.is_empty() { 0 } else { ct_parse_int_words(left) ?? return Option.None }
+        let dec_part = ct_parse_decimal_digits(right) ?? return Option.None
+        let prefix = if use_commas && int_part >= 1000 {
+            ct_format_commas(int_part)
+        } else {
+            let s = ""
+            s.push_u64(int_part)
+            s
+        }
+        return Option.Some("${prefix}.${dec_part}")
+    }
+
+    let last = toks[toks.len() - 1]
+    if ct_ordinal_val(last) is .Some(ord_v) {
+        let prefix_val: u64 = if toks.len() > 1 {
+            ct_parse_int_words(ct_slice_toks(toks.clone(), 0, toks.len() - 1)) ?? return Option.None
+        } else {
+            0
+        }
+        let n = prefix_val + ord_v
+        let mod100 = n % 100
+        let suf = if mod100 >= 11 && mod100 <= 13 {
+            "th"
+        } else {
+            match n % 10 {
+                1 => "st"
+                2 => "nd"
+                3 => "rd"
+                _ => "th"
+            }
+        }
+        let out = ""
+        out.push_u64(n)
+        out.push(suf)
+        return Option.Some(out)
+    }
+
+    let has_big_scale = false
+    for t in toks {
+        if t == "thousand" || t == "million" || t == "billion" {
+            has_big_scale = true
+            break
+        }
+    }
+    let val = ct_parse_int_words(toks) ?? return Option.None
+    if (use_commas || has_big_scale) && val >= 1000 {
+        return Option.Some(ct_format_commas(val))
+    }
+    let out = ""
+    out.push_u64(val)
+    Option.Some(out)
+}
+
+priv fn ct_format_digits_toks(toks: Vec<str>) -> Option<str> {
+    if toks.is_empty() { return Option.None }
+    let out = ""
+    let i: u64 = 0
+    while i < toks.len() {
+        let t = toks[i]
+        if ct_is_digits(t) {
+            out.push(t)
+            i += 1
+        } else if t == "double" && i + 1 < toks.len() {
+            let nxt = toks[i + 1]
+            if ct_is_digits(nxt) {
+                out.push(nxt)
+                out.push(nxt)
+                i += 2
+            } else if ct_unit_val(nxt) is .Some(v) {
+                out.push_u64(v)
+                out.push_u64(v)
+                i += 2
+            } else {
+                return Option.None
+            }
+        } else if ct_tens_val(t) is .Some(tv) {
+            if i + 1 < toks.len() {
+                if ct_unit_val(toks[i + 1]) is .Some(uv) {
+                    if uv >= 1 && uv <= 9 {
+                        out.push_u64(tv + uv)
+                        i += 2
+                        continue
+                    }
+                }
+            }
+            out.push_u64(tv)
+            i += 1
+        } else if ct_unit_val(t) is .Some(uv) {
+            out.push_u64(uv)
+            i += 1
+        } else {
+            return Option.None
+        }
+    }
+    if out.is_empty() { Option.None } else { Option.Some(out) }
+}
+
+priv fn ct_format_year_toks(toks: Vec<str>) -> Option<str> {
+    if toks.is_empty() { return Option.None }
+    if toks.len() == 1 && ct_is_digits(toks[0]) && toks[0].len() == 4 {
+        return Option.Some(toks[0].clone())
+    }
+    if ct_find_tok(toks.clone(), "thousand").is_some() {
+        let val = ct_parse_int_words(toks) ?? return Option.None
+        let out = ""
+        out.push_u64(val)
+        return Option.Some(out)
+    }
+    let split: u64 = 1
+    while split < toks.len() {
+        let left_v = ct_parse_int_words(ct_slice_toks(toks.clone(), 0, split))
+        if left_v is .Some(lv) {
+            if lv >= 10 && lv <= 29 {
+                let right = ct_slice_toks(toks.clone(), split, toks.len())
+                if right.len() == 2 && (right[0] == "oh" || right[0] == "o" || right[0] == "zero") {
+                    if ct_parse_int_words(ct_slice_toks(right, 1, 2)) is .Some(rv) {
+                        if rv <= 9 {
+                            let out = ""
+                            out.push_u64(lv)
+                            out.push("0")
+                            out.push_u64(rv)
+                            return Option.Some(out)
+                        }
+                    }
+                }
+                if ct_parse_int_words(right) is .Some(rv) {
+                    if rv <= 99 {
+                        let out = ""
+                        out.push_u64(lv)
+                        out.push(ct_format_two_digits(rv))
+                        return Option.Some(out)
+                    }
+                }
+            }
+        }
+        split += 1
+    }
+    let val = ct_parse_int_words(toks) ?? return Option.None
+    let out = ""
+    out.push_u64(val)
+    Option.Some(out)
+}
+
+priv fn ct_format_time_toks(raw_toks: Vec<str>) -> Option<str> {
+    if raw_toks.is_empty() { return Option.None }
+    let toks = raw_toks.clone()
+    let meridiem = ""
+    let last = toks[toks.len() - 1]
+    if last == "am" || last == "a.m" || last == "a.m." || last == "pm" || last == "p.m" || last == "p.m." {
+        meridiem = if last.byte(0) == 97 { " AM" } else { " PM" }
+        toks = ct_slice_toks(toks, 0, toks.len() - 1)
+    } else if toks.len() >= 2 && toks[toks.len() - 1] == "m" && (toks[toks.len() - 2] == "a" || toks[toks.len() - 2] == "p") {
+        meridiem = if toks[toks.len() - 2] == "a" { " AM" } else { " PM" }
+        toks = ct_slice_toks(toks, 0, toks.len() - 2)
+    }
+    if toks.is_empty() { return Option.None }
+
+    if toks.len() == 1 && ct_is_digits(toks[0]) && (toks[0].len() == 3 || toks[0].len() == 4) {
+        let s = toks[0]
+        let cut = s.len() - 2
+        let h = ct_parse_u64(s[0..cut]) ?? return Option.None
+        let m = ct_parse_u64(s[cut..s.len()]) ?? return Option.None
+        if h >= 1 && h <= 23 && m <= 59 {
+            let out = ""
+            out.push_u64(h)
+            out.push(":")
+            out.push(ct_format_two_digits(m))
+            out.push(meridiem)
+            return Option.Some(out)
+        }
+    }
+
+    let last_t = toks[toks.len() - 1]
+    if last_t == "oclock" || last_t == "o'clock" || (toks.len() >= 2 && toks[toks.len() - 2] == "o" && last_t == "clock") {
+        let cut = if toks.len() >= 2 && toks[toks.len() - 2] == "o" && last_t == "clock" { toks.len() - 2 } else { toks.len() - 1 }
+        if ct_parse_int_words(ct_slice_toks(toks.clone(), 0, cut)) is .Some(h) {
+            if h <= 23 {
+                let out = ""
+                out.push_u64(h)
+                out.push(":00")
+                out.push(meridiem)
+                return Option.Some(out)
+            }
+        }
+    }
+
+    if toks.len() == 1 && !meridiem.is_empty() {
+        if ct_parse_int_words(toks.clone()) is .Some(h) {
+            if h >= 1 && h <= 12 {
+                let out = ""
+                out.push_u64(h)
+                out.push(meridiem)
+                return Option.Some(out)
+            }
+        }
+    }
+
+    let split: u64 = 1
+    while split <= 2 && split < toks.len() {
+        if ct_parse_int_words(ct_slice_toks(toks.clone(), 0, split)) is .Some(h) {
+            if h <= 23 {
+                let m_toks = ct_slice_toks(toks.clone(), split, toks.len())
+                if m_toks.len() == 1 && m_toks[0] == "hundred" {
+                    let out = ""
+                    out.push_u64(h)
+                    out.push(":00")
+                    out.push(meridiem)
+                    return Option.Some(out)
+                }
+                if m_toks.len() == 2 && (m_toks[0] == "oh" || m_toks[0] == "o" || m_toks[0] == "zero") {
+                    if ct_parse_int_words(ct_slice_toks(m_toks.clone(), 1, 2)) is .Some(m) {
+                        if m <= 9 {
+                            let out = ""
+                            out.push_u64(h)
+                            out.push(":0")
+                            out.push_u64(m)
+                            out.push(meridiem)
+                            return Option.Some(out)
+                        }
+                    }
+                }
+                if ct_parse_int_words(m_toks) is .Some(m) {
+                    if m <= 59 {
+                        let out = ""
+                        out.push_u64(h)
+                        out.push(":")
+                        out.push(ct_format_two_digits(m))
+                        out.push(meridiem)
+                        return Option.Some(out)
+                    }
+                }
+            }
+        }
+        split += 1
+    }
+    Option.None
+}
+
+priv fn ct_is_dollar_word(w: str) -> bool {
+    w == "dollar" || w == "dollars" || w == "buck" || w == "bucks" ||
+    w == "euro" || w == "euros" || w == "pound" || w == "pounds"
+}
+
+priv fn ct_is_cent_word(w: str) -> bool {
+    w == "cent" || w == "cents"
+}
+
+priv fn ct_format_money_toks(raw_toks: Vec<str>) -> Option<str> {
+    if raw_toks.is_empty() { return Option.None }
+    let sym = "$"
+    for t in raw_toks {
+        if t == "euro" || t == "euros" { sym = "€" }
+        else if t == "pound" || t == "pounds" { sym = "£" }
+    }
+
+    let toks = Vec.with_capacity<str>(raw_toks.len())
+    for idx in 0..raw_toks.len() {
+        let t = raw_toks[idx]
+        if idx == 0 && !t.is_empty() && t.byte(0) == 36 {
+            let rest = t[1..t.len()]
+            if !rest.is_empty() { toks.push(rest.clone()) }
+        } else {
+            toks.push(t.clone())
+        }
+    }
+    if toks.is_empty() { return Option.None }
+
+    let d_idx: Option<u64> = Option.None
+    let c_idx: Option<u64> = Option.None
+    for i in 0..toks.len() {
+        if d_idx.is_none() && ct_is_dollar_word(toks[i]) { d_idx = Option.Some(i) }
+        if c_idx.is_none() && ct_is_cent_word(toks[i]) { c_idx = Option.Some(i) }
+    }
+
+    if d_idx is .Some(di) {
+        if c_idx is .Some(ci) {
+            if ci > di {
+                if ct_parse_int_words(ct_slice_toks(toks.clone(), 0, di)) is .Some(dv) {
+                    let c_toks = Vec.new<str>()
+                    let k = di + 1
+                    while k < ci {
+                        if toks[k] != "and" { c_toks.push(toks[k].clone()) }
+                        k += 1
+                    }
+                    if ct_parse_int_words(c_toks) is .Some(cv) {
+                        if cv <= 99 {
+                            let ds = if dv >= 1000 { ct_format_commas(dv) } else { let s = ""; s.push_u64(dv); s }
+                            return Option.Some("${sym}${ds}.${ct_format_two_digits(cv)}")
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    if d_idx.is_none() {
+        if c_idx is .Some(ci) {
+            if ct_parse_int_words(ct_slice_toks(toks.clone(), 0, ci)) is .Some(cv) {
+                if cv <= 99 {
+                    return Option.Some("${sym}0.${ct_format_two_digits(cv)}")
+                }
+            }
+        }
+    }
+
+    let core = Vec.new<str>()
+    for t in toks {
+        if !ct_is_dollar_word(t) { core.push(t.clone()) }
+    }
+    if core.is_empty() { return Option.None }
+
+    if ct_find_tok(core.clone(), "point").is_some() {
+        let last_c = core[core.len() - 1]
+        if core.len() >= 2 && (last_c == "million" || last_c == "billion" || last_c == "thousand") {
+            if ct_format_num_toks(ct_slice_toks(core.clone(), 0, core.len() - 1), true) is .Some(num) {
+                return Option.Some("${sym}${num} ${last_c}")
+            }
+        }
+        if ct_format_num_toks(core.clone(), true) is .Some(num) {
+            return Option.Some("${sym}${num}")
+        }
+    }
+
+    if d_idx.is_some() {
+        let last_c = core[core.len() - 1]
+        if core.len() >= 2 && (last_c == "million" || last_c == "billion") {
+            if ct_format_num_toks(ct_slice_toks(core.clone(), 0, core.len() - 1), true) is .Some(num) {
+                return Option.Some("${sym}${num} ${last_c}")
+            }
+        }
+        if ct_parse_int_words(core.clone()) is .Some(val) {
+            let ds = if val >= 1000 { ct_format_commas(val) } else { let s = ""; s.push_u64(val); s }
+            return Option.Some("${sym}${ds}")
+        }
+    }
+
+    // Implicit dollars + cents: "twelve fifty" -> "$12.50", "four ninety nine" -> "$4.99"
+    let has_scale = false
+    for t in core {
+        if ct_scale_val(t).is_some() { has_scale = true; break }
+    }
+    if core.len() >= 2 && !has_scale {
+        let split: u64 = 1
+        while split < core.len() {
+            if ct_parse_int_words(ct_slice_toks(core.clone(), 0, split)) is .Some(dv) {
+                let c_toks = ct_slice_toks(core.clone(), split, core.len())
+                if c_toks.len() == 2 && (c_toks[0] == "oh" || c_toks[0] == "o" || c_toks[0] == "zero") {
+                    if ct_parse_int_words(ct_slice_toks(c_toks.clone(), 1, 2)) is .Some(cv) {
+                        if cv <= 9 {
+                            let s = ""
+                            s.push(sym)
+                            s.push_u64(dv)
+                            s.push(".0")
+                            s.push_u64(cv)
+                            return Option.Some(s)
+                        }
+                    }
+                }
+                if ct_parse_int_words(c_toks.clone()) is .Some(cv) {
+                    if cv >= 1 && cv <= 99 {
+                        let skip_compound = false
+                        if split == 1 && ct_tens_val(core[0]).is_some() && c_toks.len() == 1 {
+                            if ct_unit_val(c_toks[0]) is .Some(uv) {
+                                if uv < 10 { skip_compound = true }
+                            }
+                        }
+                        if !skip_compound {
+                            let s = ""
+                            s.push(sym)
+                            s.push_u64(dv)
+                            s.push(".")
+                            s.push(ct_format_two_digits(cv))
+                            return Option.Some(s)
+                        }
+                    }
+                }
+            }
+            split += 1
+        }
+    }
+
+    if ct_parse_int_words(core) is .Some(val) {
+        let ds = if val >= 1000 { ct_format_commas(val) } else { let s = ""; s.push_u64(val); s }
+        return Option.Some("${sym}${ds}")
+    }
+    Option.None
+}
+
+priv fn ct_format_pct_toks(raw_toks: Vec<str>) -> Option<str> {
+    if raw_toks.is_empty() { return Option.None }
+    let toks = raw_toks.clone()
+    if toks[toks.len() - 1] == "percent" {
+        toks = ct_slice_toks(toks, 0, toks.len() - 1)
+    } else if toks.len() >= 2 && toks[toks.len() - 2] == "per" && toks[toks.len() - 1] == "cent" {
+        toks = ct_slice_toks(toks, 0, toks.len() - 2)
+    }
+    let num = ct_format_num_toks(toks, true) ?? return Option.None
+    Option.Some("${num}%")
+}
+
+priv fn ct_format_itn(kind: u8, span_words: Vec<str>) -> Option<str> {
+    let toks = ct_clean_toks(span_words)
+    match kind {
+        CT_ITN_NUM => ct_format_num_toks(toks, false)
+        CT_ITN_TIME => ct_format_time_toks(toks)
+        CT_ITN_MONEY => ct_format_money_toks(toks)
+        CT_ITN_PCT => ct_format_pct_toks(toks)
+        CT_ITN_YEAR => ct_format_year_toks(toks)
+        CT_ITN_DIGITS => ct_format_digits_toks(toks)
+        _ => Option.None
+    }
+}
+
+// ---------- Renderer ----------
+
+priv fn ct_is_trailing_punct(b: u8) -> bool {
+    b == 46 || b == 44 || b == 63 || b == 33 || b == 59 || b == 58
+}
+
+priv fn ct_strip_word_trailing_punct(word: str) -> str {
+    if word.len() <= 1 { return word.clone() }
+    // Preserve leading-dot dotfiles like ".env"
+    if word.byte(0) == 46 {
+        let dot_count: u64 = 0
+        for i in 0..word.len() {
+            if word.byte(i) == 46 { dot_count += 1 }
+        }
+        if dot_count == 1 { return word.clone() }
+    }
+    let end = word.len()
+    while end > 0 && ct_is_trailing_punct(word.byte(end - 1)) {
+        end -= 1
+    }
+    if end == 0 { word.clone() } else { word[0..end].clone() }
+}
+
+priv fn ct_cap_first_alpha(text: str) -> str {
+    for (i, c) in text.char_indices() {
+        if std.text.is_alphabetic(c) {
+            let end = i + std.text.decode_char(text, i).len
+            return "${text[0..i]}${std.text.upper(text[i..end])}${text[end..text.len()]}"
+        }
+    }
+    text.clone()
+}
+
+priv fn ct_apply_case(text: str, case_id: u8) -> str {
+    if text.is_empty() || case_id == CT_CASE_AS_IS { return text.clone() }
+    match case_id {
+        CT_CASE_CAP => ct_cap_first_alpha(text)
+        CT_CASE_LOWER => std.text.lower(text)
+        CT_CASE_LOWER_CAP => ct_cap_first_alpha(std.text.lower(text))
+        CT_CASE_UPPER => std.text.upper(text)
+        _ => text.clone()
+    }
+}
+
+@derive(std.Json)
+priv struct CT_TagRow {
+    op: u8
+    itn: u8
+    case_id: u8
+    space_before: u8
+    break_before: u8
+    line_prefix: u8
+    md_style: u8
+    punct_after: u8
+}
+
+@derive(std.Json)
+priv struct CT_RenderIn {
+    words: Vec<str>
+    tags: Vec<CT_TagRow>
+}
+
+priv struct CT_Unit {
+    text: str
+    space_before: u8
+    break_before: u8
+    line_prefix: u8
+    md_style: u8
+    end_md_style: u8
+    punct_after: u8
+}
+
+priv fn ct_md_kind(md: u8) -> u8 {
+    match md {
+        CT_MD_B_BOLD | CT_MD_I_BOLD => 1
+        CT_MD_B_ITALIC | CT_MD_I_ITALIC => 2
+        _ => 0
+    }
+}
+
+priv fn ct_md_is_b(md: u8) -> bool {
+    md == CT_MD_B_BOLD || md == CT_MD_B_ITALIC
+}
+
+priv fn ct_md_is_i_kind(md: u8, open_kind: u8) -> bool {
+    (open_kind == 1 && md == CT_MD_I_BOLD) || (open_kind == 2 && md == CT_MD_I_ITALIC)
+}
+
+priv fn ct_render(words: Vec<str>, tags: Vec<CT_TagRow>) -> str {
+    let n = words.len()
+    if n == 0 || tags.len() != n { return "" }
+
+    let units = Vec.with_capacity<CT_Unit>(n)
+    let i: u64 = 0
+    while i < n {
+        let t = tags[i]
+        if t.op == CT_OP_DELETE {
+            i += 1
+            continue
+        }
+
+        let kind = ct_itn_kind(t.itn)
+        if kind != CT_ITN_NONE {
+            let span = Vec.new<str>()
+            span.push(words[i].clone())
+            let last_kept = i
+            let j = i + 1
+            while j < n {
+                if tags[j].op == CT_OP_DELETE { break }
+                if ct_itn_is_i(tags[j].itn) && ct_itn_kind(tags[j].itn) == kind {
+                    span.push(words[j].clone())
+                    last_kept = j
+                    j += 1
+                } else {
+                    break
+                }
+            }
+            let formatted = match ct_format_itn(kind, span.clone()) {
+                Option.Some(s) => s
+                Option.None => {
+                    let fb = Vec.with_capacity<str>(span.len())
+                    for sw in span { fb.push(ct_strip_word_trailing_punct(sw)) }
+                    std.text.join(fb, " ")
+                }
+            }
+            let end_t = tags[last_kept]
+            units.push(CT_Unit {
+                text: ct_apply_case(formatted, t.case_id),
+                space_before: t.space_before,
+                break_before: t.break_before,
+                line_prefix: t.line_prefix,
+                md_style: t.md_style,
+                end_md_style: end_t.md_style,
+                punct_after: end_t.punct_after,
+            })
+            i = j
+            continue
+        }
+
+        let base = if t.op == CT_OP_KEEP {
+            ct_strip_word_trailing_punct(words[i])
+        } else {
+            match ct_op_replacement(t.op) {
+                Option.Some(r) => r
+                Option.None => ct_strip_word_trailing_punct(words[i])
+            }
+        }
+        units.push(CT_Unit {
+            text: ct_apply_case(base, t.case_id),
+            space_before: t.space_before,
+            break_before: t.break_before,
+            line_prefix: t.line_prefix,
+            md_style: t.md_style,
+            end_md_style: t.md_style,
+            punct_after: t.punct_after,
+        })
+        i += 1
+    }
+
+    if units.is_empty() { return "" }
+
+    let out = ""
+    let open_md: u8 = 0  // 0=none, 1=bold, 2=italic
+
+    for idx in 0..units.len() {
+        let u = units[idx]
+        let want_md = ct_md_kind(u.md_style)
+        let is_b_md = ct_md_is_b(u.md_style)
+        let has_break = u.break_before != CT_BREAK_NONE || (idx > 0 && u.line_prefix != CT_PREFIX_NONE)
+
+        if has_break && open_md != 0 {
+            out.push(if open_md == 1 { "**" } else { "*" })
+            open_md = 0
+        }
+        if open_md != 0 && (want_md != open_md || is_b_md) {
+            out.push(if open_md == 1 { "**" } else { "*" })
+            open_md = 0
+        }
+
+        if idx == 0 {
+            if u.line_prefix == CT_PREFIX_HEADER { out.push("# ") }
+            else if u.line_prefix == CT_PREFIX_BULLET { out.push("- ") }
+        } else {
+            if u.break_before == CT_BREAK_NL2 {
+                out.push("\n\n")
+            } else if u.break_before == CT_BREAK_NL || u.line_prefix != CT_PREFIX_NONE {
+                out.push("\n")
+            } else if u.space_before == CT_SPACE_SPACE {
+                out.push(" ")
+            } else if u.space_before == CT_SPACE_HYPHEN {
+                out.push("-")
+            }
+            if u.line_prefix == CT_PREFIX_HEADER { out.push("# ") }
+            else if u.line_prefix == CT_PREFIX_BULLET { out.push("- ") }
+        }
+
+        if want_md != 0 && open_md == 0 {
+            out.push(if want_md == 1 { "**" } else { "*" })
+            open_md = want_md
+        }
+
+        out.push(u.text)
+
+        let next_continues = false
+        if idx + 1 < units.len() && open_md != 0 {
+            let nu = units[idx + 1]
+            if ct_md_is_i_kind(nu.md_style, open_md)
+                && nu.break_before == CT_BREAK_NONE
+                && nu.line_prefix == CT_PREFIX_NONE {
+                next_continues = true
+            }
+        }
+        if open_md != 0 && (!next_continues || u.end_md_style == CT_MD_O) {
+            out.push(if open_md == 1 { "**" } else { "*" })
+            open_md = 0
+        }
+
+        let punct = ct_punct_str(u.punct_after)
+        if !punct.is_empty() { out.push(punct) }
+    }
+
+    if open_md != 0 {
+        out.push(if open_md == 1 { "**" } else { "*" })
+    }
+    out
+}
+
+@export("onda_acl_tagger_render")
+pub fn tagger_render(json_in: [u8], mut out: [u8]) -> u64 {
+    let input = std.json.decode_bytes<CT_RenderIn>(json_in) ?? return 0
+    write(ct_render(input.words, input.tags), mut out)
+}
+
+// ---------- Tests ----------
+
+test "ct_format_itn formats numbers, times, money, percents, years, and digits" {
+    let num1 = Vec.new<str>(); num1.push("three"); num1.push("hundred"); num1.push("and"); num1.push("fifty")
+    assert ct_format_itn(CT_ITN_NUM, num1) == Option.Some("350")
+
+    let num2 = Vec.new<str>(); num2.push("two"); num2.push("point"); num2.push("four")
+    assert ct_format_itn(CT_ITN_NUM, num2) == Option.Some("2.4")
+
+    let t1 = Vec.new<str>(); t1.push("eleven"); t1.push("forty"); t1.push("five"); t1.push("pm")
+    assert ct_format_itn(CT_ITN_TIME, t1) == Option.Some("11:45 PM")
+
+    let t2 = Vec.new<str>(); t2.push("530")
+    assert ct_format_itn(CT_ITN_TIME, t2) == Option.Some("5:30")
+
+    let m1 = Vec.new<str>(); m1.push("twelve"); m1.push("fifty")
+    assert ct_format_itn(CT_ITN_MONEY, m1) == Option.Some("$12.50")
+
+    let m2 = Vec.new<str>(); m2.push("one"); m2.push("thousand"); m2.push("two"); m2.push("hundred"); m2.push("dollars")
+    assert ct_format_itn(CT_ITN_MONEY, m2) == Option.Some("$1,200")
+
+    let p1 = Vec.new<str>(); p1.push("twenty"); p1.push("five"); p1.push("percent")
+    assert ct_format_itn(CT_ITN_PCT, p1) == Option.Some("25%")
+
+    let y1 = Vec.new<str>(); y1.push("twenty"); y1.push("twenty"); y1.push("six")
+    assert ct_format_itn(CT_ITN_YEAR, y1) == Option.Some("2026")
+
+    let d1 = Vec.new<str>(); d1.push("four"); d1.push("oh"); d1.push("four")
+    assert ct_format_itn(CT_ITN_DIGITS, d1) == Option.Some("404")
+
+    let d2 = Vec.new<str>(); d2.push("eight"); d2.push("zero"); d2.push("eight"); d2.push("zero")
+    assert ct_format_itn(CT_ITN_DIGITS, d2) == Option.Some("8080")
+}
+
+test "ct_render handles deletions, bold, symbols, joins, and punctuation" {
+    let words = Vec.new<str>()
+    words.push("um"); words.push("check"); words.push("index"); words.push("dot"); words.push("tsx"); words.push("bold"); words.push("urgent")
+    let tags = Vec.new<CT_TagRow>()
+    // "um" -> DELETE
+    tags.push(CT_TagRow { op: CT_OP_DELETE, itn: 0, case_id: 0, space_before: 0, break_before: 0, line_prefix: 0, md_style: 0, punct_after: 0 })
+    // "check" -> Check
+    tags.push(CT_TagRow { op: CT_OP_KEEP, itn: 0, case_id: CT_CASE_CAP, space_before: 0, break_before: 0, line_prefix: 0, md_style: 0, punct_after: 0 })
+    // "index"
+    tags.push(CT_TagRow { op: CT_OP_KEEP, itn: 0, case_id: 0, space_before: 0, break_before: 0, line_prefix: 0, md_style: 0, punct_after: 0 })
+    // "dot" -> "." no space before
+    tags.push(CT_TagRow { op: 2, itn: 0, case_id: 0, space_before: CT_SPACE_NONE, break_before: 0, line_prefix: 0, md_style: 0, punct_after: 0 })
+    // "tsx" -> no space before
+    tags.push(CT_TagRow { op: CT_OP_KEEP, itn: 0, case_id: 0, space_before: CT_SPACE_NONE, break_before: 0, line_prefix: 0, md_style: 0, punct_after: 0 })
+    // "bold" -> DELETE
+    tags.push(CT_TagRow { op: CT_OP_DELETE, itn: 0, case_id: 0, space_before: 0, break_before: 0, line_prefix: 0, md_style: 0, punct_after: 0 })
+    // "urgent" -> **urgent**.
+    tags.push(CT_TagRow { op: CT_OP_KEEP, itn: 0, case_id: 0, space_before: 0, break_before: 0, line_prefix: 0, md_style: CT_MD_B_BOLD, punct_after: 1 })
+
+    assert ct_render(words, tags) == "Check index.tsx **urgent**."
+}
+
+test "ct_render full delete yields empty string" {
+    let words = Vec.new<str>()
+    words.push("never"); words.push("mind")
+    let tags = Vec.new<CT_TagRow>()
+    tags.push(CT_TagRow { op: CT_OP_DELETE, itn: 0, case_id: 0, space_before: 0, break_before: 0, line_prefix: 0, md_style: 0, punct_after: 0 })
+    tags.push(CT_TagRow { op: CT_OP_DELETE, itn: 0, case_id: 0, space_before: 0, break_before: 0, line_prefix: 0, md_style: 0, punct_after: 0 })
+    assert ct_render(words, tags) == ""
+}

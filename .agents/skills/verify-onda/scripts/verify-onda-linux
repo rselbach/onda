@@ -40,7 +40,7 @@ declare -rA MODEL_FILES=(
   [parakeet-ja]="parakeet-tdt_ctc-0.6b-ja-Q8_0.gguf"
   [parakeet-unified]="parakeet-unified-en-0.6b-Q8_0.gguf"
   [cohere-transcribe-2-nano]="cohere-transcribe-2.0-nano-Q8_0.gguf"
-  [onda-qwen3-0.6b]="onda-qwen3-0.6b-Q4_K_M.gguf"
+  [onda-cleanup-68m]="onda-cleanup-68m-Q4_K_M.gguf"
 )
 
 # window kind to the pattern its X11 name matches
