@@ -6,7 +6,7 @@ autostart. The Blood renderer needs a Vulkan driver and draws the main window,
 setup wizard, floating recording/download overlay, shortcut recorder, and alert
 dialog.
 
-Blood 0.0.26 still keeps Linux AT-SPI disabled (`UI_LINUX_A11Y_ENABLED = 0`),
+Blood 0.0.30 still keeps Linux AT-SPI disabled (`UI_LINUX_A11Y_ENABLED = 0`),
 so screen-reader accessibility trees are not yet published on Linux. The GTK4
 fallback UI has been retired to keep one shared UI path across platforms.
 
@@ -96,7 +96,7 @@ python3 scripts/test-linux-packages.py 3.2.0
 
 ## Build
 
-Install [Blood 0.0.26](https://github.com/anomalyco/blood/releases/tag/v0.0.26)
+Install [Blood 0.0.30](https://github.com/anomalyco/blood/releases/tag/v0.0.30)
 on PATH. Building also requires Rust 1.99+, Clang 19+, a C++ compiler,
 CMake, GLib 2.80+, FreeType, HarfBuzz, Fontconfig, ALSA development files, and
 pkg-config.
@@ -215,6 +215,15 @@ leave the machine, and no API key or cloud account is used.
   does not cover the target app's later clipboard read. Restoration is
   separate and best effort. Onda waits 500 ms and checks for a newer copy, but
   a copy between that check and the restore can still be overwritten.
+- **Window frames on GNOME Wayland:** Blood 0.0.30 requests Wayland
+  server-side decorations through `zxdg_decoration_manager_v1` and draws no
+  client-side fallback (`anomalyco/blood#13425`). When the Wayland compositor
+  does not advertise `zxdg_decoration_manager_v1` (such as GNOME/Mutter) and
+  XWayland is reachable on `DISPLAY`, Onda directs only the Blood UI backend to
+  XWayland so the desktop provides native titlebars, close buttons, and resize
+  borders while Onda's Wayland portals, clipboard, and paste stay on Wayland.
+  If XWayland is also unavailable, the main window renders a border and an
+  in-window **Close** button (`Ctrl+W`).
 - **Indicator:** a floating Blood panel with the waveform, a clock, the
   transcribing, notice, and silent-microphone states, and a cancel button.
   Outside a dictation, the same panel shows a model download or load: its

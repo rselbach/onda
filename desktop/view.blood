@@ -292,7 +292,7 @@ priv fn about_page(mut v: ui.View<Msg>, a: About) {
         v.row("blood", row()) { mut v =>
             label(mut v, "Blood")
             space(mut v)
-            button(mut v, "license", "MIT", send("url", "https://github.com/anomalyco/blood/blob/v0.0.26/LICENSE"))
+            button(mut v, "license", "MIT", send("url", "https://github.com/anomalyco/blood/blob/v0.0.30/LICENSE"))
         }
         for i in 0..a.libraries.len() {
             let lib = a.libraries[i]
@@ -307,20 +307,44 @@ priv fn about_page(mut v: ui.View<Msg>, a: About) {
 
 priv fn main_window(mut v: ui.View<Msg>, s: State) {
     if s.page.is_empty() { return }
-    v.row("root", ui.Box { h: .Fill, style: v.style(surface(cream())) }) { mut v =>
+    if !s.window_decorations {
+        let recording = match s.shortcut {
+            .Some(k) => k.recording
+            .None => false
+        }
+        if !recording { v.key(.Char { ch: 'w' }, ui.Mods { ctrl: true }, .Close(.Main)) }
+    }
+    let frame = if !s.window_decorations {
+        ui.Style { border_w: 1.0, border: .Some(muted()), ..surface(cream()) }
+    } else { surface(cream()) }
+    let content_pad = if !s.window_decorations {
+        ui.Insets { left: 32.0, top: 12.0, right: 32.0, bottom: 28.0 }
+    } else { ui.Insets.xy(32.0, 28.0) }
+    v.row("root", ui.Box { h: .Fill, style: v.style(frame) }) { mut v =>
         sidebar(mut v, s)
-        v.scroll(s.page, ui.Box { h: .Fill }) { mut v =>
-            v.col("content", ui.Box { gap: 16.0, pad: ui.Insets.xy(32.0, 28.0) }) { mut v =>
-                label(mut v, title(s.page), 28.0, ink(), ui.FACE_BOLD)
-                copy(mut v, "error", s.error, accent())
-                if s.home is .Some(p) { home_page(mut v, s, p) }
-                if s.general is .Some(p) { general_page(mut v, s, p) }
-                if s.hotkey is .Some(p) { hotkey_page(mut v, s, p) }
-                if s.speech is .Some(p) { speech_page(mut v, s, p) }
-                if s.rules is .Some(p) { rules_page(mut v, p) }
-                if s.history is .Some(p) { history_page(mut v, s, p) }
-                if s.cleanup is .Some(p) { cleanup_page(mut v, p) }
-                if s.about is .Some(p) { about_page(mut v, p) }
+        v.col("pane", ui.Box { h: .Fill }) { mut v =>
+            if !s.window_decorations {
+                v.row("window_bar", ui.Box {
+                    gap: 10.0, align: .Center
+                    pad: ui.Insets { left: 32.0, top: 14.0, right: 20.0, bottom: 0.0 }
+                }) { mut v =>
+                    space(mut v)
+                    button(mut v, "close", "Close", .Close(.Main))
+                }
+            }
+            v.scroll(s.page, ui.Box { h: .Fill }) { mut v =>
+                v.col("content", ui.Box { gap: 16.0, pad: content_pad }) { mut v =>
+                    label(mut v, title(s.page), 28.0, ink(), ui.FACE_BOLD)
+                    copy(mut v, "error", s.error, accent())
+                    if s.home is .Some(p) { home_page(mut v, s, p) }
+                    if s.general is .Some(p) { general_page(mut v, s, p) }
+                    if s.hotkey is .Some(p) { hotkey_page(mut v, s, p) }
+                    if s.speech is .Some(p) { speech_page(mut v, s, p) }
+                    if s.rules is .Some(p) { rules_page(mut v, p) }
+                    if s.history is .Some(p) { history_page(mut v, s, p) }
+                    if s.cleanup is .Some(p) { cleanup_page(mut v, p) }
+                    if s.about is .Some(p) { about_page(mut v, p) }
+                }
             }
         }
     }

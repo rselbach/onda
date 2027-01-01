@@ -38,7 +38,7 @@ void onda_stage_meter_layer(uint32_t enable) {
     blood_linux_stage_layer(&req, 1);
 }
 
-// Blood 0.0.26 sends aggregate modifier changes, without the side. Its
+// Blood 0.0.30 sends aggregate modifier changes, without the side. Its
 // X11 and Wayland windows both resolve each local key press through xkb.
 // Retain only whether it was Alt_R, never the character or other keys.
 #ifdef __linux__

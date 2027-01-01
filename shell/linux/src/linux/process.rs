@@ -178,6 +178,11 @@ pub fn wayland() -> bool {
     std::env::var_os("WAYLAND_DISPLAY").is_some_and(|value| !value.is_empty())
 }
 
+pub(super) fn x11_available() -> bool {
+    std::env::var_os("DISPLAY").is_some_and(|value| !value.is_empty())
+        && x11rb::connect(None).is_ok()
+}
+
 pub(super) fn wayland_globals_match(
     check: impl FnOnce(&[wayland_client::globals::Global]) -> bool,
 ) -> bool {

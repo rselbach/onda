@@ -229,11 +229,14 @@ fn build_desktop() {
     let wrapper = root.join("blood-cc.sh");
     let wrap_src = root.join("wgpu-instance-wrap.c");
     let wrap_obj = out.join("wgpu-instance-wrap.o");
+    let deco_wrap_src = root.join("wayland-deco-wrap.c");
+    let deco_wrap_obj = out.join("wayland-deco-wrap.o");
     for name in ["BLOOD", "CLANG"] {
         println!("cargo:rerun-if-env-changed={name}");
     }
     println!("cargo:rerun-if-changed={}", wrapper.display());
     println!("cargo:rerun-if-changed={}", wrap_src.display());
+    println!("cargo:rerun-if-changed={}", deco_wrap_src.display());
     for file in fs::read_dir(&desktop).unwrap().flatten() {
         if file.path().is_file() {
             println!("cargo:rerun-if-changed={}", file.path().display());
@@ -260,12 +263,25 @@ fn build_desktop() {
         "compiling {} failed. Run scripts/setup-linux-renderer.sh first",
         wrap_src.display()
     );
+    let deco_wrap_status = Command::new(&clang)
+        .args(["-c", "-fPIC", "-O2", "-Wall", "-Wextra", "-Werror"])
+        .arg(&deco_wrap_src)
+        .arg("-o")
+        .arg(&deco_wrap_obj)
+        .status()
+        .expect("compile Wayland decoration wrapper");
+    assert!(
+        deco_wrap_status.success(),
+        "compiling {} failed. Install libwayland-dev and libxcb1-dev first",
+        deco_wrap_src.display()
+    );
     let blood = env::var_os("BLOOD").unwrap_or_else(|| "blood".into());
     let mut command = Command::new(&blood);
     command
         .current_dir(&desktop)
         .env("BLOOD_CC", &wrapper)
-        .env("ONDA_WGPU_WRAP_OBJ", &wrap_obj);
+        .env("ONDA_WGPU_WRAP_OBJ", &wrap_obj)
+        .env("ONDA_WAYLAND_DECO_WRAP_OBJ", &deco_wrap_obj);
     command.args(["build", "onda", "--emit", "cdylib"]);
     if env::var("PROFILE").unwrap() == "debug" {
         command.arg("--dev");

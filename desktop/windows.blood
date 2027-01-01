@@ -145,7 +145,10 @@ priv fn setup_window(mut v: ui.View<Msg>, s: State) {
 
 priv fn notice_window(mut v: ui.View<Msg>, s: State) {
     if s.notice is .Some(n) {
-        v.col("update", ui.Box { h: .Fill, pad: ui.Insets.all(26.0), gap: 16.0, style: v.style(surface(cream())) }) { mut v =>
+        let frame = if !s.window_decorations {
+            ui.Style { border_w: 1.0, border: .Some(muted()), ..surface(cream()) }
+        } else { surface(cream()) }
+        v.col("update", ui.Box { h: .Fill, pad: ui.Insets.all(26.0), gap: 16.0, style: v.style(frame) }) { mut v =>
             label(mut v, n.title, 21.0, ink(), 2)
             copy(mut v, "body", n.body)
             v.row("buttons", row()) { mut v =>
@@ -255,7 +258,10 @@ priv fn step_guide_window(mut v: ui.View<Msg>, s: State) {
 
 priv fn alert_window(mut v: ui.View<Msg>, s: State) {
     let .Some(a) = s.alert else { return }
-    v.col("alert", ui.Box { h: .Fill, pad: ui.Insets.all(24.0), gap: 14.0, style: v.style(surface(cream())) }) { mut v =>
+    let frame = if !s.window_decorations {
+        ui.Style { border_w: 1.0, border: .Some(muted()), ..surface(cream()) }
+    } else { surface(cream()) }
+    v.col("alert", ui.Box { h: .Fill, pad: ui.Insets.all(24.0), gap: 14.0, style: v.style(frame) }) { mut v =>
         label(mut v, a.title, 19.0, ink(), ui.FACE_SEMIBOLD)
         copy(mut v, "body", a.message, ink(), 14.0)
         space(mut v)

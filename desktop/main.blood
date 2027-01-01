@@ -46,6 +46,7 @@ priv struct State {
     overlay: Option<Overlay> = .None
     pulse: Pulse = Pulse {}
     meter_supported: bool = true
+    window_decorations: bool = true
     download: str = ""
     percent: Option<f64> = .None
     origin: Option<ui.app.Point> = .None
@@ -161,6 +162,7 @@ priv fn State.receive(mut s: State, bytes: [u8]) fails { std.json.Bad } {
             if o.visible { s.overlay = .Some(move o) } else { s.overlay = .None }
         }
         "MeterSupported" => s.meter_supported = e.field("data")?.as_bool()?
+        "WindowDecorations" => s.window_decorations = e.field("data")?.as_bool()?
         "DownloadOverlayChanged" => {
             let d = e.field("data")?
             s.download = d.str_or("status", "")?
@@ -607,4 +609,29 @@ test "only a clean Alt press can arm a shortcut, even when Alt is released last"
     s.act(.RecorderInput(key_ev(.Key { key: .Char { ch: 'v' }, repeat: false }, ui.Mods { cmd: true })))
     assert s.pending[0][1] == "down" && s.pending[1][1] == "up"
     assert s.pending[2][0] == "recorder_key"
+}
+
+test "main, notice, and alert windows render safety-net controls without host decorations" {
+    provide { ui.WindowHost, std.sys.Host } {
+        let r = ui.app.Runner.open_headless<Window, Msg>(.Scale1x)
+        defer r.close()
+        r.set_idle_wait_ms(0)
+        r.set_quit_policy(.Explicit)
+        let s = State {}
+        s.receive(r#"{"kind":"WindowDecorations","data":false}"#)?
+        assert !s.window_decorations
+        s.select("GettingStarted")
+        s.receive(r#"{"kind":"GettingStartedChanged","data":{"steps":[],"ready_line":"Ready","keycaps":["Ctrl","Alt","Space"],"try_it_placeholder":"Try dictating here."}}"#)?
+        s.receive(r#"{"kind":"ShowUpdateNotice","data":{"title":"Update","body":"Greendale update","buttons":[{"choice":"NotNow","title":"Not Now"}]}}"#)?
+        s.receive(r#"{"kind":"ShowAlert","data":{"title":"Onda","message":"Greendale alert","button":"OK"}}"#)?
+        assert r.next(mut s, windows, draw, update)
+        assert r.window_handle(.Main) != 0
+        assert r.window_handle(.Notice) != 0
+        assert r.window_handle(.Alert) != 0
+        s.act(.Close(.Main))
+        assert s.page.is_empty()
+        r.invalidate_all()
+        assert r.next(mut s, windows, draw, update)
+        assert r.open_error_count() == 0
+    }
 }

@@ -11,7 +11,7 @@ performs network and disk I/O, and applies the actions Blood returns.
 AppKit and GTK handle platform services such as the tray, permissions and
 secure input.
 
-Install [Blood 0.0.26](https://github.com/anomalyco/blood/releases/tag/v0.0.26)
+Install [Blood 0.0.30](https://github.com/anomalyco/blood/releases/tag/v0.0.30)
 and put `blood` on PATH for all builds, including Cargo and the CLI.
 For Linux, follow the [Linux build instructions](shell/linux/README.md#build).
 The steps below are for macOS.

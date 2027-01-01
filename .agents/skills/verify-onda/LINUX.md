@@ -11,7 +11,7 @@ Read [features/README.md](features/README.md) and the file for the feature
 under test before driving. Each feature file ends with an `On Linux` section.
 Run the Rust tests separately.
 
-The Linux binary uses Blood 0.0.26 exclusively. Blood 0.0.26 keeps Linux
+The Linux binary uses Blood 0.0.30 exclusively. Blood 0.0.30 keeps Linux
 AT-SPI disabled (`UI_LINUX_A11Y_ENABLED = 0`), and `verify-onda`'s `ui`
 subcommand targets Onda's PID, so drive Onda's windows with screenshots,
 clicks, and keys rather than `ui tree` or `ui press`. Older per-feature

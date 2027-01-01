@@ -1,6 +1,6 @@
 Package {
     name: "onda"
-    toolchain: "0.0.26"
+    toolchain: "0.0.30"
     ffi: Ffi { symbols: ["onda_*"], common: Link { c_sources: ["host.c"] } }
     deps: [
         Dep { name: "image", source: .Blood }

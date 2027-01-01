@@ -30,18 +30,44 @@ impl Host {
         let core = Core::new(events.clone())?;
         let desktop = Desktop::start(events)
             .ok_or_else(|| anyhow::anyhow!("Could not start Onda desktop UI"))?;
-        let meter_supported = !super::process::wayland()
-            || super::process::wayland_globals_match(|globals| {
-                globals
+        let wayland = super::process::wayland();
+        let (meter_supported, has_xdg_decoration) = if wayland {
+            let mut layer_shell = false;
+            let mut xdg_decoration = false;
+            super::process::wayland_globals_match(|globals| {
+                layer_shell = globals
                     .iter()
-                    .any(|global| global.interface == "zwlr_layer_shell_v1" && global.version >= 1)
+                    .any(|global| global.interface == "zwlr_layer_shell_v1" && global.version >= 1);
+                xdg_decoration = globals.iter().any(|global| {
+                    global.interface == "zxdg_decoration_manager_v1" && global.version >= 1
+                });
+                true
             });
+            (layer_shell, xdg_decoration)
+        } else {
+            (true, true)
+        };
         if !meter_supported {
             tracing::info!(
                 "floating overlay disabled: Wayland compositor does not advertise zwlr_layer_shell_v1"
             );
         }
+        let x11_available = wayland && !has_xdg_decoration && super::process::x11_available();
+        let window_decorations =
+            window_decorations_available(wayland, has_xdg_decoration, x11_available);
+        if wayland && !has_xdg_decoration {
+            if x11_available {
+                tracing::info!(
+                    "Wayland compositor does not advertise zxdg_decoration_manager_v1; using XWayland for window decorations"
+                );
+            } else {
+                tracing::info!(
+                    "Wayland compositor does not advertise zxdg_decoration_manager_v1 and XWayland is unavailable; showing in-window close controls"
+                );
+            }
+        }
         desktop.setting("MeterSupported", meter_supported);
+        desktop.setting("WindowDecorations", window_decorations);
         let this = Rc::new(Self {
             core,
             application: application.clone(),
@@ -303,5 +329,26 @@ impl Host {
                 }
             }
         }
+    }
+}
+
+fn window_decorations_available(
+    wayland: bool,
+    has_xdg_decoration: bool,
+    x11_available: bool,
+) -> bool {
+    !wayland || has_xdg_decoration || x11_available
+}
+
+#[cfg(test)]
+mod tests {
+    use super::window_decorations_available;
+
+    #[test]
+    fn window_decorations_require_ssd_or_xwayland_on_wayland() {
+        assert!(window_decorations_available(false, false, false));
+        assert!(window_decorations_available(true, true, false));
+        assert!(window_decorations_available(true, false, true));
+        assert!(!window_decorations_available(true, false, false));
     }
 }
