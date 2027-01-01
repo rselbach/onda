@@ -31,7 +31,7 @@ impl Host {
         let desktop = Desktop::start(events)
             .ok_or_else(|| anyhow::anyhow!("Could not start Onda desktop UI"))?;
         let wayland = super::process::wayland();
-        let (meter_supported, has_xdg_decoration) = if wayland {
+        let (has_layer_shell, has_xdg_decoration) = if wayland {
             let mut layer_shell = false;
             let mut xdg_decoration = false;
             super::process::wayland_globals_match(|globals| {
@@ -47,16 +47,24 @@ impl Host {
         } else {
             (true, true)
         };
-        if !meter_supported {
-            tracing::info!(
-                "floating overlay disabled: Wayland compositor does not advertise zwlr_layer_shell_v1"
-            );
-        }
-        let x11_available = wayland && !has_xdg_decoration && super::process::x11_available();
+        let using_xwayland_ui = wayland && !has_xdg_decoration && super::process::x11_available();
+        let meter_supported =
+            floating_overlay_supported(wayland, has_layer_shell, using_xwayland_ui);
         let window_decorations =
-            window_decorations_available(wayland, has_xdg_decoration, x11_available);
+            window_decorations_available(wayland, has_xdg_decoration, using_xwayland_ui);
+        if wayland && !has_layer_shell {
+            if using_xwayland_ui {
+                tracing::info!(
+                    "Wayland compositor does not advertise zwlr_layer_shell_v1; using XWayland for floating overlay"
+                );
+            } else {
+                tracing::info!(
+                    "floating overlay disabled: Wayland compositor does not advertise zwlr_layer_shell_v1"
+                );
+            }
+        }
         if wayland && !has_xdg_decoration {
-            if x11_available {
+            if using_xwayland_ui {
                 tracing::info!(
                     "Wayland compositor does not advertise zxdg_decoration_manager_v1; using XWayland for window decorations"
                 );
@@ -332,17 +340,33 @@ impl Host {
     }
 }
 
+fn floating_overlay_supported(
+    wayland: bool,
+    has_layer_shell: bool,
+    using_xwayland_ui: bool,
+) -> bool {
+    !wayland || has_layer_shell || using_xwayland_ui
+}
+
 fn window_decorations_available(
     wayland: bool,
     has_xdg_decoration: bool,
-    x11_available: bool,
+    using_xwayland_ui: bool,
 ) -> bool {
-    !wayland || has_xdg_decoration || x11_available
+    !wayland || has_xdg_decoration || using_xwayland_ui
 }
 
 #[cfg(test)]
 mod tests {
-    use super::window_decorations_available;
+    use super::{floating_overlay_supported, window_decorations_available};
+
+    #[test]
+    fn floating_overlay_requires_layer_shell_or_xwayland_on_wayland() {
+        assert!(floating_overlay_supported(false, false, false));
+        assert!(floating_overlay_supported(true, true, false));
+        assert!(floating_overlay_supported(true, false, true));
+        assert!(!floating_overlay_supported(true, false, false));
+    }
 
     #[test]
     fn window_decorations_require_ssd_or_xwayland_on_wayland() {

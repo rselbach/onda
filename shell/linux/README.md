@@ -229,11 +229,14 @@ leave the machine, and no API key or cloud account is used.
   Outside a dictation, the same panel shows a model download or load: its
   status line, a progress bar, and a button that hides the panel until that
   download or load ends. On Wayland it stages a `zwlr_layer_shell_v1` overlay
-  surface anchored bottom-center with zero keyboard interactivity; on Wayland
-  compositors without `zwlr_layer_shell_v1` (such as GNOME), Onda suppresses the
-  floating overlay rather than opening a focus-stealing toplevel window; on X11
-  it opens an override-redirect panel without focus masks, positioned on the
-  pointer's monitor via Blood's `display_at_pointer` metrics in logical points.
+  surface anchored bottom-center with zero keyboard interactivity; when Blood's
+  UI backend falls back to XWayland (such as GNOME without
+  `zxdg_decoration_manager_v1`), or on native X11, it opens an override-redirect
+  panel without focus masks positioned on the pointer's monitor via Blood's
+  `display_at_pointer` metrics in logical points; on Wayland compositors
+  without `zwlr_layer_shell_v1` where Blood stays on native Wayland, Onda
+  suppresses the floating overlay rather than opening a focus-stealing toplevel
+  window.
 - **Tray:** optional StatusNotifierItem. Its menu starts and stops dictation,
   cancels a recording, pastes the last or a recent transcript, retries or
   discards a failed dictation, retries or re-downloads a failed model, switches

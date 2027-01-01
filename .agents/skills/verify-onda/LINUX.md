@@ -279,8 +279,10 @@ What a run cannot prove, because it is X11 in Xvfb with no window manager:
 - **Portal global shortcuts.** On Wayland the shortcut comes from the
   GlobalShortcuts portal. A run registers an X11 grab.
 - **The layer-shell overlay.** On Wayland compositors with layer-shell the
-  overlay is a layer surface (and suppressed on compositors without it, such as
-  GNOME). A run shows the X11 window `Onda Dictation`.
+  overlay is a layer surface (on compositors without layer-shell it uses the
+  XWayland override-redirect panel when Blood falls back to XWayland, and is
+  suppressed when Blood stays on native Wayland). A run shows the X11 window
+  `Onda Dictation`.
 - **`wtype` paste.** On Wayland Onda types with `wtype` or asks the portal
   for a keyboard. A run pastes with XTEST on the active X11 layout.
 - **The Wayland clipboard.** A run uses the X11 selection.
